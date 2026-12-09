@@ -1251,3 +1251,104 @@ def test_continuing_waits_for_a_follow_up_still_being_written(conn, fake, monkey
 def test_a_tilde_is_a_hedge_only_before_a_number():
     assert lessons._value("~12 days") == lessons._value("12 days")
     assert lessons._value("~/.ssh") != lessons._value("/.ssh")
+
+
+def with_item(data, n=0, **fields):
+    data["items"][n] |= fields
+    return data
+
+
+def test_each_item_needs_a_running_example_and_a_glossary():
+    item = lessons.validate(lesson_json())["items"][2]
+    # Optional fields are filled in.
+    assert item["example"] == {"setup": "A test wraps math.sqrt to count its calls.",
+                               "code": "", "values": []}
+    assert item["glossary"] == [{"key": "wrapper", "term": "Wrapper", "aliases": [],
+                                 "definition": "A function that adds behavior around another.",
+                                 "example": ""}]
+    entry = {"key": "k", "term": "T", "definition": "One. Two. Three."}
+    for bad in ({"example": None}, {"example": "x = 1"}, {"example": {"setup": " "}},
+                {"example": {"setup": "s", "code": 1}},
+                {"example": {"setup": "s", "values": ["x = 1"]}},
+                {"example": {"setup": "s", "values": [{"expr": "x", "value": ""}]}},
+                {"glossary": None}, {"glossary": {"k": "v"}}, {"glossary": ["term"]},
+                {"glossary": [{"key": "k", "term": "T"}]},
+                {"glossary": [entry | {"aliases": "Ts"}]},
+                {"glossary": [entry | {"example": ["x"]}]},
+                {"glossary": [entry | {"definition": "One. Two. Three. Four."}]},
+                {"glossary": [entry, entry | {"term": "U"}]}):
+        with pytest.raises(ValueError):
+            lessons.validate(with_item(lesson_json(), **bad))
+    # Three sentences pass, and a dot inside code or an abbreviation doesn't end one.
+    long = "Read `x.shape` first. It is a tuple, e.g. (2, 3). See also numpy.ndarray."
+    lessons.validate(with_item(lesson_json(), glossary=[entry | {"definition": long}]))
+
+
+def test_a_glossary_link_to_no_entry_keeps_only_its_words():
+    links = [{"key": "view", "term": "View", "definition": "Shares a [[buffer]] with its [[base|"
+              "owner]]; see [[copy]].", "example": "A [[base|base array]] owns it."},
+             {"key": "base", "term": ".base", "definition": "The array a [[view]] reads."}]
+    item = lessons.validate(with_item(lesson_json(), glossary=links))["items"][0]
+    assert [(e["definition"], e["example"]) for e in item["glossary"]] == [
+        ("Shares a buffer with its [[base|owner]]; see copy.", "A [[base|base array]] owns it."),
+        ("The array a [[view]] reads.", "")]
+
+
+def test_a_reply_without_examples_is_asked_again(monkeypatch, conn):
+    fake = FakeLLM()
+    bad = lesson_json()
+    del bad["items"][1]["example"]
+    replies = [bad]
+
+    def ask(prompt, search=False):  # the first lesson reply lacks an example, then fixed
+        if prompt.startswith("You write a short lesson") and replies:
+            fake.prompts.append(prompt)
+            return replies.pop(), "fake-model"
+        return fake(prompt, search)
+    monkeypatch.setattr(lessons.llm, "ask", ask)
+    lesson_id = lessons.create(conn, "t")
+    asked = [p for p in fake.prompts if p.startswith("You write a short lesson")]
+    assert len(asked) == 2 and "item needs an example with a setup card" in asked[1]
+    stored = [json.loads(r[0]) for r in conn.execute(
+        "SELECT example FROM items WHERE lesson_id = ? ORDER BY idx", (lesson_id,))]
+    assert stored[1] == {"setup": "A test patches math.sqrt.",
+                         "code": "import math\nmath.sqrt = lambda x: 0", "values": []}
+
+
+NUMPY = {"setup": "a is a column of 3 values and b a row of 3.",
+         "code": "a = np.array([[0], [10], [20]])\nb = np.array([1, 2, 3])",
+         "values": [{"expr": "(a + b).shape", "value": "(3, 3)"},
+                    {"expr": "(a + b)[1, 2]", "value": "13"}]}
+
+
+def test_example_values_are_kept_only_when_independent_solves_match(monkeypatch, conn):
+    data = with_item(lesson_json(), 0, example=NUMPY)
+    data = with_item(data, 2, example=NUMPY | {"code": "", "setup": "a + b, with a = 2, b = 3.",
+                                               "values": [{"expr": "a + b", "value": "6"}]})
+    fake = FakeLLM(lesson=data, solved=["(a + b).shape = (3, 3); (a + b)[1, 2] = 13",
+                                        "(a + b).shape = (3, 3); (a + b)[1, 2] = 13",
+                                        "a + b = 5"])
+    monkeypatch.setattr(lessons.llm, "ask", fake)
+    lesson_id = lessons.create(conn, "t")
+    assert not fake.solved  # item 2's first solve disagreed, so it wasn't solved again
+    solves = [(p, s) for p, s in zip(fake.prompts, fake.search) if p.startswith("Work out")]
+    assert not any(s for _, s in solves)  # no tools
+    # Solved from the code alone, never told the values; without code, from the setup card.
+    assert NUMPY["code"] in solves[0][0] and "(a + b)[1, 2]" in solves[0][0]
+    assert "(3, 3)" not in solves[0][0] and "13" not in solves[0][0]
+    assert "a + b, with a = 2, b = 3." in solves[2][0]
+    examples = [r[0] for r in conn.execute(
+        "SELECT example FROM items WHERE lesson_id = ? ORDER BY idx", (lesson_id,))]
+    assert json.loads(examples[0]) == NUMPY
+    assert examples[2] is None  # its value didn't hold: not stored, the item still is
+    assert conn.execute("SELECT count(*) FROM items").fetchone()[0] == 3
+
+
+def test_an_example_whose_value_the_judge_rejects_is_dropped(monkeypatch, conn):
+    data = with_item(lesson_json(), 0, example=NUMPY)
+    fake = FakeLLM(lesson=data, solved=["shape (3, 3), and 13", "(3, 3) and 12"],
+                   judged=[True, False])  # same in other words, then a different value
+    monkeypatch.setattr(lessons.llm, "ask", fake)
+    lessons.create(conn, "t")
+    assert sum(p.startswith("Do these state the same value") for p in fake.prompts) == 2
+    assert conn.execute("SELECT example FROM items WHERE idx = 0").fetchone()[0] is None

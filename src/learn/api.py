@@ -74,7 +74,13 @@ def get_lesson(conn, body, lesson_id):
     return 200, {"lesson_id": row["id"], "status": row["status"], "error": row["error"],
                  "leftover_pieces": lessons.leftover_pieces(conn, row["id"]),
                  "follow_up": lessons.follow_up_of(conn, row["id"]),
-                 "opens": session.opens(conn, row["id"])}
+                 "opens": session.opens(conn, row["id"]),
+                 # Each item's running example (null: none) and glossary, for the lesson page.
+                 "items": [{"item_id": r["id"], "title": r["title"],
+                            "example": json.loads(r["example"] or "null"),
+                            "glossary": json.loads(r["glossary"])} for r in conn.execute(
+                     "SELECT id, title, example, glossary FROM items WHERE lesson_id = ?"
+                     " ORDER BY idx", (row["id"],))]}
 
 
 def lesson_page(conn, lesson_id):

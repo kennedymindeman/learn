@@ -17,7 +17,7 @@ from fsrs import Card, Rating
 
 from learn import checks, llm, reading, store
 
-PROMPT_VERSION = "lesson-v3"
+PROMPT_VERSION = "lesson-v4"
 
 GENERATION_LIMIT = timedelta(hours=1)  # longer than any generation; then it was abandoned
 MAX_SOURCES = 3
@@ -53,6 +53,18 @@ worked example. Other kinds: "conceptual", "fact", "code".
 code does, {{"where": the card's index or "worked_example" or "synthesis", "question": a
 self-contained question whose answer is that value, "result": the value as the text states
 it}}; [] if none.
+"example": the item's running example, one small concrete case that every explanation card
+of the item refers to: {{"setup": a card shown before the explanation cards that introduces
+the example in words, at most 3 sentences, "code": whenever the target is about code, on
+every kind of item, the short runnable code that builds the example, "" only when the target
+has no code, "values": each value the example shows or a card states about it, {{"expr": an
+expression evaluated after the code runs (without code, a short name for the value),
+"value": its exact value as the code would print it}}; [] if none}}.
+"glossary": an entry for each topic-specific term the item's cards use that he may not know:
+{{"key": a short lowercase id, "term": "the term as a heading", "aliases": ["other forms
+the cards use, such as a plural"], "definition": 1 to 3 sentences, "example": "a short
+example, or empty"}}. A definition or example may link another entry of the same item's
+glossary as [[key]] or [[key|the words shown]].
 
 Give each item 2 to 5 practice questions. Rules for questions:
 - Mostly "free" recall of a core idea. Use "exact" only when the answer is a short exact
@@ -95,7 +107,10 @@ Reply with only a JSON object:
  "items": [{{"title": "...", "kind": "conceptual|procedural|fact|code", "concept": "...",
   "pieces": [the 0-based indexes of the pieces this item teaches],
   "cards": ["..."], "worked_example": "... or empty", "synthesis": "... or empty",
-  "computed": [], "questions": [{{"type": "free|exact|mc", "prompt": "...", "answer": "...",
+  "computed": [], "example": {{"setup": "...", "code": "", "values": []}},
+  "glossary": [{{"key": "...", "term": "...", "aliases": [], "definition": "...",
+    "example": ""}}],
+  "questions": [{{"type": "free|exact|mc", "prompt": "...", "answer": "...",
     "options": ["only for mc"], "idea_units": ["..."], "source_url": "...", "source_span": "...",
     "about": 0, "explanation": "...", "result": "", "pre": false, "guess": null}}]}}]}}"""
 
@@ -373,6 +388,40 @@ def _units(prompt, answer, units):
     return list(units) if _strings(units) and len(units) <= checks.MAX_IDEA_UNITS else []
 
 
+def _filled(d, key):
+    return isinstance(d.get(key), str) and bool(d[key].strip())
+
+
+def validate_example(ex):
+    _need(isinstance(ex, dict) and _filled(ex, "setup"), "item needs an example with a setup card")
+    _need(isinstance(_default(ex, "code", ""), str), "example code must be a string")
+    _need(isinstance(_default(ex, "values", []), list) and all(
+        isinstance(v, dict) and _filled(v, "expr") and _filled(v, "value") for v in ex["values"]),
+        "example values must be a list of {expr, value}")
+
+
+LINK = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")  # [[key]] or [[key|words shown]]
+SENTENCE_END = re.compile(r"[.!?](?=\s+[A-Z`])")  # "x.shape" and "e.g. a" don't end one
+
+
+def validate_glossary(entries):
+    _need(isinstance(entries, list) and all(isinstance(e, dict) for e in entries),
+          "item needs a glossary list")
+    for e in entries:
+        _need(_filled(e, "key") and _filled(e, "term") and _filled(e, "definition"),
+              "each glossary entry needs a key, term and definition")
+        _need(_strings(_default(e, "aliases", [])), "glossary aliases must be a list of strings")
+        _need(isinstance(_default(e, "example", ""), str), "glossary example must be a string")
+        _need(len(SENTENCE_END.findall(e["definition"].strip())) < 3,
+              f"the definition of {e['term']!r} is longer than 3 sentences")
+    keys = [e["key"] for e in entries]
+    _need(len(set(keys)) == len(keys), "glossary keys must be unique within an item")
+    # A link to no entry of this item costs only the link, never the reply: its words stay.
+    unlink = lambda m: m[0] if m[1] in keys else m[2] or m[1]  # noqa: E731
+    for e in entries:
+        e["definition"], e["example"] = (LINK.sub(unlink, e[f]) for f in ("definition", "example"))
+
+
 def _where(item, where):
     """Does `where` name one of the item's explanation texts?"""
     if isinstance(where, bool):
@@ -419,6 +468,8 @@ def validate(data, need=None):
                   and all(isinstance(c.get(f), str) and c[f].strip()
                           for f in ("question", "result")),
                   "each computed claim needs where, question and result")
+        validate_example(item.get("example"))
+        validate_glossary(item.get("glossary"))
         _need(isinstance(item.get("questions"), list) and 2 <= len(item["questions"]) <= 5,
               "item needs 2 to 5 questions")
         for q in item["questions"]:
@@ -670,6 +721,21 @@ def claims_inconsistent(item) -> str:
     return ""
 
 
+def example_inconsistent(item) -> str:
+    """Self-consistency for the item's running example, as for computed claims: the values
+    it shows are worked out again, together, from its code (or its setup card when it has
+    no code). Why they don't match, or ""."""
+    ex = item["example"]
+    if not ex["values"]:
+        return ""
+    case = f"this code runs:\n{ex['code']}" if ex["code"].strip() else f"this: {ex['setup']}"
+    question = (f"Given that {case}\nWhat is each of these: "
+                + "; ".join(v["expr"] for v in ex["values"])
+                + "? Give the result as `what = value` for each, separated by \"; \".")
+    return _solved_again(question, "; ".join(f"{v['expr']} = {v['value']}"
+                                             for v in ex["values"]))
+
+
 def critique_check(items, reply):
     """Validate a critique reply: each fix replaces one question, or one card, worked
     example or synthesis text, of an existing item."""
@@ -804,6 +870,16 @@ def check_questions(items, context, existing_prompts, log, pages=None):
     return [item for item in items if item["questions"]]
 
 
+def check_examples(items):
+    """Drop (set to None) each item's running example whose values independent solves
+    don't reproduce, so none is stored unverified; the item stays. Returns the items."""
+    for item in items:
+        if why := example_inconsistent(item):
+            print(f"dropped the example of {item['title']!r}: {why}", file=sys.stderr)
+            item["example"] = None
+    return items
+
+
 def _arrange(qs, last, alone):
     """Split an item's questions into in-item practice and the ones held for the closing
     block. Best first: no scored question right after the card that teaches it (`last`,
@@ -902,7 +978,7 @@ def generate(target: str, context: str = "", existing_prompts=(), known=(), log=
         for item in new:
             item["problem_first"] = item["concept"].casefold() in known_names
         seen = list(existing_prompts) + [q["prompt"] for item in items for q in item["questions"]]
-        items = sorted(items + check_questions(new, context, seen, log, pages),
+        items = sorted(items + check_examples(check_questions(new, context, seen, log, pages)),
                        key=lambda item: min(item["pieces"]))  # replacements in their place
         if not (missing := uncovered(pieces, items)):
             return pieces, items
@@ -1039,9 +1115,11 @@ def _build(conn, lesson_id):
     made = []  # this build's items: a discarded build deletes only these
     for i, item in enumerate(items):
         with conn:
-            item["id"] = conn.execute("INSERT INTO items (lesson_id, idx, title, kind)"
-                                      " VALUES (?,?,?,?)",
-                                      (lesson_id, i, item["title"], item["kind"])).lastrowid
+            item["id"] = conn.execute("INSERT INTO items (lesson_id, idx, title, kind, example,"
+                                      " glossary) VALUES (?,?,?,?,?,?)",
+                                      (lesson_id, i, item["title"], item["kind"],
+                                       item["example"] and json.dumps(item["example"]),
+                                       json.dumps(item["glossary"]))).lastrowid
             made.append(item["id"])
         for q in item["questions"]:
             q["card_id"] = store.add_card(

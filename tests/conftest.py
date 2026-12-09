@@ -1,4 +1,5 @@
 import io
+import sqlite3
 
 import pytest
 
@@ -43,6 +44,25 @@ def script(*lines):
     return io.StringIO("".join(line + "\n" for line in lines))
 
 
+EXAMPLE = {"setup": "Two names, f and g, start out bound to the same function.",
+           "code": "def f(): return 1\ng = f", "values": []}
+GLOSSARY = [{"key": "binding", "term": "Binding", "aliases": ["bound"],
+             "definition": "A name's link to an object. A [[rebind|rebinding]] replaces it.",
+             "example": ""},
+            {"key": "rebind", "term": "Rebinding", "aliases": ["rebind"],
+             "definition": "Pointing an existing name at a new object.", "example": ""}]
+
+
+def from_before_examples(path):
+    """Make the database at `path` one from before items had a running example and a
+    glossary, keeping every row."""
+    db = sqlite3.connect(path)
+    for column in ("example", "glossary"):
+        db.execute(f"ALTER TABLE items DROP COLUMN {column}")
+    db.commit()
+    db.close()
+
+
 def lesson_json():
     """A valid three-item lesson whose questions pass every deterministic check."""
     return {"pieces": ["a name is bound to a function", "patching a module attribute",
@@ -51,6 +71,7 @@ def lesson_json():
          "cards": ["In Python a function name is just a variable bound to a function object.",
                    "Rebinding the name makes later lookups find the new object."],
          "worked_example": "", "synthesis": "",
+         "example": EXAMPLE, "glossary": GLOSSARY,
          "questions": [
              {"type": "free", "about": 1,
               "prompt": "Why does assigning a new function to an existing name change what "
@@ -73,6 +94,9 @@ def lesson_json():
                    "Code that ran from math import sqrt earlier holds its own reference."],
          "worked_example": "import math; math.sqrt = lambda x: 0; math.sqrt(9) now returns 0.",
          "synthesis": "",
+         "example": {"setup": "A test patches math.sqrt.",
+                     "code": "import math\nmath.sqrt = lambda x: 0"},
+         "glossary": [],
          "questions": [
              {"type": "exact", "about": 1,
               "prompt": "After math.sqrt = lambda x: 0, what does math.sqrt(9) return?",
@@ -88,6 +112,9 @@ def lesson_json():
          "cards": ["Save the original before patching so the replacement can call it.",
                    "A wrapper adds behavior then delegates to the saved original."],
          "worked_example": "", "synthesis": "",
+         "example": {"setup": "A test wraps math.sqrt to count its calls."},
+         "glossary": [{"key": "wrapper", "term": "Wrapper",
+                       "definition": "A function that adds behavior around another."}],
          "questions": [
              {"type": "mc", "about": 0,
               "prompt": "Which line keeps a usable original before patching math.sqrt?",
@@ -119,6 +146,7 @@ def follow_up_json(pieces):
          "cards": ["A descriptor is an object defining __get__ or __set__.",
                    "__slots__ replaces the per-instance __dict__."],
          "worked_example": "", "synthesis": "",
+         "example": {"setup": "A class Point with x and y attributes."}, "glossary": [],
          "questions": [
              {"type": "free", "about": 0,
               "prompt": "What protocol lets a class customize attribute access on its instances?",
