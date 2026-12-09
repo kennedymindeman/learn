@@ -290,8 +290,11 @@ function render(){
   if (s.kind === "setup") {
     h = setupHtml(ex, g);
   } else if (s.kind === "question" && guess) {
+    // The lesson's first guess says once why it asks before teaching (#49).
+    const why = steps.find(t => guessOf(t)) === s
+      ? `<p class="hint">Guessing before you're taught helps the answer stick, even when the guess is wrong. The next card answers it.</p>` : "";
     h = `<p class="kicker">Guess first, not scored · ${pos}</p>${g(md(s.prompt))}<div class="opts">` +
-      guess.options.map(o => `<button type="button">${esc(o)}</button>`).join("") + `</div><div class="after" hidden></div>`;
+      guess.options.map(o => `<button type="button">${esc(o)}</button>`).join("") + `</div>${why}<div class="after" hidden></div>`;
   } else if (s.kind === "question") {
     h = `<p class="kicker">Check · ${pos}</p>${g(md(s.prompt))}`;
     if (s.type === "mc" && s.options) h += `<ol class="choices">` + s.options.map(o => `<li>${esc(o)}</li>`).join("") + `</ol>`;

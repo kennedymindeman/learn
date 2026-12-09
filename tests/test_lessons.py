@@ -26,7 +26,9 @@ def check_order(items, steps, clash_ok=False):
                 f"question directly follows its explanation card: {step_names([prev, s])}"
     # Every question is scored exactly once, after all of its item's cards (so no retry
     # can come before its card either). A guess (prequestion or problem-first lead) is
-    # unscored, comes right before the card it names, and is asked again scored.
+    # unscored, comes right before the card it names, and is asked again scored. The
+    # lesson opens on its first card, which states the problem: no guess comes before it.
+    assert (steps[0]["kind"], steps[0]["item"], steps[0].get("card")) == ("explain", 0, 0)
     scored = [s for s in steps if s["kind"] == "question" and not s.get("pre")]
     assert sorted(id(s["q"]) for s in scored) == sorted(
         id(q) for it in items for q in it["questions"])
@@ -39,7 +41,7 @@ def check_order(items, steps, clash_ok=False):
             assert s["q"]["guess"] and (s["q"]["pre"] or s.get("lead"))
             c = next(c for c in range(k + 1, len(steps)) if not steps[c].get("pre"))
             assert (steps[c]["kind"], steps[c]["item"], steps[c].get("card")) == (
-                "explain", s["item"], 0 if s.get("lead") else s["about"]), step_names(steps)
+                "explain", s["item"], s["about"]), step_names(steps)
             assert any(t["q"] is s["q"] for t in scored if steps.index(t) > c)
             assert not s["final"]
     # The lesson ends with the closing block of scored questions covering every item.
@@ -84,7 +86,7 @@ CALLERS_GUESS = {"options": ["Callers that go through the math module",
                  "answer": "Earlier from-imports of sqrt"}
 
 
-def test_problem_first_item_asks_before_it_explains():
+def test_problem_first_item_guesses_right_before_the_card_that_answers():
     data = lesson_json()
     data["items"][1]["problem_first"] = True
     data["items"][1]["questions"][0]["guess"] = SQRT_GUESS
@@ -92,11 +94,29 @@ def test_problem_first_item_asks_before_it_explains():
     steps = lessons.assemble(items)
     check_order(items, steps)
     names = step_names(steps)
-    i = names.index(("explain", 1, 0))
-    # Item 1 opens with an unscored guess at a question it asks again, scored, after
-    # its cards (check_order); its other question stays for the closing block.
+    i = names.index(("explain", 1, 1))
+    # Item 1 guesses at its question just before card 1, which answers it (#49), and asks
+    # it again, scored, after its cards (check_order); its other question stays for the
+    # closing block.
     assert names[i - 1] == ("question", 1, 1) and steps[i - 1]["lead"]
+    before = steps[names.index(("explain", 1, 0)) - 1]
+    assert not (before.get("pre") and before["item"] == 1)  # the item no longer opens on it
     assert names.count(("question", 1, 1)) == 2 and ("question", 1, 2) in names[-3:]
+
+
+def test_nothing_is_guessed_before_the_lessons_first_card():
+    """Card 0 of item 0 states the problem the lesson solves; a guess about it, lead or
+    prequestion, would come before the problem, so it isn't guessed, only asked scored (#49)."""
+    data = lesson_json()
+    data["items"][0]["problem_first"] = True
+    qs = data["items"][0]["questions"]
+    qs[1]["guess"] = {"options": ["A name binding", "A class", "A module"],
+                      "answer": "A name binding"}
+    qs.append(dict(qs[1], prompt="Which name does def bind?", pre=True))
+    items = lessons.validate(data)["items"]
+    steps = lessons.assemble(items)
+    check_order(items, steps)
+    assert not [s for s in steps if s.get("pre") and s["item"] == 0]
 
 
 def test_problem_first_only_when_the_items_own_topic_is_known(monkeypatch, conn):
@@ -123,10 +143,12 @@ def test_problem_first_only_when_the_items_own_topic_is_known(monkeypatch, conn)
     assert ("Set each item's \"concept\" to the concept the item itself teaches, copied"
             " exactly when it is one named above. Name its own topic, never a concept it only"
             " builds on.") in prompt
-    first = conn.execute("SELECT s.kind FROM steps s JOIN items i ON i.id = s.item_id"
-                         " WHERE s.lesson_id = ? GROUP BY i.idx HAVING min(s.pos) = s.pos"
-                         " ORDER BY i.idx", (lesson_id,)).fetchall()
-    assert [r[0] for r in first] == ["explain", "question", "explain"]
+    # Only item 1, whose own topic is known, guesses at its first question.
+    guesses = conn.execute("SELECT i.idx, count(s.body) FROM items i LEFT JOIN steps s"
+                           " ON s.item_id = i.id AND s.kind = 'question' AND s.body != ''"
+                           " WHERE i.lesson_id = ? GROUP BY i.idx ORDER BY i.idx",
+                           (lesson_id,)).fetchall()
+    assert [tuple(r) for r in guesses] == [(0, 0), (1, 1), (2, 0)]
     with pytest.raises(ValueError):
         lessons.validate(dict(data, items=[dict(i, concept=["x"]) for i in data["items"]]))
 

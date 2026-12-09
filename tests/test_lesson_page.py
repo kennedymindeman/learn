@@ -149,6 +149,9 @@ def test_every_card_renders_without_errors(lesson, size):
                 assert page.locator("#card .after").is_visible()
                 sources.append(page.locator("#card .src").inner_text())
             if page.locator(".opts button").count():
+                # Only the lesson's first guess says why it asks before teaching (#49).
+                why = page.locator("#card .hint", has_text="Guessing before")
+                assert why.count() == (0 if "guess" in did else 1)
                 page.click(".opts button >> nth=0")
                 did.add("guess")
                 assert page.locator("#card .after").is_visible()
