@@ -32,7 +32,7 @@ You answer every card in the browser; the terminal only starts the session. The 
 
 On the page you type an answer (or pick an option) and press Check answer. The reference answer shows at once; the model's grade, with the ideas it found and missed, follows a few seconds later. Change the grade if it is wrong, then press Next, which keeps the grade marked. A missed card comes back later in the same session. "I don't get this" on an explanation card tells it three other ways; on a question it first asks why (you don't know the answer, the question is unclear, or it is obvious to you) and gives that reason's help. Each answer it gives can be marked "This helped", taken slower with "Closer, but still lost", or followed by a question of your own, and a card it offers can be added to your reviews.
 
-Finish on the page, or Ctrl-C in the terminal, ends the session; whatever was left open is picked up next time. The command serves the page from a server of its own on 127.0.0.1 and a free port, stopped when the session ends. If `learn serve` is already running on port 8765 for the same database, the page uses it instead.
+Finish on the page, or Ctrl-C in the terminal, ends the session; whatever was left open is picked up next time. The command serves the page from a server of its own on 127.0.0.1 and a free port, stopped when the session ends; it never uses a running `learn serve`. That server answers only requests carrying a random token made for the session: the URL the command opens has it, and the page sends it with every request, so other web pages and other local programs can't use the server.
 
 ## Serving the API
 

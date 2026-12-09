@@ -5,14 +5,13 @@ import argparse
 import json
 import os
 import re
+import secrets
 import sqlite3
 import stat
 import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 import webbrowser
 from collections import Counter
 from datetime import date, datetime
@@ -139,42 +138,27 @@ def drill(arg: str, inp=None, conn=None) -> int:
     return saved
 
 
-SERVE_PORT = 8765  # where `learn serve` listens unless given --port
 POLL = 0.3  # seconds between checks that the session has ended
-
-
-def _serves(base: str, sid: int) -> bool:
-    """Is a server at `base` answering from this database? It has our new session, open,
-    and none after it."""
-    def status(n):
-        try:
-            with urllib.request.urlopen(f"{base}/sessions/{n}", timeout=2) as r:
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            return e.code
-        except (OSError, ValueError):
-            return None
-
-    return status(sid) == {"session_id": sid, "ended": False} and status(sid + 1) == 404
+IDLE = 2  # seconds a connection may sit without a request, so none holds the exit up
 
 
 def run_session(conn, page: str) -> None:
     """Open `page` running a new session in the browser and wait until it ends: Finish on
-    the page, or Ctrl-C here. A `learn serve` already up for this database serves it;
-    otherwise a server of our own on 127.0.0.1 does, stopped when the session ends."""
+    the page, or Ctrl-C here. A server of our own serves it on 127.0.0.1, never a running
+    `learn serve`, and only to requests carrying this session's token; it stops when the
+    session ends."""
+    # Not api.make_server: its restart recovery would fail a lesson that another
+    # `learn lesson` is generating right now.
+    token = secrets.token_urlsafe(32)
+    handler = api.make_handler(store.db_path_of(conn), api.LOCAL_HOSTS, token)
+    quiet = type("Quiet", (handler,), {"log_request": lambda *a: None,  # errors still log
+                                       "timeout": IDLE})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), quiet)
+    server.daemon_threads = False  # server_close() then waits for replies in flight
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     sid = session.start(conn)
-    base, server = f"http://127.0.0.1:{SERVE_PORT}", None
     try:
-        if not _serves(base, sid):
-            # Not api.make_server: its restart recovery would fail a lesson that another
-            # `learn lesson` is generating right now.
-            handler = api.make_handler(store.db_path_of(conn), api.LOCAL_HOSTS)
-            quiet = type("Quiet", (handler,), {"log_request": lambda *a: None})  # errors still log
-            server = ThreadingHTTPServer(("127.0.0.1", 0), quiet)
-            server.daemon_threads = False  # server_close() then waits for replies in flight
-            threading.Thread(target=server.serve_forever, daemon=True).start()
-            base = f"http://127.0.0.1:{server.server_port}"
-        url = f"{base}{page}?session={sid}"
+        url = f"http://127.0.0.1:{server.server_port}{page}?session={sid}&token={token}"
         print(f"Answer in your browser: {url}\nFinish there, or press Ctrl-C here.", flush=True)
         webbrowser.open(url)
         while not conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]:
@@ -183,9 +167,8 @@ def run_session(conn, page: str) -> None:
         print()
     finally:
         session.end(conn, sid)  # whatever is left open is picked up next time
-        if server:
-            server.shutdown()
-            server.server_close()
+        server.shutdown()
+        server.server_close()
         session.drain()  # grades still running in this process
     print("Session ended.")
 

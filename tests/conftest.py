@@ -1,10 +1,9 @@
 import io
-import socket
 import webbrowser
 
 import pytest
 
-from learn import cli, lessons, llm, session, speech, store
+from learn import lessons, llm, session, speech, store
 
 REAL_FETCH = lessons.fetch_text  # tests of the real fetcher use this; the rest get PAGES
 DOCS = "https://docs.python.org/3/reference/datamodel.html"
@@ -32,12 +31,8 @@ def isolate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(speech, "whisper", no_real_whisper)
     monkeypatch.setattr(lessons, "fetch_text", lambda url: PAGES.get(url, ""))
-    # A session's page: no real browser, and never a `learn serve` running on this machine.
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        monkeypatch.setattr(cli, "SERVE_PORT", s.getsockname()[1])  # closed once unbound
 
-    def no_real_browser(url):
+    def no_real_browser(url):  # a session's page
         raise AssertionError("test tried to open a real browser")
 
     monkeypatch.setattr(webbrowser, "open", no_real_browser)

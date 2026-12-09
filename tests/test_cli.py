@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import secrets
+import socket
 import sqlite3
 import subprocess
 import threading
@@ -17,7 +19,7 @@ import test_store
 from conftest import script
 from fsrs import Rating
 
-from learn import api, cli, lessons, llm, session, store
+from learn import api, cli, lessons, llm, store
 
 QUESTIONS = [{"question": f"Why line {i}?", "answer": f"Because L{i}."} for i in range(1, 9)]
 
@@ -95,13 +97,32 @@ def ended_in_browser(monkeypatch):
     def finish(url):
         opened.append(url)
         parts = urllib.parse.urlsplit(url)
-        sid = urllib.parse.parse_qs(parts.query)["session"][0]
-        req = urllib.request.Request(f"{parts.scheme}://{parts.netloc}/sessions/{sid}/end",
-                                     data=b"{}", headers={"Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10).close()
+        query = urllib.parse.parse_qs(parts.query)
+        assert call(url) == 200  # the page itself
+        assert call(f"{parts.scheme}://{parts.netloc}/sessions/{query['session'][0]}/end",
+                    "POST", query["token"][0]) == 200
 
     monkeypatch.setattr(webbrowser, "open", finish)
     return opened
+
+
+def call(url, method="GET", token=None):
+    """The status of one request, sending `token` as the page does."""
+    req = urllib.request.Request(url, method=method, data=b"{}" if method == "POST" else None,
+                                 headers={"Content-Type": "application/json"} | (
+                                     {"X-Learn-Token": token} if token else {}))
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def gone(port):
+    """Nothing listens on `port` any more: the connection itself fails, not the request."""
+    with pytest.raises(urllib.error.URLError) as e:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=2)
+    return not isinstance(e.value, urllib.error.HTTPError)
 
 
 def test_review_opens_the_review_page_and_stops_its_server_when_the_session_ends(
@@ -111,12 +132,11 @@ def test_review_opens_the_review_page_and_stops_its_server_when_the_session_ends
     [url] = opened
     parts = urllib.parse.urlsplit(url)
     # Its own server, on localhost only, gone once the page ended the session.
-    assert parts.hostname == "127.0.0.1" and parts.port != cli.SERVE_PORT
+    assert parts.hostname == "127.0.0.1"
     assert parts.path == "/review/page"
     sid = int(urllib.parse.parse_qs(parts.query)["session"][0])
     assert conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]
-    with pytest.raises(urllib.error.URLError):
-        urllib.request.urlopen(f"http://127.0.0.1:{parts.port}/version", timeout=2)
+    assert gone(parts.port)
     assert "Session ended." in capsys.readouterr().out
 
 
@@ -146,43 +166,81 @@ def test_ctrl_c_ends_the_session_and_stops_the_server(conn, capsys, monkeypatch)
     monkeypatch.setattr(time, "sleep", interrupt)
     cli.review(conn)
     [url] = opened
-    port = urllib.parse.urlsplit(url).port
     assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
-    with pytest.raises(urllib.error.URLError):
-        urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=2)
+    assert gone(urllib.parse.urlsplit(url).port)
     assert "Session ended." in capsys.readouterr().out
 
 
-def test_a_running_serve_on_the_same_database_is_reused(conn, monkeypatch):
-    serve = api.make_server(port=0)
-    threading.Thread(target=serve.serve_forever, daemon=True).start()
-    monkeypatch.setattr(cli, "SERVE_PORT", serve.server_port)
-    started = []
-    monkeypatch.setattr(cli, "ThreadingHTTPServer", lambda *a: started.append(a))
+@pytest.mark.parametrize("argv", [["review"], ["lesson", "monkey patching"]])
+def test_the_command_never_contacts_learn_serve(conn, fake, monkeypatch, argv):
+    """`learn serve` listens on 8765; the command uses only a server of its own."""
+    dialed, real = [], socket.socket.connect
+
+    def spy(sock, address):
+        dialed.append(address)
+        return real(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", spy)
     opened = ended_in_browser(monkeypatch)
-    try:
-        cli.review(conn)
-    finally:
-        serve.shutdown()
-        serve.server_close()
-    assert opened[0].startswith(f"http://127.0.0.1:{serve.server_port}/review/page?session=")
-    assert started == []
+    cli.main(argv)
+    port = urllib.parse.urlsplit(opened[0]).port
+    assert port != 8765 and dialed and {a[1] for a in dialed} == {port}
 
 
-def test_a_serve_on_another_database_is_not_reused(conn, monkeypatch, tmp_path):
-    other = store.connect(tmp_path / "other.db")
-    for _ in range(3):  # its sessions 1 to 3, so it has the one we start too
-        session.start(other)
-    serve = api.make_server(port=0, path=tmp_path / "other.db")
-    threading.Thread(target=serve.serve_forever, daemon=True).start()
-    monkeypatch.setattr(cli, "SERVE_PORT", serve.server_port)
-    opened = ended_in_browser(monkeypatch)
+def test_the_session_server_refuses_requests_without_its_token(conn, fake, monkeypatch):
+    store.set_timezone(conn, "Europe/London")
+    refused, after = {}, {}
+
+    def browser(url):
+        parts = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(parts.query)
+        sid, token = query["session"][0], query["token"][0]
+        base, wrong = f"http://{parts.netloc}", secrets.token_urlsafe(32)
+        end, tz = f"{base}/sessions/{sid}/end", f"{base}/version?timezone=Pacific/Kiritimati"
+        refused.update({
+            "lesson page": call(f"{base}/lessons/1/page?session={sid}"),
+            "lesson page, wrong token": call(f"{base}/lessons/1/page?session={sid}&token={wrong}"),
+            "review page": call(f"{base}/review/page?session={sid}"),
+            "review page, wrong token": call(f"{base}/review/page?session={sid}", token=wrong),
+            "GET with ?timezone=": call(tz),
+            "GET with ?timezone=, wrong token": call(tz, token=wrong),
+            "POST": call(end, "POST"),
+            "POST, wrong token": call(end, "POST", wrong),
+            "POST, token in the URL only": call(f"{end}?token={token}", "POST"),
+            "unknown path": call(f"{base}/nothing"),
+        })
+        after["ended"] = conn.execute("SELECT ended_at FROM sessions WHERE id = ?",
+                                      (sid,)).fetchone()[0]
+        # The page's own requests: the token in its URL once, then in a header.
+        after["with token"] = [call(f"{base}{parts.path}?session={sid}&token={token}"),
+                               call(f"{base}/version", token=token), call(end, "POST", token)]
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    cli.main(["lesson", "monkey patching"])
+    assert refused == dict.fromkeys(refused, 403) and len(refused) == 10
+    assert after == {"ended": None, "with token": [200, 200, 200]}
+    assert conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()[0] == (
+        "Europe/London")
+
+
+def test_an_idle_connection_does_not_keep_the_command_running(conn, monkeypatch):
+    held = []
+
+    def browser(url):  # a connection with no request on it yet, as a browser's preconnect
+        held.append(socket.create_connection(("127.0.0.1", urllib.parse.urlsplit(url).port)))
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        call(f"{url.split('/review')[0]}/sessions/{query['session'][0]}/end", "POST",
+             query["token"][0])
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    command = threading.Thread(target=cli.main, args=(["review"],), daemon=True)
     try:
-        cli.review(conn)
+        command.start()
+        command.join(cli.IDLE + 10)
+        assert not command.is_alive()
     finally:
-        serve.shutdown()
-        serve.server_close()
-    assert urllib.parse.urlsplit(opened[0]).port != serve.server_port
+        for s in held:
+            s.close()
 
 
 def test_lesson_writes_the_lesson_then_opens_its_page(conn, capsys, fake, monkeypatch):
@@ -593,7 +651,7 @@ def test_streak_never_announces_a_broken_run(conn, capsys, monkeypatch):
 
 
 def test_serve_loads_whisper_while_it_starts(monkeypatch):
-    from learn import api, speech
+    from learn import speech
     heard, served = [], []
     monkeypatch.setattr(speech, "whisper", lambda samples, prompt: heard.append(len(samples)) or [])
     monkeypatch.setattr(api, "make_server", lambda *a, **k: type(

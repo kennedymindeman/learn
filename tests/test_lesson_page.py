@@ -87,6 +87,18 @@ def test_the_page_is_self_contained_html(lesson):
     assert e.value.code == 404
 
 
+def test_learn_serve_has_no_page_that_runs_a_session(lesson):
+    """Only a session's own server, behind its token, serves pages that drive a session."""
+    base, lesson_id, _ = lesson
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/review/page?session=1")
+    assert e.value.code == 404
+    with urllib.request.urlopen(f"{base}/lessons/{lesson_id}/page") as r:
+        plain = r.read()
+    with urllib.request.urlopen(f"{base}/lessons/{lesson_id}/page?session=1") as r:
+        assert r.read() == plain  # the read-through page; ?session= changes nothing
+
+
 def test_old_guesses_are_skipped_as_sessions_skip_them(lesson, conn):
     _, lesson_id, data = lesson
     first = conn.execute("SELECT pos, item_id FROM steps WHERE lesson_id = ? AND kind = 'explain'"
@@ -241,10 +253,11 @@ def step_through(page, conn, on_card):
 
 
 def stopped(url):
-    with pytest.raises(urllib.error.URLError):
+    """Nothing listens there any more: the connection fails, not just the request."""
+    with pytest.raises(urllib.error.URLError) as e:
         urllib.request.urlopen(f"{url.split('/lessons')[0].split('/review')[0]}/version",
                                timeout=2)
-    return True
+    return not isinstance(e.value, urllib.error.HTTPError)
 
 
 def told_other_ways(page):

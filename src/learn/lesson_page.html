@@ -332,21 +332,23 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowLeft" && !$("back").disabled) $("back").click();
 });
 
-// ---------- a running session: ?session=id (or new), and always on the review page ----------
+// ---------- a running session: only a session's own server sends DATA.session ----------
 // Each card comes from the session API, as the iPhone app gets it; answers are graded there,
 // the same way for every client. A lesson step keeps its item's glossary, example and diagram.
-const PARAM = new URLSearchParams(location.search).get("session");
-const RUN = !!DATA.review || PARAM !== null;
+// That server refuses any request without the token this page's URL carries.
+const RUN = DATA.session != null;
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
 const BYSTEP = new Map(DATA.steps.map(s => [s.step_id, s]));
 const GRADES = ["again", "hard", "good", "easy"];
 const REASONS = {unknown: "I don't know the answer", unclear: "The question is unclear", obvious: "This is obvious to me"};
 const now = () => performance.now() / 1000;
 const setupDone = new Set();
-let sid = null, cur = null;   // cur: the card on screen and what has happened on it
+let sid = DATA.session, cur = null;   // cur: the card on screen and what has happened on it
 
 async function call(method, path, body){
   // Every POST carries JSON, even an empty one: the server refuses any other type.
-  const r = await fetch(path, method === "GET" ? {} : {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const headers = {"X-Learn-Token": TOKEN};
+  const r = await fetch(path, method === "GET" ? {headers} : {method, headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body || {})});
   const out = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(out.error || `The server answered ${r.status}.`), {body: out});
   return out;
@@ -564,12 +566,7 @@ if (RUN) {
   $("back").textContent = "Finish";
   $("back").onclick = finish;
   $("next").onclick = advance;
-  (async () => {
-    try {
-      sid = /^\d+$/.test(PARAM || "") ? +PARAM : (await post("/sessions")).session_id;
-      await advance();
-    } catch (e) { fail(e); }
-  })();
+  advance();
 } else {
   const m = location.hash.match(/step=(\d+)/); i = m ? Math.min(+m[1], Math.max(steps.length - 1, 0)) : 0;
   render();
