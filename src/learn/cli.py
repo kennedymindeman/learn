@@ -107,10 +107,10 @@ def load_diff(arg: str) -> tuple[str, str]:
         return sys.stdin.read(), "stdin"
     if m := PR_REF.match(arg):
         diff = subprocess.run(["gh", "pr", "diff", m[2], "-R", m[1]],
-                              capture_output=True, text=True, check=True).stdout
+                              capture_output=True, text=True, encoding="utf-8", check=True).stdout
         return diff, arg
     path = Path(arg).expanduser().resolve()
-    return path.read_text(), str(path)
+    return path.read_text(encoding="utf-8"), str(path)
 
 
 def drill(arg: str, inp=None, conn=None) -> int:
@@ -317,7 +317,7 @@ def audit_cards(ids=None, cold=True, out: Path | None = None, conn=None) -> int:
     conn = conn or store.connect()
     results = audit.audit(conn, ids, cold)
     if out:
-        out.write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n")
+        out.write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(audit.table(results))
     return sum(bool(r["failed"]) for r in results)
 
@@ -415,7 +415,7 @@ def main(argv=None):
     if args.command == "lesson":
         if not args.target and args.continue_from is None:
             lesson_p.error("give a target or --continue LESSON_ID")
-        lesson(args.target, args.context.read_text() if args.context else "",
+        lesson(args.target, args.context.read_text(encoding="utf-8") if args.context else "",
                continue_from=args.continue_from)
     elif args.command == "review":
         review()

@@ -129,7 +129,7 @@ def run_review_page(conn, body):
 
 
 def _page(data):
-    page = resources.files("learn").joinpath("lesson_page.html").read_text()
+    page = resources.files("learn").joinpath("lesson_page.html").read_text(encoding="utf-8")
     return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 

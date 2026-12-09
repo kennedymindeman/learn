@@ -57,7 +57,7 @@ def ask(prompt: str, search: bool = False) -> tuple[dict, str]:
     # failed cleanup leaves the dir in %TEMP% rather than losing the reply.
     with tempfile.TemporaryDirectory(prefix="learn-llm-", ignore_cleanup_errors=True) as cwd:
         stdout = subprocess.run(
-            cmd, input=prompt, capture_output=True, text=True, check=True, cwd=cwd,
+            cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", check=True, cwd=cwd,
             timeout=SEARCH_TIMEOUT if search else TIMEOUT,
         ).stdout
     if copilot:  # -s prints only the reply; the model is whatever Copilot is set to use
