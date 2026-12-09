@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:">
 <title>Lesson</title>
 <style>
 :root{
@@ -79,13 +79,37 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .tip .eg{margin-top:.5rem;color:var(--muted);font-size:.9rem}
 .tip .pin{margin-top:.5rem;color:var(--muted);font-size:.78rem}
 .tip code{white-space:normal}
+/* a running session: answer box, grade, and "I don't get this" */
+textarea{display:block;width:100%;margin-top:1rem;font:inherit;color:var(--ink);background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem;resize:vertical}
+textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.8rem}
+.act{font:inherit;font-size:.95rem;color:var(--ink);background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:.4rem .9rem;min-height:44px;cursor:pointer}
+.act.primary{background:var(--accent);color:#08140d;border-color:var(--accent);font-weight:600}
+.act.quiet{background:none;border-color:transparent;color:var(--muted);padding-left:0}
+.act:disabled{opacity:.5;cursor:default}
+.act[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.yours{margin-top:1rem;white-space:pre-wrap}
+.label{display:block;font-size:.85rem;color:var(--muted)}
+.grade{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--line)}
+.units{margin:.5rem 0 0;padding:0;list-style:none;font-size:.95rem}
+.units li::before{display:inline-block;width:5.5rem;color:var(--muted);font-size:.85rem}
+.units li.has::before{content:"Has"}
+.units li.miss::before{content:"Missing"}
+.hint,.waiting{font-size:.85rem;color:var(--muted);margin:.5rem 0 0}
+.err{color:var(--warn);margin:.8rem 0 0}
+#help:not(:empty){margin-top:1rem;padding-top:.6rem;border-top:1px solid var(--line)}
+.told{margin-top:.8rem;padding:.9rem 1rem;background:var(--raised);border-radius:12px}
+.told .answer{margin-top:.5rem;font-weight:600}
+.done{color:var(--accent);font-size:.95rem}
+#note:empty{display:none}
+#note{color:var(--muted);font-size:.95rem}
 </style>
 </head>
 <body>
 <header><span class="title" id="title"></span><span id="meta"></span></header>
 <main id="main">
   <div class="left"><div class="figure" id="fig"></div><div class="ex" id="figex"></div></div>
-  <div class="right"><div class="card" id="card" aria-live="polite"></div>
+  <div class="right"><p id="note" role="status"></p><div class="card" id="card" aria-live="polite"></div>
   <nav class="steps">
     <button class="go" id="back">Back</button>
     <div class="dots" id="dots" aria-hidden="true"></div>
@@ -236,6 +260,8 @@ function sourceLine(s){
   return (link ? `<p class="src">Source: ${link}</p>` : `<p class="src">No source link recorded</p>`) +
     (s.source_span ? `<p class="quote">“${esc(s.source_span)}”</p>` : "");
 }
+const setupHtml = (ex, g) => `<p class="kicker">The example</p>${g(md(ex.setup))}${exampleCode(ex)}` +
+  (ex.values?.length ? `<table class="vals">${ex.values.map(v => `<tr><td><code>${esc(v.expr)}</code></td><td><code>${esc(v.value)}</code></td></tr>`).join("")}</table>` : "");
 const guessOf = s => { try { return s.kind === "question" && s.body ? JSON.parse(s.body) : null; } catch { return null; } };
 
 function render(){
@@ -262,8 +288,7 @@ function render(){
   let h = "";
   const guess = guessOf(s);
   if (s.kind === "setup") {
-    h = `<p class="kicker">The example</p>${g(md(ex.setup))}${exampleCode(ex)}` +
-      (ex.values?.length ? `<table class="vals">${ex.values.map(v => `<tr><td><code>${esc(v.expr)}</code></td><td><code>${esc(v.value)}</code></td></tr>`).join("")}</table>` : "");
+    h = setupHtml(ex, g);
   } else if (s.kind === "question" && guess) {
     h = `<p class="kicker">Guess first, not scored · ${pos}</p>${g(md(s.prompt))}<div class="opts">` +
       guess.options.map(o => `<button type="button">${esc(o)}</button>`).join("") + `</div><div class="after" hidden></div>`;
@@ -302,11 +327,250 @@ function go(n){ i = Math.max(0, Math.min(n, steps.length - 1)); render(); window
 $("next").onclick = () => go(i + 1);
 $("back").onclick = () => go(i - 1);
 document.addEventListener("keydown", e => {
+  if (RUN) return;
   if (e.key === "ArrowRight" && !$("next").disabled) $("next").click();
   if (e.key === "ArrowLeft" && !$("back").disabled) $("back").click();
 });
-{ const m = location.hash.match(/step=(\d+)/); i = m ? Math.min(+m[1], Math.max(steps.length - 1, 0)) : 0; }
-render();
+
+// ---------- a running session: only a session's own server sends DATA.session ----------
+// Each card comes from the session API, as the iPhone app gets it; answers are graded there,
+// the same way for every client. A lesson step keeps its item's glossary, example and diagram.
+// That server refuses any request without the token this page's URL carries.
+const RUN = DATA.session != null;
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
+const BYSTEP = new Map(DATA.steps.map(s => [s.step_id, s]));
+const GRADES = ["again", "hard", "good", "easy"];
+const REASONS = {unknown: "I don't know the answer", unclear: "The question is unclear", obvious: "This is obvious to me"};
+const now = () => performance.now() / 1000;
+const setupDone = new Set();
+let sid = DATA.session, cur = null;   // cur: the card on screen and what has happened on it
+
+async function call(method, path, body){
+  // Every POST carries JSON, even an empty one: the server refuses any other type.
+  const headers = {"X-Learn-Token": TOKEN};
+  const r = await fetch(path, method === "GET" ? {headers} : {method, headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  const out = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(out.error || `The server answered ${r.status}.`), {body: out});
+  return out;
+}
+const post = (path, body) => call("POST", path, body), get = path => call("GET", path);
+
+function stop(text){
+  cur = null;
+  $("main").classList.add("solo");
+  $("card").innerHTML = `<p>${esc(text)}</p><p class="hint">You can close this tab.</p>`;
+  document.querySelector("nav.steps").style.display = "none";
+}
+function fail(e){ $("note").textContent = e.message || String(e); }
+
+async function advance(){
+  if (cur?.setup) { cur.setup = false; return draw(); }   // the example first, then its step
+  $("next").disabled = true;
+  const prev = cur?.attempt && !cur.step.guess ? cur : null;
+  try {
+    if (prev) await post(`/attempts/${prev.attempt.attempt_id}/grade`, {
+      grade: prev.grade !== prev.fb?.proposed ? prev.grade : null,
+      client: {revealed_at: prev.revealed, graded_at: now()}});
+    const step = await post(`/sessions/${sid}/next`);   // moving on applies that grade
+    $("note").textContent = prev ? told(await get(`/attempts/${prev.attempt.attempt_id}`)) : "";
+    if (step.done) {
+      await post(`/sessions/${sid}/end`);
+      return stop("Nothing more to do right now.");
+    }
+    cur = {step, data: BYSTEP.get(step.step_id), shown: now(), tried: new Set(), help: []};
+    const item = cur.data && ITEMS.get(cur.data.item_id);
+    if (item?.example?.setup && !setupDone.has(item.item_id)) { setupDone.add(item.item_id); cur.setup = true; }
+    draw();
+  } catch (e) { fail(e); $("next").disabled = false; }
+}
+const told = fb => fb.graduated ? `Into your reviews; first review ${fb.next_review.slice(0, 10)}.`
+  : fb.final === "again" ? "That one comes back later in this session."
+  : fb.next_review ? `Next review ${fb.next_review.slice(0, 10)}.` : "";
+
+async function finish(){
+  $("back").disabled = $("next").disabled = true;
+  try {
+    if (cur?.attempt && cur.grade && cur.grade !== cur.fb?.proposed)
+      await post(`/attempts/${cur.attempt.attempt_id}/grade`, {grade: cur.grade});
+    await post(`/sessions/${sid}/end`);   // what is left open is picked up next time
+    stop("Session ended.");
+  } catch (e) { fail(e); $("back").disabled = false; }
+}
+
+function draw(){
+  closeFrom(0);
+  const s = cur.step, item = cur.data && ITEMS.get(cur.data.item_id), ex = item?.example, diagram = item?.diagram;
+  $("title").textContent = s.lesson_bar?.title || "Review";
+  const left = s.review_minutes + s.lesson_minutes;
+  $("meta").textContent = [item?.title, left && `about ${left} min left`].filter(Boolean).join(" · ");
+  $("main").classList.toggle("solo", !diagram);
+  $("fig").innerHTML = diagram ? `<img alt="Diagram for ${esc(item.title)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram)}">` : "";
+  $("figex").innerHTML = diagram && !cur.setup ? exampleCode(ex) : "";
+  const exTop = !diagram && ex?.code && !cur.setup ? `<div class="ex">Running example${exampleCode(ex)}</div>` : "";
+  $("card").innerHTML = exTop + (cur.setup ? setupHtml(ex, h => gloss(h, item)) : `<div id="q"></div><div id="help"></div>`);
+  if (!cur.setup) { drawQ(); drawHelp(); }
+  canGo();
+  $("answer")?.focus();
+}
+function canGo(){
+  const fb = cur.fb;
+  $("next").disabled = !(cur.setup || cur.step.kind !== "question" ||
+    cur.attempt && (cur.step.guess || fb && fb.grade_status !== "pending" && cur.grade));
+}
+
+function drawQ(){
+  const s = cur.step, item = cur.data && ITEMS.get(cur.data.item_id), g = h => gloss(h, item), a = cur.attempt;
+  let h;
+  if (s.kind !== "question") {
+    const kick = {example: "Worked example", synthesis: "Putting it together"}[s.kind];
+    h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.body));
+  } else {
+    const tag = s.guess ? "Guess first, not scored" : s.final_block ? "Final check" : s.retry ? "Again, from earlier"
+      : s.lesson ? "Check" : "";   // a review's header already says Review
+    const kick = [tag, s.book && esc(s.book)].filter(Boolean).join(" · ");
+    h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.prompt));
+    if (s.options) h += `<div class="opts">` + s.options.map((o, k) => `<button type="button" data-k="${k}"` +
+      (a ? ` disabled class="${o === a.reference ? "right" : ""} ${o === cur.answer ? "picked" : ""}"` : "") + `>${esc(o)}</button>`).join("") + `</div>`;
+    else if (!a) h += `<textarea id="answer" rows="4" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
+      `<div class="row"><button type="button" class="act primary" id="submit">Check answer</button><span class="hint">Ctrl+Enter</span></div>`;
+    else h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
+    if (a && s.guess) h += `<div class="after"><strong>${cur.answer === a.reference ? "Yes." : esc(a.reference) + "."}</strong> The next cards say why.</div>`;
+    else if (a) h += `<div class="after"><div class="answer">${md(a.reference)}</div>${a.explanation ? g(md(a.explanation)) : ""}` +
+      `${cur.data ? sourceLine(cur.data) : ""}</div>` + gradeHtml();
+  }
+  $("q").innerHTML = h;
+  $("q").querySelectorAll(".opts button").forEach(b => b.onclick = () => submit(s.options[+b.dataset.k]));
+  const box = $("answer");
+  if (box) {
+    box.oninput = () => { cur.draft = box.value; $("submit").disabled = !box.value.trim(); };
+    box.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("submit").click(); };
+    $("submit").disabled = !box.value.trim();
+    $("submit").onclick = () => submit(box.value);
+  }
+  $("q").querySelectorAll(".grades button").forEach(b => b.onclick = () => { cur.grade = b.dataset.g; drawQ(); canGo(); });
+  document.querySelectorAll("#card code").forEach(c => { if (c.textContent.length > 26) c.classList.add("wrap"); });
+}
+function gradeHtml(){
+  const fb = cur.fb;
+  if (!fb || fb.grade_status === "pending") return `<p class="waiting">Grading your answer…</p>`;
+  const units = (fb.idea_units || []).map(u => `<li class="${u.present ? "has" : "miss"}">${esc(u.unit)}</li>`).join("");
+  return `<div class="grade"><p><strong>${fb.needs_grade ? "Couldn't grade it. Pick a grade to go on." : `Graded ${esc(fb.proposed)}.`}</strong> ${esc(fb.note || "")}</p>` +
+    (units ? `<ul class="units">${units}</ul>` : "") +
+    `<div class="row grades" role="group" aria-label="Grade">` + GRADES.map(g => `<button type="button" class="act" data-g="${g}" aria-pressed="${cur.grade === g}">${g[0].toUpperCase() + g.slice(1)}</button>`).join("") +
+    `</div><p class="hint">Wrong grade? Pick another. Next keeps the one marked.</p></div>`;
+}
+
+async function submit(text){
+  if (!text.trim() || cur.busy) return;
+  const step = cur.step;
+  cur.busy = true; $("q").querySelectorAll("button").forEach(b => b.disabled = true);
+  if ($("answer")) $("answer").readOnly = true;
+  try {
+    let a;
+    try {
+      a = await post(`/sessions/${sid}/attempts`, {step_id: step.step_id, answer: text,
+        client: {rendered_at: cur.shown, submitted_at: now(), input_mode: "typed", device: "web"}});
+    } catch (e) {
+      if (!e.body?.answered) throw e;
+      a = await get(`/attempts/${e.body.attempt_id}`);   // answered already, say before a reload
+    }
+    if (cur?.step !== step) return;
+    shown(a, text);
+  } catch (e) { fail(e); } finally { if (cur?.step === step) { cur.busy = false; drawQ(); drawHelp(); canGo(); } }
+}
+function shown(a, text){   // the answer is in: show the reference, then wait for the grade
+  cur.attempt = a; cur.answer = text; cur.revealed = now();
+  $("note").textContent = "";
+  if (!cur.step.guess) poll(a.attempt_id);
+}
+async function poll(aid){
+  while (cur?.attempt?.attempt_id === aid) {
+    const fb = await get(`/attempts/${aid}`).catch(() => null);
+    if (cur?.attempt?.attempt_id !== aid) return;
+    if (fb && fb.grade_status !== "pending") {
+      cur.fb = fb; cur.grade = fb.proposed;
+      drawQ(); drawHelp(); canGo();
+      return;
+    }
+    await new Promise(r => setTimeout(r, 400));
+  }
+}
+
+// "I don't get this": an explanation card is told other ways; a question asks why first.
+function drawHelp(){
+  const s = cur.step, q = s.kind === "question";
+  if (q ? s.guess : s.kind !== "explain") { $("help").innerHTML = ""; return; }
+  const graded = cur.fb && cur.fb.final;   // once answered, help waits for the grade
+  const reasons = q ? Object.keys(REASONS).filter(r => !cur.tried.has(r) &&
+    (r === "unknown" ? !cur.attempt : r === "obvious" ? graded : !cur.attempt || graded)) : [];
+  let h = cur.help.map((it, k) => {
+    const x = it.sec, card = "answer" in x;
+    return `<div class="told" data-i="${k}"><p class="kicker">${esc(x.title)}</p>${md(x.text)}` +
+      (x.note ? `<p class="hint">${esc(x.note)}</p>` : "") +
+      (card && it.open ? `<div class="answer">${md(x.answer)}</div>` : "") + `<div class="row">` +
+      (card ? `<button type="button" class="act" data-act="open">${it.open ? "Hide answer" : "Show answer"}</button>` +
+        (it.added ? `<span class="done">In your reviews</span>` : `<button type="button" class="act" data-act="add">Add to reviews</button>`)
+      : (it.helped ? `<span class="done">Saved for the rewrite</span>` : `<button type="button" class="act" data-act="helped">This helped</button>`) +
+        (x.kind !== "answer" && !cur.wait ? `<button type="button" class="act" data-act="deeper">Closer, but still lost</button>` : "")) +
+      `</div></div>`;
+  }).join("");
+  if (cur.wait) h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
+  if (cur.err) h += `<p class="err" role="alert">${esc(cur.err)}</p>` +
+    (cur.retry ? `<div class="row"><button type="button" class="act" id="retry">Try again</button></div>` : "");
+  if (cur.help.length && !cur.wait) h += `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?"></textarea>` +
+    `<div class="row"><button type="button" class="act" id="ask">Ask</button></div>`;
+  if (!cur.wait && (q ? reasons.length : !cur.help.length)) h += cur.picking && q
+    ? `<p class="kicker" style="margin-top:1rem">What's getting in the way?</p><div class="row">` +
+      reasons.map(r => `<button type="button" class="act" data-r="${r}">${REASONS[r]}</button>`).join("") + `</div>` +
+      `<p class="hint">${reasons.includes("unknown") ? "Not knowing it shows the answer and counts as a miss; you can change the grade after." : "Each gets its own help."}</p>`
+    : `<div class="row"><button type="button" class="act quiet" id="dgt">I don't get this</button></div>`;
+  $("help").innerHTML = h;
+  const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+  on("dgt", () => { if (q) { cur.picking = true; drawHelp(); } else confuse({}, "Finding other ways to explain it"); });
+  on("retry", () => cur.retry());
+  on("ask", () => { const t = $("askq").value.trim(); if (t) confuse({question: t}, "Answering your question"); });
+  $("help").querySelectorAll("[data-r]").forEach(b => b.onclick = () => confuse({reason: b.dataset.r},
+    {unknown: "Explaining the answer", unclear: "Rewording the question", obvious: "Writing a case you could get wrong"}[b.dataset.r]));
+  $("help").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
+    const it = cur.help[+b.closest(".told").dataset.i], step = cur.step;
+    if (b.dataset.act === "open") { it.open = !it.open; return drawHelp(); }
+    if (b.dataset.act === "deeper") return confuse({deeper: it.sec.text}, "Taking it slower");
+    b.disabled = true;
+    try {
+      await post(`/confusions/${it.cid}/${b.dataset.act === "add" ? "card" : "helped"}`, {index: it.index});
+      it[b.dataset.act === "add" ? "added" : "helped"] = true;
+    } catch (e) { fail(e); }
+    if (cur?.step === step) drawHelp();
+  });
+}
+async function confuse(body, wait){
+  const step = cur.step;
+  Object.assign(cur, {wait, err: null, retry: null, picking: false});
+  drawHelp();
+  try {
+    const out = await post(`/steps/${step.step_id}/confusing`, body);
+    if (cur?.step !== step) return;
+    if (out.submitted) shown(out.submitted, out.submitted.answer || "I don't know");   // a miss, recorded
+    if (body.reason) cur.tried.add(body.reason);
+    out.sections.forEach((sec, index) => cur.help.push({cid: out.confusion_id, index, sec}));
+    if (out.error) Object.assign(cur, {err: out.error, retry: () => confuse(body, wait)});
+  } catch (e) {
+    if (cur?.step === step) Object.assign(cur, {err: e.message, retry: () => confuse(body, wait)});
+  }
+  if (cur?.step !== step) return;
+  cur.wait = null;
+  drawQ(); drawHelp(); canGo();
+}
+
+if (RUN) {
+  $("back").textContent = "Finish";
+  $("back").onclick = finish;
+  $("next").onclick = advance;
+  advance();
+} else {
+  const m = location.hash.match(/step=(\d+)/); i = m ? Math.min(+m[1], Math.max(steps.length - 1, 0)) : 0;
+  render();
+}
 </script>
 </body>
 </html>

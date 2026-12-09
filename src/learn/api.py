@@ -1,5 +1,6 @@
 """JSON HTTP API over the session engine, stdlib only. No auth: bind to localhost or the tailnet."""
 
+import hmac
 import json
 import re
 import threading
@@ -13,14 +14,17 @@ from importlib.metadata import version
 from learn import lessons, llm, lookups, reading, session, speech, store, streak
 
 ROUTES = []
+# Pages that drive a session as soon as they load: served only by a session's own server
+# (`learn lesson`, `learn review`), behind its token, never by `learn serve`.
+SESSION_ROUTES = []
 MAX_BODY = 1 << 20  # bytes
 MAX_AUDIO = 10 << 20  # bytes of 16 kHz mono WAV: about five minutes
 NO_SESSION = "no such session"  # GET /sessions/{id}'s 404, the app's sign it was lost
 
 
-def route(method, pattern, ctype="application/json"):
+def route(method, pattern, ctype="application/json", table=ROUTES):
     def wrap(fn):
-        ROUTES.append((method, re.compile(f"^{pattern}$"), fn, ctype))
+        table.append((method, re.compile(f"^{pattern}$"), fn, ctype))
         return fn
     return wrap
 
@@ -94,7 +98,7 @@ def lesson_page(conn, lesson_id):
                           " ORDER BY s.pos", (lesson_id,)):
         if session._old_guess(conn, r):  # sessions skip these too
             continue
-        step = {"item_id": r["item_id"], "final_block": bool(r["final_block"]),
+        step = {"step_id": r["id"], "item_id": r["item_id"], "final_block": bool(r["final_block"]),
                 "kind": r["kind"], "body": r["body"]}
         if r["kind"] == "question":
             step |= {k: r[k] for k in ("prompt", "type", "answer", "explanation",
@@ -107,9 +111,26 @@ def lesson_page(conn, lesson_id):
 @route("GET", r"/lessons/(\d+)/page")
 def get_lesson_page(conn, body, lesson_id):
     """The lesson as one self-contained HTML page, one card at a time."""
+    return _page(lesson_page(conn, int(lesson_id)))
+
+
+@route("GET", r"/lessons/(\d+)/page", table=SESSION_ROUTES)
+def run_lesson_page(conn, body, lesson_id):
+    """The lesson page running session ?session=id: answers, grades and "I don't get
+    this", through the session endpoints below."""
+    return _page(lesson_page(conn, int(lesson_id)) | {"session": int(body["session"])})
+
+
+@route("GET", "/review/page", table=SESSION_ROUTES)
+def run_review_page(conn, body):
+    """The lesson page running session ?session=id, which has no lesson of its own: due
+    reviews, then unfinished lesson cards."""
+    return _page({"title": "Review", "items": [], "steps": [], "session": int(body["session"])})
+
+
+def _page(data):
     page = resources.files("learn").joinpath("lesson_page.html").read_text()
-    data = json.dumps(lesson_page(conn, int(lesson_id))).replace("<", "\\u003c")
-    return 200, page.replace("/*DATA*/", data)
+    return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
 @route("POST", "/cards")
@@ -378,17 +399,27 @@ def delete_pause(conn, body, pid):
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
-def make_handler(path, allowed_hosts):
+def make_handler(path, allowed_hosts, token=None):
+    """With `token`, a session's own server: it adds SESSION_ROUTES and refuses every
+    request that doesn't carry the token, so no other page or process can use it."""
+    routes = SESSION_ROUTES + ROUTES if token else ROUTES
+
     class Handler(BaseHTTPRequestHandler):
         def _dispatch(self, method):
             host = urllib.parse.urlsplit(f"//{self.headers.get('Host', '')}").hostname
             if host not in allowed_hosts:  # blocks DNS-rebinding pages in a browser
                 return self._send(403, {"error": "unknown Host"})
-            for m, pattern, fn, want in ROUTES:
-                match = pattern.match(self.path.split("?")[0])
+            url = urllib.parse.urlsplit(self.path)
+            for r in routes:
+                m, pattern, fn, want = r
+                match = pattern.match(url.path)
                 if m == method and match:
                     break
             else:
+                match = None
+            if token and not self._has_token(url, page=bool(match) and r in SESSION_ROUTES):
+                return self._send(403, {"error": "missing or wrong token"})
+            if not match:
                 return self._send(404, {"error": "not found"})
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -438,6 +469,12 @@ def make_handler(path, allowed_hosts):
             finally:
                 conn.close()
             self._send(status, out)
+
+        def _has_token(self, url, page):
+            sent = self.headers.get("X-Learn-Token", "")
+            if page:  # the browser's first request carries it in its URL
+                sent = sent or dict(urllib.parse.parse_qsl(url.query)).get("token", "")
+            return hmac.compare_digest(sent.encode(), token.encode())
 
         def _send(self, status, out):
             html = isinstance(out, str)  # a page; every other reply is JSON

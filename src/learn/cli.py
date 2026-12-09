@@ -5,13 +5,17 @@ import argparse
 import json
 import os
 import re
+import secrets
 import sqlite3
 import stat
 import subprocess
 import sys
+import threading
 import time
+import webbrowser
 from collections import Counter
 from datetime import date, datetime
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from fsrs import Rating
@@ -134,102 +138,57 @@ def drill(arg: str, inp=None, conn=None) -> int:
     return saved
 
 
-LETTERS = {"a": "again", "h": "hard", "g": "good", "e": "easy"}
+POLL = 0.3  # seconds between checks that the session has ended
+IDLE = 2  # seconds a connection may sit without a request, so none holds the exit up
 
 
-def read_attempt(inp) -> str:
-    """Every question needs an attempt; a blank answer is asked again."""
-    while not (answer := read_answer(inp)):
-        print("An answer is required; give your best attempt.")
-    return answer
+def run_session(conn, page: str) -> None:
+    """Open `page` running a new session in the browser and wait until it ends: Finish on
+    the page, or Ctrl-C here. A server of our own serves it on 127.0.0.1, never a running
+    `learn serve`, and only to requests carrying this session's token; it stops when the
+    session ends."""
+    # Not api.make_server: its restart recovery would fail a lesson that another
+    # `learn lesson` is generating right now.
+    token = secrets.token_urlsafe(32)
+    handler = api.make_handler(store.db_path_of(conn), api.LOCAL_HOSTS, token)
+    quiet = type("Quiet", (handler,), {"log_request": lambda *a: None,  # errors still log
+                                       "timeout": IDLE})
+    server = ThreadingHTTPServer(("127.0.0.1", 0), quiet)
+    server.daemon_threads = False  # server_close() then waits for replies in flight
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    sid = session.start(conn)
+    try:
+        url = f"http://127.0.0.1:{server.server_port}{page}?session={sid}&token={token}"
+        print(f"Answer in your browser: {url}\nFinish there, or press Ctrl-C here.", flush=True)
+        webbrowser.open(url)
+        while not conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]:
+            time.sleep(POLL)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        session.end(conn, sid)  # whatever is left open is picked up next time
+        server.shutdown()
+        server.server_close()
+        session.drain()  # grades still running in this process
+    print("Session ended.")
 
 
-def drive(conn, sid: int, inp) -> int:
-    """Serve cards until nothing is left now. Returns cards graduated."""
-    graduated, prev = 0, None
-    while True:
-        step = session.next_step(conn, sid)  # moving on applies the previous grade
-        if prev:
-            fb = session.feedback(conn, prev)
-            if fb["graduated"]:
-                graduated += 1
-                print(f"Graduated into reviews; first review {fb['next_review'][:10]}.")
-            elif fb["final"] == "again":
-                print("It comes back later in this session.")
-            elif fb["next_review"]:
-                print(f"Next review {fb['next_review'][:10]}.")
-            prev = None
-        if step is None:
-            return graduated
-        if step["kind"] != "question":
-            print(f"\n[{step['kind']}] {step['body']}")
-            print("[Enter to continue]", flush=True)
-            if not inp.readline():
-                sys.exit("stdin closed")
-            continue
-        tag = ("guess first, not scored" if step["guess"] else "final check"
-               if step["final_block"] else "retry" if step["retry"]
-               else "lesson question" if step["lesson"] else "review")
-        print(f"\n--- {tag} (~{step['review_minutes']} min of reviews"
-              f" and ~{step['lesson_minutes']} min of lessons left) ---\nQ: {step['prompt']}")
-        for opt in step.get("options", []):
-            print(f"  - {opt}")
-        rendered = time.monotonic()
-        answer = read_attempt(inp)
-        out = session.submit(conn, sid, step["step_id"], answer, {
-            "rendered_at": rendered, "submitted_at": time.monotonic(),
-            "input_mode": "typed", "device": "cli"})
-        revealed = time.monotonic()
-        if step["guess"]:  # no grade: the right option, then the card that teaches it
-            print(f"Right answer: {out['reference']}")
-            continue
-        print(f"Reference: {out['reference']}")
-        if out["explanation"]:
-            print(f"Why: {out['explanation']}")
-        print("(grading ...)", flush=True)
-        session.drain()
-        fb = session.feedback(conn, out["attempt_id"])
-        print(f"Grade: {fb['proposed'] or '-'}. {fb['note']}")
-        for m in fb["idea_units"] or []:
-            print(f"  [{'x' if m.get('present') else ' '}] {m.get('unit')}")
-        keep = f"Enter = keep {fb['proposed']}, " if fb["proposed"] else ""
-        while True:
-            print(f"Change? [{keep}a = Again, h = Hard, g = Good, e = Easy]: ", end="",
-                  flush=True)
-            line = inp.readline()
-            choice = line.strip().lower()[:1]
-            if choice in LETTERS or (fb["proposed"] and (choice == "" or not line)):
-                break
-            if not line:
-                sys.exit("stdin closed before a grade was given")
-        session.set_grade(conn, out["attempt_id"], LETTERS.get(choice),
-                          {"revealed_at": revealed, "graded_at": time.monotonic()})
-        prev = out["attempt_id"]
-
-
-def lesson(target: str | None, context: str = "", inp=None, conn=None,
-           continue_from=None) -> int:
+def lesson(target: str | None, context: str = "", conn=None, continue_from=None) -> int:
+    """Write the lesson (or find it written), then run a session on its page. Returns its id."""
     conn = conn or store.connect()
     print(f"Continuing lesson {continue_from} ..." if continue_from is not None
           else f"Writing a lesson on {target!r} ...", flush=True)
     lesson_id = lessons.create(conn, target or "", context, continue_from)
-    n = review(inp, conn)
+    run_session(conn, f"/lessons/{lesson_id}/page")
     if left := lessons.leftover_pieces(conn, lesson_id):
         print(f"Left for a follow-up lesson: {', '.join(left)}."
               f"\nContinue with: learn lesson --continue {lesson_id}")
-    return n
+    return lesson_id
 
 
-def review(inp=None, conn=None) -> int:
-    """An open-ended session: due reviews first, then lesson cards."""
-    conn = conn or store.connect()
-    sid = session.start(conn)
-    try:
-        n = drive(conn, sid, inp or sys.stdin)
-    finally:
-        session.end(conn, sid)  # whatever is left open is picked up next time
-    print("\nNothing more to do right now.")
-    return n
+def review(conn=None) -> None:
+    """An open-ended session in the browser: due reviews first, then lesson cards."""
+    run_session(conn or store.connect(), "/review/page")
 
 
 def show_streak(conn=None) -> dict:
@@ -413,12 +372,13 @@ def check_backend(parser):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="learn", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    lesson_p = p = sub.add_parser("lesson", help="learn a target through a card lesson")
+    lesson_p = p = sub.add_parser("lesson", help="learn a target through a card lesson, in"
+                                  " the browser")
     p.add_argument("target", nargs="?")
     p.add_argument("--context", type=Path, help="file with text to build the lesson from")
     p.add_argument("--continue", type=int, dest="continue_from", metavar="LESSON_ID",
                    help="teach the pieces that lesson left for a follow-up")
-    sub.add_parser("review", help="due reviews, then unfinished lesson cards")
+    sub.add_parser("review", help="due reviews, then unfinished lesson cards, in the browser")
     sub.add_parser("streak", help="show streak and what you have learned")
     p = sub.add_parser("pause", help="pause the streak for a date range")
     p.add_argument("start", type=date.fromisoformat)

@@ -1,4 +1,5 @@
 import io
+import webbrowser
 
 import pytest
 
@@ -30,6 +31,11 @@ def isolate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(speech, "whisper", no_real_whisper)
     monkeypatch.setattr(lessons, "fetch_text", lambda url: PAGES.get(url, ""))
+
+    def no_real_browser(url):  # a session's page
+        raise AssertionError("test tried to open a real browser")
+
+    monkeypatch.setattr(webbrowser, "open", no_real_browser)
     yield
     session.drain()
 

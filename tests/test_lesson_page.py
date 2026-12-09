@@ -1,13 +1,17 @@
 import json
+import queue
 import threading
 import urllib.error
 import urllib.request
+import webbrowser
+from datetime import timedelta
 
 import pytest
 from conftest import lesson_json
+from fsrs import Rating
 from playwright.sync_api import sync_playwright
 
-from learn import api, lessons
+from learn import api, cli, lessons, store
 
 CALLERS_GUESS = {"options": ["Callers that go through the math module",
                              "Earlier from-imports of sqrt", "Callers running in another thread"],
@@ -81,6 +85,18 @@ def test_the_page_is_self_contained_html(lesson):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(f"{base}/lessons/999/page")
     assert e.value.code == 404
+
+
+def test_learn_serve_has_no_page_that_runs_a_session(lesson):
+    """Only a session's own server, behind its token, serves pages that drive a session."""
+    base, lesson_id, _ = lesson
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(f"{base}/review/page?session=1")
+    assert e.value.code == 404
+    with urllib.request.urlopen(f"{base}/lessons/{lesson_id}/page") as r:
+        plain = r.read()
+    with urllib.request.urlopen(f"{base}/lessons/{lesson_id}/page?session=1") as r:
+        assert r.read() == plain  # the read-through page; ?session= changes nothing
 
 
 def test_old_guesses_are_skipped_as_sessions_skip_them(lesson, conn):
@@ -175,3 +191,180 @@ def test_a_clicked_term_stays_pinned_until_clicked_away(lesson):
         page.mouse.click(1, 899)
         assert page.locator(".tip").count() == 0
         browser.close()
+
+
+# ---------- `learn lesson` and `learn review` run their session on the page ----------
+
+STATE = """() => {
+  if (/Nothing more to do|Session ended/.test(document.getElementById("card").innerText)) return "done";
+  if (document.querySelector("#help .waiting, #q .waiting")) return null;
+  if (document.querySelector("#answer:not([readonly])")) return "free";
+  if (document.querySelector(".opts button:not([disabled])")) return "pick";
+  if (!document.getElementById("next").disabled) return "next";
+  return null;
+}"""
+
+
+def open_card(conn):
+    """The card on screen, as the database has it."""
+    return conn.execute("SELECT s.id, s.retry, s.kind AS step_kind, c.kind, c.answer"
+                        " FROM steps s LEFT JOIN cards c ON c.id = s.card_id WHERE s.served_at"
+                        " IS NOT NULL ORDER BY s.served_at DESC, s.id DESC").fetchone()
+
+
+def in_browser(monkeypatch, argv, size, drive):
+    """Run `learn <argv>` as the terminal would, and drive the page it opens in Chromium.
+    Returns the URL, once the command has returned."""
+    opened, done, errors = queue.Queue(), [], []
+    monkeypatch.setattr(webbrowser, "open", opened.put)
+    command = threading.Thread(target=lambda: done.append(cli.main(argv)), daemon=True)
+    command.start()
+    url = opened.get(timeout=60)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": size[0], "height": size[1]})
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and errors.append(m.text))
+        page.goto(url)
+        drive(page)
+        browser.close()
+    command.join(30)
+    assert done == [None] and errors == []
+    return url
+
+
+def step_through(page, conn, on_card):
+    """Answer every card until the session is done: `on_card(page, card)` may act on a
+    card first and return True to say it answered it; otherwise the right answer is given."""
+    while (state := page.wait_for_function(STATE, timeout=30_000).json_value()) != "done":
+        card = open_card(conn)
+        if state in ("free", "pick", "next") and on_card(page, card, state):
+            continue
+        if state == "free":
+            page.fill("#answer", card["answer"] if card["kind"] == "exact" else "the right idea")
+            page.click("#submit")
+        elif state == "pick":
+            options = page.locator(".opts button")
+            right = options.filter(has_text=card["answer"]) if card["kind"] == "mc" else options
+            right.first.click()
+        else:
+            assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+            page.click("#next")
+
+
+def stopped(url):
+    """Nothing listens there any more: the connection fails, not just the request."""
+    with pytest.raises(urllib.error.URLError) as e:
+        urllib.request.urlopen(f"{url.split('/lessons')[0].split('/review')[0]}/version",
+                               timeout=2)
+    return not isinstance(e.value, urllib.error.HTTPError)
+
+
+def told_other_ways(page):
+    """"I don't get this" on an explanation card: three other ways, one marked as helping,
+    a slower take on it, then his own question answered."""
+    page.click("#dgt")
+    page.wait_for_selector("#help .told >> nth=2")
+    page.click("#help .told >> nth=0 >> text=This helped")
+    page.wait_for_selector("text=Saved for the rewrite")
+    page.click("#help .told >> nth=0 >> text=Closer, but still lost")
+    page.wait_for_selector("#help .told >> nth=3")
+    page.fill("#askq", "Why does the lookup happen late?")
+    page.click("#ask")
+    page.wait_for_selector("#help .told >> nth=4")
+
+
+def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
+    fake.lesson["items"][1]["questions"][1] |= {"pre": True, "guess": CALLERS_GUESS}
+    seen = set()
+
+    def on_card(page, card, state):
+        if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
+            seen.add("guess")  # not graded: the right option, then on
+            page.click(f".opts button >> text={CALLERS_GUESS['options'][0]}")
+            assert page.locator(".opts button.right").inner_text() == CALLERS_GUESS["answer"]
+            page.wait_for_selector("text=The next cards say why.")
+            assert page.locator(".grades").count() == 0
+            return True
+        if card["step_kind"] == "explain" and "explain" not in seen:
+            seen.add("explain")
+            told_other_ways(page)
+            return False
+        if state != "free" or card["kind"] != "free" or card["retry"]:
+            return False
+        if "wrong" not in seen:  # reworded first, then a wrong answer graded Again
+            seen.add("wrong")
+            page.click("#dgt")
+            page.click("text=The question is unclear")
+            page.wait_for_selector("#help .told >> text=Asked another way")
+            page.fill("#answer", "no idea, something about imports")
+            page.click("#submit")
+            page.wait_for_selector("text=Graded again.")
+            assert page.locator(".units li.miss").count() >= 1
+            page.click("#next")
+            return True
+        if "unknown" not in seen:  # "I don't know": the answer, why, then a contrast case
+            seen.add("unknown")
+            page.click("#dgt")
+            page.click("text=I don't know the answer")
+            page.wait_for_selector("#help .told >> text=Why that's the answer")
+            page.wait_for_selector("text=Graded again.")
+            page.click("#dgt")
+            page.click("text=This is obvious to me")
+            page.click("#help .told >> text=Add to reviews")
+            page.wait_for_selector("text=In your reviews")
+            page.click("#next")
+            return True
+        return False
+
+    url = in_browser(monkeypatch, ["lesson", "monkey patching"], (1280, 900),
+                     lambda page: step_through(page, conn, on_card))
+    assert "/lessons/1/page?session=" in url and stopped(url)
+    assert seen == {"guess", "explain", "wrong", "unknown"}
+    modes = [r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")]
+    assert modes == ["explain", "deeper", "ask", "unclear", "unknown", "obvious"]
+    assert conn.execute("SELECT count(*) FROM helped").fetchone()[0] == 1
+    # Every lesson card graduated, the two misses after their retries, and the contrast
+    # card he added was reviewed in the same session.
+    assert conn.execute("SELECT count(*) FROM cards WHERE item_id IS NOT NULL"
+                        " AND fsrs_card IS NULL").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM review_logs WHERE origin = 'review'"
+                        ).fetchone()[0] == 1
+    assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
+
+
+def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
+    t0 = store.now() - timedelta(days=3)
+    for prompt in ("Why does a patched module attribute reach every caller?",
+                   "What does a def statement bind?"):
+        cid = store.add_card(conn, prompt, f"Answer to: {prompt}", "src", idea_units=["u"])
+        store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
+    first, second = [r[0] for r in conn.execute("SELECT id FROM cards ORDER BY id")]
+    asked = []
+
+    def on_card(page, card, state):
+        if state != "free":
+            return False
+        asked.append(card["id"])
+        if len(asked) > 2:  # the retry: answered right
+            return False
+        if len(asked) == 1:  # graded Good, changed to Easy
+            page.fill("#answer", "the right answer: callers look it up on the module")
+            page.click("#submit")
+            page.wait_for_selector("text=Graded good.")
+            page.click(".grades >> text=Easy")
+        else:  # "I don't know" is a miss, asked again later in the session
+            page.click("#dgt")
+            page.click("text=I don't know the answer")
+            page.wait_for_selector("text=Graded again.")
+        page.click("#next")
+        return True
+
+    url = in_browser(monkeypatch, ["review"], (390, 844),
+                     lambda page: step_through(page, conn, on_card))
+    assert "/review/page?session=" in url and stopped(url)
+    logs = {r["card_id"]: (r["proposed_rating"], r["rating"]) for r in conn.execute(
+        "SELECT * FROM review_logs WHERE origin = 'review'")}
+    assert logs == {first: (Rating.Good, Rating.Easy), second: (Rating.Again, Rating.Again)}
+    assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?"
+                        " AND done_at IS NOT NULL", (second,)).fetchone()[0] == 1
