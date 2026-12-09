@@ -43,6 +43,24 @@ def test_no_tools_and_no_mcp_by_default(real):
     assert not Path(kw["cwd"]).exists()
 
 
+def test_a_temp_dir_still_held_after_the_call_does_not_lose_the_reply(real, monkeypatch):
+    """On Windows a process the CLI started can still hold the dir (WinError 32, #46)."""
+    ask, _ = real
+
+    def held(real_call):
+        def call(path, *a, **kw):
+            if "learn-llm-" in os.fspath(path):
+                raise PermissionError(32, "The process cannot access the file", path)
+            return real_call(path, *a, **kw)
+        return call
+
+    # Windows also refuses unlink on a directory with PermissionError, which steers
+    # tempfile's cleanup the same way on every OS this test runs on.
+    monkeypatch.setattr(os, "rmdir", held(os.rmdir))
+    monkeypatch.setattr(os, "unlink", held(os.unlink))
+    assert ask("hi") == ({"grade": "good", "reason": "L4"}, "claude-x")
+
+
 def test_search_allows_only_websearch(real):
     ask, calls = real
     ask("find", search=True)

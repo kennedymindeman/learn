@@ -53,7 +53,9 @@ def ask(prompt: str, search: bool = False) -> tuple[dict, str]:
     else:
         tools = ["--tools", "WebSearch", "--allowedTools", "WebSearch"] if search else ["--tools", ""]
         cmd = ["claude", "-p", "--output-format", "json", *tools, *ISOLATION]
-    with tempfile.TemporaryDirectory(prefix="learn-llm-") as cwd:  # removed when done
+    # Removed when done; on Windows a process the CLI started can still hold it (#46), so a
+    # failed cleanup leaves the dir in %TEMP% rather than losing the reply.
+    with tempfile.TemporaryDirectory(prefix="learn-llm-", ignore_cleanup_errors=True) as cwd:
         stdout = subprocess.run(
             cmd, input=prompt, capture_output=True, text=True, check=True, cwd=cwd,
             timeout=SEARCH_TIMEOUT if search else TIMEOUT,
