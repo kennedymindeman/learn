@@ -94,7 +94,7 @@ def lesson_page(conn, lesson_id):
                           " ORDER BY s.pos", (lesson_id,)):
         if session._old_guess(conn, r):  # sessions skip these too
             continue
-        step = {"item_id": r["item_id"], "final_block": bool(r["final_block"]),
+        step = {"step_id": r["id"], "item_id": r["item_id"], "final_block": bool(r["final_block"]),
                 "kind": r["kind"], "body": r["body"]}
         if r["kind"] == "question":
             step |= {k: r[k] for k in ("prompt", "type", "answer", "explanation",
@@ -106,10 +106,22 @@ def lesson_page(conn, lesson_id):
 
 @route("GET", r"/lessons/(\d+)/page")
 def get_lesson_page(conn, body, lesson_id):
-    """The lesson as one self-contained HTML page, one card at a time."""
+    """The lesson as one self-contained HTML page, one card at a time. With ?session=id
+    (or ?session=new) the page runs that session instead: answers, grades and "I don't get
+    this", through the session endpoints below."""
+    return _page(lesson_page(conn, int(lesson_id)))
+
+
+@route("GET", "/review/page")
+def get_review_page(conn, body):
+    """The lesson page running a session with no lesson of its own: due reviews, then
+    unfinished lesson cards. ?session=id runs that session; without it, a new one."""
+    return _page({"title": "Review", "items": [], "steps": [], "review": True})
+
+
+def _page(data):
     page = resources.files("learn").joinpath("lesson_page.html").read_text()
-    data = json.dumps(lesson_page(conn, int(lesson_id))).replace("<", "\\u003c")
-    return 200, page.replace("/*DATA*/", data)
+    return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
 @route("POST", "/cards")

@@ -1,6 +1,6 @@
 # learn
 
-Card lessons with check questions that feed spaced repetition (FSRS), a book reader with word lookups, and an explain-this-PR drill. A model writes lessons and grades answers; you learn from the terminal (`learn lesson`, `learn review`) or from the iPhone app in `ios/`, which talks to `learn serve`.
+Card lessons with check questions that feed spaced repetition (FSRS), a book reader with word lookups, and an explain-this-PR drill. A model writes lessons and grades answers; you learn in the browser (`learn lesson`, `learn review` open the page) or from the iPhone app in `ios/`, which talks to `learn serve`.
 
 ## Install
 
@@ -22,6 +22,17 @@ The database lives at `~/.local/share/learn/learn.db`. Spoken answers use mlx-wh
 - `copilot` runs [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) 1.0.122 or later, with the prompt on stdin, no tools, no custom instructions, and only `web_search` when finding sources. `COPILOT_MODEL` picks its model. Older Copilot CLI versions read the empty tool list as every tool, so update first. Copilot hooks you've configured still run and see each prompt. Learn puts a word joiner after every `@` it sends, so text from a fetched page can't make Copilot attach a file with `@path`.
 
 Each call runs in an empty temporary directory, so no project instructions load. Learn fetches cited pages itself; the model never does.
+
+## Lessons and reviews in the browser
+
+You answer every card in the browser; the terminal only starts the session. The flow is the same with either backend: set `LEARN_LLM=copilot` (or leave the `claude` default) before running the command, and that CLI writes the lesson and grades your answers.
+
+- `learn lesson "TARGET"` writes the lesson first, printing its progress in the terminal, then opens its page. `learn lesson --continue ID` does the same for the pieces a lesson left for a follow-up.
+- `learn review` opens the same page with due reviews first, then unfinished lesson cards.
+
+On the page you type an answer (or pick an option) and press Check answer. The reference answer shows at once; the model's grade, with the ideas it found and missed, follows a few seconds later. Change the grade if it is wrong, then press Next, which keeps the grade marked. A missed card comes back later in the same session. "I don't get this" on an explanation card tells it three other ways; on a question it first asks why (you don't know the answer, the question is unclear, or it is obvious to you) and gives that reason's help. Each answer it gives can be marked "This helped", taken slower with "Closer, but still lost", or followed by a question of your own, and a card it offers can be added to your reviews.
+
+Finish on the page, or Ctrl-C in the terminal, ends the session; whatever was left open is picked up next time. The command serves the page from a server of its own on 127.0.0.1 and a free port, stopped when the session ends. If `learn serve` is already running on port 8765 for the same database, the page uses it instead.
 
 ## Serving the API
 

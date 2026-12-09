@@ -4,6 +4,11 @@ import re
 import sqlite3
 import subprocess
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
 from datetime import timedelta
 from pathlib import Path
 
@@ -12,7 +17,7 @@ import test_store
 from conftest import script
 from fsrs import Rating
 
-from learn import cli, lessons, llm, store
+from learn import api, cli, lessons, llm, session, store
 
 QUESTIONS = [{"question": f"Why line {i}?", "answer": f"Because L{i}."} for i in range(1, 9)]
 
@@ -82,35 +87,118 @@ def test_failed_proposal_requires_explicit_grade(monkeypatch, conn):
     assert cli.confirm_grade(None, script("", "e")) == Rating.Easy
 
 
-def test_review_session_in_terminal(conn, capsys, fake):
-    t0 = store.now() - timedelta(days=3)
-    cid = store.add_card(conn, "Due Q", "Due A", "src", idea_units=["u"])
-    store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
-    later = store.add_card(conn, "Later Q", "Later A", "src")
-    store.record_review(conn, later, Rating.Good, "", origin="lesson")
+def ended_in_browser(monkeypatch):
+    """Stand in for the browser: each page opened ends its session at once, over HTTP, as
+    the page's Finish does. Returns the URLs opened."""
+    opened = []
 
-    cli.review(inp=script("", ".", "the right", "answer", ".", "e"), conn=conn)
+    def finish(url):
+        opened.append(url)
+        parts = urllib.parse.urlsplit(url)
+        sid = urllib.parse.parse_qs(parts.query)["session"][0]
+        req = urllib.request.Request(f"{parts.scheme}://{parts.netloc}/sessions/{sid}/end",
+                                     data=b"{}", headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=10).close()
 
-    log = conn.execute("SELECT * FROM review_logs WHERE origin = 'review'").fetchone()
-    assert (log["card_id"], log["proposed_rating"], log["rating"]) == (
-        cid, Rating.Good, Rating.Easy)
+    monkeypatch.setattr(webbrowser, "open", finish)
+    return opened
+
+
+def test_review_opens_the_review_page_and_stops_its_server_when_the_session_ends(
+        conn, capsys, monkeypatch):
+    opened = ended_in_browser(monkeypatch)
+    cli.main(["review"])
+    [url] = opened
+    parts = urllib.parse.urlsplit(url)
+    # Its own server, on localhost only, gone once the page ended the session.
+    assert parts.hostname == "127.0.0.1" and parts.port != cli.SERVE_PORT
+    assert parts.path == "/review/page"
+    sid = int(urllib.parse.parse_qs(parts.query)["session"][0])
+    assert conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(f"http://127.0.0.1:{parts.port}/version", timeout=2)
+    assert "Session ended." in capsys.readouterr().out
+
+
+def test_the_session_server_binds_only_to_localhost(conn, monkeypatch):
+    bound = []
+    real = cli.ThreadingHTTPServer
+
+    def spy(address, handler):
+        server = real(address, handler)
+        bound.append(server.server_address)
+        return server
+
+    monkeypatch.setattr(cli, "ThreadingHTTPServer", spy)
+    ended_in_browser(monkeypatch)
+    cli.review(conn)
+    [(host, _)] = bound
+    assert host == "127.0.0.1"
+
+
+def test_ctrl_c_ends_the_session_and_stops_the_server(conn, capsys, monkeypatch):
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(time, "sleep", interrupt)
+    cli.review(conn)
+    [url] = opened
+    port = urllib.parse.urlsplit(url).port
+    assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
+    with pytest.raises(urllib.error.URLError):
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=2)
+    assert "Session ended." in capsys.readouterr().out
+
+
+def test_a_running_serve_on_the_same_database_is_reused(conn, monkeypatch):
+    serve = api.make_server(port=0)
+    threading.Thread(target=serve.serve_forever, daemon=True).start()
+    monkeypatch.setattr(cli, "SERVE_PORT", serve.server_port)
+    started = []
+    monkeypatch.setattr(cli, "ThreadingHTTPServer", lambda *a: started.append(a))
+    opened = ended_in_browser(monkeypatch)
+    try:
+        cli.review(conn)
+    finally:
+        serve.shutdown()
+        serve.server_close()
+    assert opened[0].startswith(f"http://127.0.0.1:{serve.server_port}/review/page?session=")
+    assert started == []
+
+
+def test_a_serve_on_another_database_is_not_reused(conn, monkeypatch, tmp_path):
+    other = store.connect(tmp_path / "other.db")
+    for _ in range(3):  # its sessions 1 to 3, so it has the one we start too
+        session.start(other)
+    serve = api.make_server(port=0, path=tmp_path / "other.db")
+    threading.Thread(target=serve.serve_forever, daemon=True).start()
+    monkeypatch.setattr(cli, "SERVE_PORT", serve.server_port)
+    opened = ended_in_browser(monkeypatch)
+    try:
+        cli.review(conn)
+    finally:
+        serve.shutdown()
+        serve.server_close()
+    assert urllib.parse.urlsplit(opened[0]).port != serve.server_port
+
+
+def test_lesson_writes_the_lesson_then_opens_its_page(conn, capsys, fake, monkeypatch):
+    opened = ended_in_browser(monkeypatch)
+    cli.main(["lesson", "monkey patching"])
+    [url] = opened
+    assert urllib.parse.urlsplit(url).path == "/lessons/1/page"
     out = capsys.readouterr().out
-    assert "Due Q" in out and "Later Q" not in out and "An answer is required" in out
-    # The reference prints before the grade.
-    assert out.index("Reference: Due A") < out.index("Grade: good")
-
-
-def test_lesson_in_terminal(conn, capsys, fake):
-    n = cli.lesson("monkey patching", inp=_Responder(conn), conn=conn)
-    out = capsys.readouterr().out
-    assert n == 6 and "Graduated into reviews" in out and "[example]" in out
-    assert "final check" in out and "Nothing more to do" in out
+    assert out.index("Writing a lesson on 'monkey patching'") < out.index("Answer in your browser")
 
 
 def test_lesson_says_how_to_continue_an_oversized_target(conn, capsys, fake, monkeypatch):
     from conftest import oversized_lesson_json
     fake.lesson = oversized_lesson_json()
-    cli.lesson("everything about Python", inp=_Responder(conn), conn=conn)
+    ended_in_browser(monkeypatch)
+    cli.lesson("everything about Python", conn=conn)
     out = capsys.readouterr().out
     assert "piece 6, piece 7" in out and "learn lesson --continue 1" in out
     calls = []
@@ -121,49 +209,14 @@ def test_lesson_says_how_to_continue_an_oversized_target(conn, capsys, fake, mon
         cli.main(["lesson"])  # a target or --continue is required
 
 
-class _Responder:
-    """Fake stdin: Enter on cards and grade prompts, a correct answer on questions."""
-
-    def __init__(self, conn):
-        self.conn, self.queue = conn, []
-
-    def readline(self):
-        if not self.queue:
-            row = self.conn.execute(
-                "SELECT c.kind, c.answer, a.id AS aid FROM steps s JOIN cards c"
-                " ON c.id = s.card_id LEFT JOIN attempts a ON a.step_id = s.id"
-                " WHERE s.served_at IS NOT NULL AND s.done_at IS NULL").fetchone()
-            if row is None or row["aid"]:
-                return "\n"
-            ans = "the right idea" if row["kind"] == "free" else row["answer"]
-            self.queue = [ans + "\n", ".\n"]
-        return self.queue.pop(0)
-
-    def __iter__(self):
-        return iter(self.readline, "")
-
-
-def test_a_guess_in_terminal_is_labeled_and_not_graded(conn, capsys, monkeypatch):
-    from conftest import FakeLLM, lesson_json
-    data = lesson_json()
-    data["items"][1]["questions"][1] |= {"pre": True, "guess": {
-        "options": ["Callers that go through the math module", "Earlier from-imports of sqrt",
-                    "Callers running in another thread"], "answer": "Earlier from-imports of sqrt"}}
-    monkeypatch.setattr(llm, "ask", FakeLLM(lesson=data))
-    cli.lesson("monkey patching", inp=_Responder(conn), conn=conn)
-    out = capsys.readouterr().out
-    assert out.count("--- guess first, not scored") == 1
-    assert "Right answer: Earlier from-imports of sqrt" in out
-    assert out.count("Change? [") == 6  # the six scored asks; the guess has no grade
-
-
-def test_lesson_says_how_to_continue_after_a_stuck_piece(conn, capsys, fake):
+def test_lesson_says_how_to_continue_after_a_stuck_piece(conn, capsys, fake, monkeypatch):
     from conftest import lesson_json
     bad = lambda: dict(lesson_json()["items"][2], computed=[
         {"where": 0, "result": "nowhere", "question": "q?"}])
     fake.lesson["items"][2] = bad()
     fake.replacements = [[bad()] for _ in range(lessons.REPLACE_TRIES)]
-    cli.lesson("monkey patching", inp=_Responder(conn), conn=conn)
+    ended_in_browser(monkeypatch)
+    cli.lesson("monkey patching", conn=conn)
     out = capsys.readouterr().out
     assert "wrapping the saved original" in out and "learn lesson --continue 1" in out
 
@@ -524,7 +577,8 @@ def test_terminal_output_has_no_card_numbers(tmp_path, monkeypatch, conn, capsys
     (tmp_path / "c.md").write_text(CARD.format(q="c"))
     monkeypatch.setattr(llm, "ask", fake)
     cli.import_cards(tmp_path, conn)
-    cli.lesson("t", inp=_Responder(conn), conn=conn)
+    ended_in_browser(monkeypatch)
+    cli.lesson("t", conn=conn)
     out = capsys.readouterr().out
     assert not COUNTS.search(out), COUNTS.search(out)[0]
 
