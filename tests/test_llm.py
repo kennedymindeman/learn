@@ -43,6 +43,20 @@ def test_no_tools_and_no_mcp_by_default(real):
     assert not Path(kw["cwd"]).exists()
 
 
+def test_a_temp_dir_still_held_after_the_call_does_not_lose_the_reply(real, monkeypatch):
+    """On Windows a process the CLI started can still hold the dir (WinError 32, #46)."""
+    ask, _ = real
+    rmdir = os.rmdir
+
+    def held(path, *a, **kw):
+        if "learn-llm-" in os.fspath(path):
+            raise PermissionError(32, "The process cannot access the file", path)
+        return rmdir(path, *a, **kw)
+
+    monkeypatch.setattr(os, "rmdir", held)
+    assert ask("hi") == ({"grade": "good", "reason": "L4"}, "claude-x")
+
+
 def test_search_allows_only_websearch(real):
     ask, calls = real
     ask("find", search=True)
