@@ -8,11 +8,13 @@ Recorded by `record.py` in this directory:
 uv run --locked python .pr-assets/issue-40/record.py SCRATCH_DIR
 ```
 
-The script runs `cli.main([...])` in a subprocess, as the `learn` entry point does. The one difference is that it sets `cli.SERVE_PORT` to a closed port, so the command never probes a `learn serve` already running on this machine against the real database.
+The script runs `cli.main([...])` in a subprocess, as the `learn` entry point does. The command never contacts a `learn serve`, so one running on this machine against the real database is left alone.
+
+Before driving each page, the script loaded the same URL without its `&token=` part. The server answered 403 both times.
 
 ## Lesson: `learn lesson "monkey patching" --context context.txt` (1280 x 900)
 
-1. The terminal printed "Writing a lesson on 'monkey patching' ...", then the page URL, then waited.
+1. The terminal printed "Writing a lesson on 'monkey patching' ...", then the page URL with its session and token, then waited.
 2. First explanation card (`lesson-1-explain-card.png`). "I don't get this" gave three other ways. "This helped" on the first one, then "Closer, but still lost" on it, then a question of my own (`lesson-2-dont-get-this-explain.png`).
 3. First free-recall question: "I don't get this" offered the reasons (`lesson-3-why-reasons.png`). "The question is unclear" gave a rewording.
 4. Typed a wrong free-text answer (`lesson-4-free-text-typed.png`). It was graded Again, with the missing idea unit listed (`lesson-5-free-text-graded-again.png`).
@@ -30,6 +32,6 @@ Two cards were seeded as due (reviewed three days earlier).
 3. The second card came back as a retry and was answered right. The page showed "Nothing more to do right now." (`review-done.png`, the final screenshot).
 4. The command printed "Session ended." and exited 0. The server was gone.
 
-Result printed by the script: exit 0, no page errors, and the server gone after each session.
+Result printed by the script: exit 0, no page errors, the page refused without its token, and the server gone after each session.
 
-Tested commit: 9d96941 (the code commit; the commit after it adds only this directory).
+Tested commit: b927ada (the token and no-reuse fix on top of 9d96941; the commit after it changes only this directory).

@@ -6,7 +6,6 @@ Run from the repo root: uv run --locked python .pr-assets/issue-40/record.py SCR
 """
 
 import os
-import socket
 import sqlite3
 import subprocess
 import sys
@@ -37,17 +36,9 @@ Path({log!r}).write_text(sys.argv[1])
 STATE = (REPO / "tests/test_lesson_page.py").read_text().split('STATE = """')[1].split('"""')[0]
 
 
-def closed_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def learn(scratch, env, *argv):
-    """`learn ARGV`, except that it never looks for a `learn serve` on this machine: one may
-    be running on the real database."""
-    code = (f"from learn import cli; cli.SERVE_PORT = {closed_port()};"
-            f" cli.main({list(argv)!r})")
+    """`learn ARGV`, as the entry point runs it."""
+    code = f"from learn import cli; cli.main({list(argv)!r})"
     log = (scratch / f"{argv[0]}.log").open("w")
     return subprocess.Popen([sys.executable, "-c", code], env=env, stdout=log,
                             stderr=subprocess.STDOUT, cwd=scratch)
@@ -103,6 +94,7 @@ def run(scratch, env, argv, size, on_card_for):
             page.screenshot(path=OUT / f"{argv[0]}-{name}.png", full_page=True)
             print("  screenshot", f"{argv[0]}-{name}.png")
 
+        without = page.goto(url.split("&token=")[0]).status  # the same URL, no token
         page.goto(url)
         drive(page, scratch / "learn.db", on_card_for(shots), shots)
         browser.close()
@@ -110,12 +102,14 @@ def run(scratch, env, argv, size, on_card_for):
     try:
         urllib.request.urlopen(url.split("?")[0], timeout=2)
         gone = False
+    except urllib.error.HTTPError:  # an answer, even a refusal: still up
+        gone = False
     except urllib.error.URLError:
         gone = True
     print(f"  {' '.join(argv[:2])}: exit {proc.returncode}, page errors {errors},"
-          f" server gone after the session: {gone}")
+          f" page without the token: {without}, server gone after the session: {gone}")
     print("  terminal:", (scratch / f"{argv[0]}.log").read_text().strip().replace("\n", " | "))
-    return proc.returncode == 0 and not errors and gone
+    return proc.returncode == 0 and not errors and without == 403 and gone
 
 
 def lesson_cards(shots):
