@@ -44,6 +44,8 @@ tightly linked pieces, so every piece is taught; as many items as the pieces nee
 If the target needs more than {max_pieces} pieces, it is too much for one sitting: list them
 all, ordered so the first {max_pieces} make a lesson on their own, and teach only those. The
 rest are left for a follow-up lesson.
+The first item's first card states, in plain words, the problem the target solves for him
+(from the context, when one is given), before any term or definition; then teach.
 {given}Each item teaches its pieces as a short sequence of atomic explanation
 cards: one fact or step per card, a sentence or two each. Introduce terms and parts first.
 For interconnected material, add a synthesis card that combines the pieces.
@@ -87,8 +89,10 @@ Give each item 2 to 5 practice questions. Rules for questions:
 - "guess": a question asked before its card teaches the answer is first a quick guess, one
   tap among 3 options: {{"options": ["3 short options"], "answer": "the right one, copied
   exactly"}}, under the "mc" rules for options. Give one on every "pre" question and on the
-  first question of an item whose "concept" he already knows (that item opens with it);
-  otherwise null. The question itself stays as written: it is asked, scored, after its card.
+  first question of an item whose "concept" he already knows; otherwise null. A guess is
+  asked just before the card at "about". So write those questions with a concrete answer (a
+  value, a name, what code does), never one that needs a chain of inference. The question
+  itself stays as written: it is asked, scored, after its card.
 
 Reply with only a JSON object:
 {{"pieces": ["each essential piece, a short phrase"],
@@ -835,9 +839,10 @@ def assemble(items):
     item. A scored question never directly follows the card that teaches its idea when
     any order avoids it, and items never interleave: see _arrange.
     Every scored question comes after its item's cards, so neither it nor its retry is
-    asked untaught. Guesses come before: a problem-first item (one on a topic he knows)
-    opens with one of its questions, and a prequestion is asked directly before the card
-    that answers it. A guess is a pick among the writer's guess options, kept as JSON in
+    asked untaught. Guesses come before: in a problem-first item (one on a topic he knows)
+    one of its questions, and any prequestion, is guessed directly before the card that
+    answers it. Nothing is guessed before the lesson's first card, which states the problem
+    the lesson solves (#49). A guess is a pick among the writer's guess options, kept as JSON in
     the step's body; a question without them isn't guessed. It is unscored
     (session._apply) and asked again, scored, later.
     """
@@ -853,12 +858,14 @@ def assemble(items):
         block += held
         guess = lambda s: dict(s, pre=True, final=False,  # noqa: E731
                                body=json.dumps(s["q"]["guess"]))
-        lead = next((s for s in qs if not s["q"]["pre"] and s["q"].get("guess")), None)
-        if item.get("problem_first") and lead:
-            steps.append(dict(guess(lead), lead=True))
+        lead = item.get("problem_first") and next(
+            (s for s in qs if not s["q"]["pre"] and s["q"].get("guess")), None)
         for j, c in enumerate(item["cards"]):
-            steps += [guess(s) for s in qs
-                      if s["q"]["pre"] and s["q"].get("guess") and s["about"] == j]
+            if i or j:  # the lesson's first card states its problem: nothing is guessed before it
+                if lead and lead["about"] == j:
+                    steps.append(dict(guess(lead), lead=True))
+                steps += [guess(s) for s in qs
+                          if s["q"]["pre"] and s["q"].get("guess") and s["about"] == j]
             steps.append({"kind": "explain", "body": c, "item": i, "card": j})
         for kind in ("worked_example", "synthesis"):
             if item.get(kind):

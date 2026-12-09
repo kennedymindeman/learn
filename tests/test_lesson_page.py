@@ -149,6 +149,9 @@ def test_every_card_renders_without_errors(lesson, size):
                 assert page.locator("#card .after").is_visible()
                 sources.append(page.locator("#card .src").inner_text())
             if page.locator(".opts button").count():
+                # Only the lesson's first guess says why it asks before teaching (#49).
+                why = page.locator("#card .hint", has_text="Guessing before")
+                assert why.count() == (0 if "guess" in did else 1)
                 page.click(".opts button >> nth=0")
                 did.add("guess")
                 assert page.locator("#card .after").is_visible()
@@ -281,6 +284,8 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     def on_card(page, card, state):
         if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
             seen.add("guess")  # not graded: the right option, then on
+            # `learn lesson` shows the first guess's why line too, not only the read-through (#49)
+            assert page.locator("#q .hint", has_text="Guessing before").count() == 1
             page.click(f".opts button >> text={CALLERS_GUESS['options'][0]}")
             assert page.locator(".opts button.right").inner_text() == CALLERS_GUESS["answer"]
             page.wait_for_selector("text=The next cards say why.")
