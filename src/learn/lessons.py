@@ -88,10 +88,11 @@ Give each item 2 to 5 practice questions. Rules for questions:
   answer it. Optional: at most one per item, on its core idea, and never its only question.
 - "guess": a question asked before its card teaches the answer is first a quick guess, one
   tap among 3 options: {{"options": ["3 short options"], "answer": "the right one, copied
-  exactly"}}, under the "mc" rules for options. Only on a question with a concrete answer (a
-  value, a name, what code does), never one that needs a chain of inference. Give one on every "pre" question and on the
-  first question of an item whose "concept" he already knows (that item opens with it);
-  otherwise null. The question itself stays as written: it is asked, scored, after its card.
+  exactly"}}, under the "mc" rules for options. Give one on every "pre" question and on the
+  first question of an item whose "concept" he already knows; otherwise null. A guess is
+  asked just before the card at "about". So write those questions with a concrete answer (a
+  value, a name, what code does), never one that needs a chain of inference. The question
+  itself stays as written: it is asked, scored, after its card.
 
 Reply with only a JSON object:
 {{"pieces": ["each essential piece, a short phrase"],

@@ -262,6 +262,9 @@ function sourceLine(s){
 }
 const setupHtml = (ex, g) => `<p class="kicker">The example</p>${g(md(ex.setup))}${exampleCode(ex)}` +
   (ex.values?.length ? `<table class="vals">${ex.values.map(v => `<tr><td><code>${esc(v.expr)}</code></td><td><code>${esc(v.value)}</code></td></tr>`).join("")}</table>` : "");
+// The lesson's first guess says once why it asks before teaching (#49).
+const WHY_GUESS = `<p class="hint">Guessing before you're taught helps the answer stick, even when the guess is wrong. The cards right after it give the answer.</p>`;
+let whyStep = null;  // in a session, the step_id of the first guess served on this page
 const guessOf = s => { try { return s.kind === "question" && s.body ? JSON.parse(s.body) : null; } catch { return null; } };
 
 function render(){
@@ -290,9 +293,7 @@ function render(){
   if (s.kind === "setup") {
     h = setupHtml(ex, g);
   } else if (s.kind === "question" && guess) {
-    // The lesson's first guess says once why it asks before teaching (#49).
-    const why = steps.find(t => guessOf(t)) === s
-      ? `<p class="hint">Guessing before you're taught helps the answer stick, even when the guess is wrong. The next card answers it.</p>` : "";
+    const why = steps.find(t => guessOf(t)) === s ? WHY_GUESS : "";
     h = `<p class="kicker">Guess first, not scored · ${pos}</p>${g(md(s.prompt))}<div class="opts">` +
       guess.options.map(o => `<button type="button">${esc(o)}</button>`).join("") + `</div>${why}<div class="after" hidden></div>`;
   } else if (s.kind === "question") {
@@ -432,6 +433,7 @@ function drawQ(){
       : s.lesson ? "Check" : "";   // a review's header already says Review
     const kick = [tag, s.book && esc(s.book)].filter(Boolean).join(" · ");
     h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.prompt));
+    if (s.guess && (whyStep ??= s.step_id) === s.step_id) h += WHY_GUESS;
     if (s.options) h += `<div class="opts">` + s.options.map((o, k) => `<button type="button" data-k="${k}"` +
       (a ? ` disabled class="${o === a.reference ? "right" : ""} ${o === cur.answer ? "picked" : ""}"` : "") + `>${esc(o)}</button>`).join("") + `</div>`;
     else if (!a) h += `<textarea id="answer" rows="4" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +

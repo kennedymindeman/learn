@@ -104,6 +104,18 @@ def test_problem_first_item_guesses_right_before_the_card_that_answers():
     assert names.count(("question", 1, 1)) == 2 and ("question", 1, 2) in names[-3:]
 
 
+def test_the_writer_opens_on_the_problem_and_guesses_only_concrete_answers():
+    """#49: the writer's instructions are what make card 0 the problem and keep guesses
+    to questions the next card can answer."""
+    prompt = " ".join(lessons.LESSON_PROMPT.split())
+    assert ("The first item's first card states, in plain words, the problem the target"
+            " solves for him (from the context, when one is given), before any term or"
+            " definition") in prompt
+    assert ("write those questions with a concrete answer (a value, a name, what code does),"
+            " never one that needs a chain of inference") in prompt
+    assert "opens with it" not in prompt
+
+
 def test_nothing_is_guessed_before_the_lessons_first_card():
     """Card 0 of item 0 states the problem the lesson solves; a guess about it, lead or
     prequestion, would come before the problem, so it isn't guessed, only asked scored (#49)."""

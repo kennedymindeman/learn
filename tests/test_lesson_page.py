@@ -284,6 +284,8 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     def on_card(page, card, state):
         if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
             seen.add("guess")  # not graded: the right option, then on
+            # `learn lesson` shows the first guess's why line too, not only the read-through (#49)
+            assert page.locator("#q .hint", has_text="Guessing before").count() == 1
             page.click(f".opts button >> text={CALLERS_GUESS['options'][0]}")
             assert page.locator(".opts button.right").inner_text() == CALLERS_GUESS["answer"]
             page.wait_for_selector("text=The next cards say why.")
