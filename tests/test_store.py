@@ -29,6 +29,42 @@ def test_connect_closes_what_it_opened_when_setup_fails(monkeypatch):
         opened[0].execute("SELECT 1")
 
 
+def test_a_database_from_before_examples_opens_without_loss(monkeypatch, conn):
+    """Two generated lessons, the second a follow-up (as lessons 12 and 13 on the mini),
+    one of them partly served and flagged, in a database from before items had a running
+    example and a glossary: opening it adds both, empty, and keeps every row."""
+    from conftest import FakeLLM, follow_up_json, from_before_examples, oversized_lesson_json
+    from learn import lessons, session
+    fake = FakeLLM(lesson=oversized_lesson_json())
+    monkeypatch.setattr(lessons.llm, "ask", fake)
+    first = lessons.create(conn, "everything about Python")
+    fake.lesson = follow_up_json(["piece 6", "piece 7"])
+    lessons.create(conn, continue_from=first)
+    sid = session.start(conn)
+    step = session.next_step(conn, sid)
+    with conn:
+        conn.execute("INSERT INTO rewrite_flags (session_id, step_id, created_at, reason)"
+                     " VALUES (?, ?, 'x', 'unclear')", (sid, step["step_id"]))
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    rows = lambda c, t: c.execute(f"SELECT * FROM {t} ORDER BY rowid").fetchall()  # noqa: E731
+    before = {t: [tuple(r) for r in rows(conn, t)] for t in tables}
+    path = store.db_path_of(conn)
+    conn.close()
+    from_before_examples(path)
+    old = sqlite3.connect(path)
+    assert {r[1] for r in old.execute("PRAGMA table_info(items)")}.isdisjoint(
+        {"example", "glossary"})
+    old.close()
+    for _ in range(2):  # and opening it again changes nothing
+        conn = store.connect(path)
+        after = {t: [tuple(r) for r in rows(conn, t)] for t in tables}
+        items = after.pop("items")
+        assert after == {t: v for t, v in before.items() if t != "items"}
+        assert [r[:-2] for r in items] == [r[:-2] for r in before["items"]]
+        assert {r[-2:] for r in items} == {(None, "[]")}  # example, glossary
+        conn.close()
+
+
 def test_added_card_waits_outside_reviews(conn):
     cid = store.add_card(conn, "Q", "A", "src", idea_units=["u"], source_span="span")
     assert store.due_cards(conn, store.now() + timedelta(days=365)) == []

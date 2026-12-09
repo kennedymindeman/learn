@@ -146,6 +146,8 @@ FOLLOW_UP = [
           "idea_units": ["autospec copies the real signature"],
           "source_url": DOCS, "source_span": "same attributes and methods as the objects they are replacing",
           "explanation": "An autospecced mock raises TypeError on a bad call."}]}]
+for item in LESSON["items"] + FOLLOW_UP:  # every generated item has these (lessons.validate)
+    item |= {"example": {"setup": f"A small case for {item['title']}."}, "glossary": []}
 
 
 def words(text):

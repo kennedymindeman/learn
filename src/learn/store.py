@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS items (
     idx INTEGER NOT NULL,
     title TEXT NOT NULL,
     kind TEXT NOT NULL,
-    completed_at TEXT
+    completed_at TEXT,
+    example TEXT,                           -- JSON running example {setup, code, values};
+                                            -- NULL: none (dropped, or before 2026-11-29)
+    glossary TEXT NOT NULL DEFAULT '[]'     -- JSON list of {key, term, aliases, definition,
+                                            -- example}
 );
 CREATE TABLE IF NOT EXISTS pieces (       -- a lesson's essential pieces (its intrinsic load)
     lesson_id INTEGER NOT NULL REFERENCES lessons (id),
@@ -274,6 +278,13 @@ INSERT OR IGNORE INTO settings VALUES ('budget_start', date('now'));
 """
 
 
+ADDED_COLUMNS = (  # columns SCHEMA has that an older database's tables lack
+    ("rewrite_flags", "reason", "TEXT"),
+    ("items", "example", "TEXT"),
+    ("items", "glossary", "TEXT NOT NULL DEFAULT '[]'"),
+)
+
+
 def db_path() -> Path:
     return Path(os.environ.get("LEARN_DB", "~/.local/share/learn/learn.db")).expanduser()
 
@@ -295,11 +306,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")  # Litestream backs the DB up from its WAL
         conn.executescript(SCHEMA)
-        if "reason" not in {r[1] for r in conn.execute("PRAGMA table_info(rewrite_flags)")}:
-            try:  # a database from before the column
-                conn.execute("ALTER TABLE rewrite_flags ADD COLUMN reason TEXT")
-            except sqlite3.OperationalError:  # another connection added it first
-                pass
+        for table, column, decl in ADDED_COLUMNS:
+            if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                try:  # a database from before the column
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+                except sqlite3.OperationalError:  # another connection added it first
+                    pass
     except BaseException:
         conn.close()
         raise

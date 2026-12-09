@@ -78,10 +78,10 @@ def wait_ready(call, lesson_id):
 def test_lesson_flow_over_http(call, conn):
     status, out = call("POST", "/lessons", {"target": "monkey patching"})
     assert status == 202 and out["status"] == "generating"
-    assert wait_ready(call, out["lesson_id"]) == {"lesson_id": out["lesson_id"],
-                                                  "status": "ready", "error": None,
-                                                  "leftover_pieces": [], "follow_up": None,
-                                                  "opens": "now"}
+    ready = wait_ready(call, out["lesson_id"])
+    assert ready == {"lesson_id": out["lesson_id"], "status": "ready", "error": None,
+                     "leftover_pieces": [], "follow_up": None, "opens": "now",
+                     "items": ready["items"]}  # their shape: test_lesson_serves_its_examples
     assert call("GET", "/progress")[1]["lesson_minutes"] > 0
     status, out = call("POST", "/sessions")
     sid = out["session_id"]
@@ -107,6 +107,41 @@ def test_lesson_flow_over_http(call, conn):
     assert step == {"done": True, "review_minutes": 0, "lesson_minutes": 0}
 
 
+def test_lesson_serves_its_examples_and_glossaries(call, conn, fake):
+    from conftest import EXAMPLE, GLOSSARY
+    lesson_id = call("POST", "/lessons", {"target": "monkey patching"})[1]["lesson_id"]
+    items = wait_ready(call, lesson_id)["items"]
+    ids = [r[0] for r in conn.execute("SELECT id FROM items ORDER BY idx")]
+    assert items == [
+        {"item_id": ids[0], "title": "Names point at functions", "example": EXAMPLE,
+         "glossary": GLOSSARY},
+        {"item_id": ids[1], "title": "Patching module attributes",
+         "example": {"setup": "A test patches math.sqrt.",
+                     "code": "import math\nmath.sqrt = lambda x: 0", "values": []},
+         "glossary": []},
+        {"item_id": ids[2], "title": "Wrapping the original",
+         "example": {"setup": "A test wraps math.sqrt to count its calls.", "code": "",
+                     "values": []},
+         "glossary": [{"key": "wrapper", "term": "Wrapper", "aliases": [], "example": "",
+                       "definition": "A function that adds behavior around another."}]}]
+
+
+def test_a_lesson_from_before_examples_still_serves(call, conn, fake):
+    """A lesson generated before items had examples, in a database from then: it loads with
+    them empty, and its session still runs."""
+    from conftest import from_before_examples
+    lesson_id = lessons.create(conn, "monkey patching")
+    from_before_examples(store.db_path_of(conn))
+    status, out = call("GET", f"/lessons/{lesson_id}")  # the request's connection migrates
+    assert status == 200 and out["status"] == "ready" and out["opens"] == "now"
+    assert [(i["title"], i["example"], i["glossary"]) for i in out["items"]] == [
+        ("Names point at functions", None, []), ("Patching module attributes", None, []),
+        ("Wrapping the original", None, [])]
+    sid = call("POST", "/sessions")[1]["session_id"]
+    status, step = call("POST", f"/sessions/{sid}/next")
+    assert status == 200 and step["kind"] == "explain"
+
+
 def test_a_lesson_continues_with_the_pieces_it_left_over(call, conn, fake):
     from conftest import follow_up_json, oversized_lesson_json
     fake.lesson = oversized_lesson_json()
@@ -115,7 +150,8 @@ def test_a_lesson_continues_with_the_pieces_it_left_over(call, conn, fake):
     fake.lesson = follow_up_json(["piece 6", "piece 7"])
     status, out = call("POST", "/lessons", {"continue_from": first})
     assert status == 202
-    assert wait_ready(call, out["lesson_id"]) | {"lesson_id": 0} == {
+    assert wait_ready(call, out["lesson_id"]) | {"lesson_id": 0, "items": []} == {
+        "items": [],
         "lesson_id": 0, "status": "ready", "error": None, "leftover_pieces": [],
         "follow_up": None, "opens": "later"}  # the first lesson, unserved, comes first
     assert call("POST", "/lessons", {"continue_from": 999})[0] == 404
