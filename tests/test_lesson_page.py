@@ -247,21 +247,35 @@ def stopped(url):
     return True
 
 
+def told_other_ways(page):
+    """"I don't get this" on an explanation card: three other ways, one marked as helping,
+    a slower take on it, then his own question answered."""
+    page.click("#dgt")
+    page.wait_for_selector("#help .told >> nth=2")
+    page.click("#help .told >> nth=0 >> text=This helped")
+    page.wait_for_selector("text=Saved for the rewrite")
+    page.click("#help .told >> nth=0 >> text=Closer, but still lost")
+    page.wait_for_selector("#help .told >> nth=3")
+    page.fill("#askq", "Why does the lookup happen late?")
+    page.click("#ask")
+    page.wait_for_selector("#help .told >> nth=4")
+
+
 def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
+    fake.lesson["items"][1]["questions"][1] |= {"pre": True, "guess": CALLERS_GUESS}
     seen = set()
 
     def on_card(page, card, state):
+        if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
+            seen.add("guess")  # not graded: the right option, then on
+            page.click(f".opts button >> text={CALLERS_GUESS['options'][0]}")
+            assert page.locator(".opts button.right").inner_text() == CALLERS_GUESS["answer"]
+            page.wait_for_selector("text=The next cards say why.")
+            assert page.locator(".grades").count() == 0
+            return True
         if card["step_kind"] == "explain" and "explain" not in seen:
             seen.add("explain")
-            page.click("#dgt")  # told three other ways, then slower, then his question
-            page.wait_for_selector("#help .told >> nth=2")
-            page.click("#help .told >> nth=0 >> text=This helped")
-            page.wait_for_selector("text=Saved for the rewrite")
-            page.click("#help .told >> nth=0 >> text=Closer, but still lost")
-            page.wait_for_selector("#help .told >> nth=3")
-            page.fill("#askq", "Why does the lookup happen late?")
-            page.click("#ask")
-            page.wait_for_selector("#help .told >> nth=4")
+            told_other_ways(page)
             return False
         if state != "free" or card["kind"] != "free" or card["retry"]:
             return False
@@ -293,7 +307,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     url = in_browser(monkeypatch, ["lesson", "monkey patching"], (1280, 900),
                      lambda page: step_through(page, conn, on_card))
     assert "/lessons/1/page?session=" in url and stopped(url)
-    assert seen == {"explain", "wrong", "unknown"}
+    assert seen == {"guess", "explain", "wrong", "unknown"}
     modes = [r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")]
     assert modes == ["explain", "deeper", "ask", "unclear", "unknown", "obvious"]
     assert conn.execute("SELECT count(*) FROM helped").fetchone()[0] == 1
