@@ -1,0 +1,87 @@
+name: Learn
+options:
+  bundleIdPrefix: dev.kennedymindeman
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+targets:
+  Learn:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Learn
+        # Filled in from pyproject.toml by the "Version" build phase below; XcodeGen's default is 1.0.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: ""
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSMicrophoneUsageDescription: Learn records a spoken answer so your server can turn it into text.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.kennedymindeman.learn
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: LQ6N9KX7C5
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    postBuildScripts:
+      # Every build, Xcode's included, gets pyproject.toml's version and its build number.
+      - name: Version
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          set -eu
+          vb=$(PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH" "$SRCROOT/scripts/version.py")
+          plist=$TARGET_BUILD_DIR/$INFOPLIST_PATH
+          plutil -replace CFBundleShortVersionString -string "${vb% *}" "$plist"
+          plutil -replace CFBundleVersion -string "${vb#* }" "$plist"
+  LearnTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Learn
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+  LearnUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes: ["*.py", "*.sh"]
+    dependencies:
+      - target: Learn
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+schemes:
+  Learn:
+    build:
+      targets:
+        Learn: all
+    test:
+      targets:
+        - LearnTests
+  LearnUITests:
+    build:
+      targets:
+        Learn: all
+        LearnUITests: [test]
+    test:
+      targets:
+        - LearnUITests

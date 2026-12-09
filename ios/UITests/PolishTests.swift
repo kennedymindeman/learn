@@ -1,0 +1,644 @@
+import XCTest
+
+/// Tap outside a field hides the keyboard on every screen with one (#74), a review's
+/// wrong answer, its Why and the next card read well with and without Reduce Motion (#79),
+/// and "I don't get this" asks why and helps by the reason, with and without it (#77).
+/// Runs after FlowTests (class names run in order), so each review test adds its own due
+/// cards through fake_serve's /test/review-cards; run alone, it answers the seeded ones too.
+final class PolishTests: XCTestCase {
+    var app = XCUIApplication()
+    let env = ProcessInfo.processInfo.environment
+    var base: String { env["BASE_URL"] ?? "http://127.0.0.1:8791" }
+
+    override func setUp() {
+        continueAfterFailure = false
+        app.launchArguments = ["-baseURL", base, "-reminder.on", "NO"]
+    }
+
+    func shot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.8)
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        if let dir = env["SHOTS"] {
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+        }
+        let a = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    func text(_ s: String) -> XCUIElement {
+        app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
+    }
+
+    func wait(_ e: XCUIElement, _ t: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(e.waitForExistence(timeout: t), "never appeared: \(e)", file: file, line: line)
+    }
+
+    func gone(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let missing = NSPredicate(format: "exists == false")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: missing, evaluatedWith: e)], timeout: 10),
+                       .completed, "never went: \(e)", file: file, line: line)
+    }
+
+    var keyboard: XCUIElement { app.keyboards.firstMatch }
+
+    func keyboardUp(file: StaticString = #filePath, line: UInt = #line) {
+        wait(keyboard, 10, file: file, line: line)
+    }
+
+    func focused(_ e: XCUIElement) -> Bool { (e.value(forKey: "hasKeyboardFocus") as? Bool) ?? false }
+
+    /// A tap inside a field that already has the keyboard keeps it there.
+    func retap(_ field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)).tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(keyboard.exists, "a tap inside the focused field hid the keyboard", file: file, line: line)
+        XCTAssertTrue(focused(field), "a tap inside the focused field dropped its focus", file: file, line: line)
+    }
+
+    /// Empty space: the left margin beside the cards, above where the keyboard sits.
+    func tapEmptySpace() { app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.3)).tap() }
+
+    /// POST to one of fake_serve's /test/ switches; its JSON reply.
+    @discardableResult
+    func post(_ path: String) -> [String: Any] {
+        var req = URLRequest(url: URL(string: "\(base)/test/\(path)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = Data("{}".utf8)
+        var out: [String: Any] = [:]
+        let done = expectation(description: "POST /test/\(path)")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            out = (try? JSONSerialization.jsonObject(with: data ?? Data())) as? [String: Any] ?? [:]
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 10)
+        return out
+    }
+
+    /// Today → Review, answering any card that isn't one of the added ones until one is up.
+    /// `seed` adds them; `until` is in their prompts.
+    func openReview(seed: String = "review-cards", until: String = "Polish card") {
+        post(seed)
+        app.launch()
+        if el("endSession").waitForExistence(timeout: 3) { el("endSession").tap() }  // left by a failed test
+        wait(el("review"), 45)
+        el("review").tap()
+        let seeded = [("A card has stability", "About 10 days"),
+                      ("Why should a test patch", "billing holds its own reference to now, so patching clock.now doesn't change the name billing looks up.")]
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline {
+            if text("earlier answer").exists {  // a grade that failed earlier: grade it to go on
+                el("grade.good").tap()
+                continue
+            }
+            guard el("checkAnswer").waitForExistence(timeout: 2) else { continue }
+            if text(until).exists { return }
+            answer(seeded.first { text($0.0).exists }?.1 ?? "no idea")
+            el("checkAnswer").tap()
+            wait(el("continue"))
+            el("continue").tap()
+        }
+        XCTFail("no \(until) came up")
+    }
+
+    func answer(_ s: String) {
+        el("answerField").tap()
+        el("answerField").typeText(s)
+    }
+
+    func endSession() {
+        el("endSession").tap()
+        wait(el("targetField"))
+    }
+
+    // MARK: - #74: tap outside hides the keyboard
+
+    func testKeyboardToday() {
+        app.launch()
+        let field = el("targetField")
+        wait(field)
+        field.tap()
+        keyboardUp()
+        tapEmptySpace()
+        gone(keyboard)
+        field.tap()
+        keyboardUp()
+        text("type a topic").tap()  // text that isn't a control
+        gone(keyboard)
+        XCTAssertTrue(field.exists)
+        field.tap()
+        keyboardUp()
+        XCTAssertTrue(focused(field), "the first tap on the field did not focus it")
+        field.typeText("Rust lifetimes and borrowing")
+        retap(field)
+        // A button with the keyboard up acts on the first tap.
+        el("streakPill").tap()
+        wait(el("dayCard"), 8)
+        app.navigationBars.buttons.firstMatch.tap()
+        wait(field)
+    }
+
+    func testKeyboardLookup() {
+        app.launch()
+        if el("endSession").waitForExistence(timeout: 3) { el("endSession").tap() }
+        wait(el("lookUpWord"))
+        el("lookUpWord").tap()
+        let word = el("lookupField")
+        wait(word)
+        keyboardUp()  // focused as it opens
+        tapEmptySpace()
+        gone(keyboard)
+        word.tap()
+        keyboardUp()
+        word.typeText("felicity")
+        el("lookUp").tap()  // one tap, keyboard up
+        wait(el("meaning"))
+        let def = el("definitionField")
+        def.tap()
+        keyboardUp()
+        XCTAssertTrue(focused(def), "definition not focused after one tap")
+        retap(def)
+        word.tap()  // from one field straight to the other
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(keyboard.exists, "switching definition → word hid the keyboard")
+        XCTAssertTrue(focused(word), "switching definition → word: word not focused")
+        el("meaning").tap()  // the meaning's text, not a control
+        gone(keyboard)
+        XCTAssertTrue(el("makeCard").exists)
+        el("lookupCancel").tap()
+        gone(word)
+    }
+
+    func testKeyboardSession() {
+        openReview()
+        let field = el("answerField")
+        field.tap()
+        keyboardUp()
+        tapEmptySpace()
+        gone(keyboard)
+        field.tap()
+        keyboardUp()
+        text("Polish card").tap()  // the prompt
+        gone(keyboard)
+        // The answer box's own padding, below the text: it focuses the box.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 1)).withOffset(CGVector(dx: 0, dy: 8)).tap()
+        keyboardUp()
+        XCTAssertTrue(focused(field), "a tap on the answer box's padding didn't focus it")
+        tapEmptySpace()
+        gone(keyboard)
+        answer("billing holds a reference")
+        retap(field)
+        // "What's still unclear?" after "I don't get this", tapped with the keyboard up.
+        el("dontGetIt").tap()
+        wait(app.buttons["The question is unclear"], 10)
+        app.buttons["The question is unclear"].tap()
+        let unclear = el("unclearField")
+        wait(unclear)
+        unclear.tap()
+        keyboardUp()
+        XCTAssertTrue(focused(unclear), "switching answer → unclear: unclear not focused")
+        tapEmptySpace()
+        gone(keyboard)
+        unclear.tap()
+        unclear.typeText("Why billing?")
+        retap(unclear)
+        el("helped").tap()  // one tap with the keyboard up
+        wait(el("helpedDone"))
+        // Back up to the answer box: it takes the keyboard on one tap.
+        app.swipeDown()
+        field.tap()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(keyboard.exists, "switching unclear → answer hid the keyboard")
+        XCTAssertTrue(focused(field), "switching unclear → answer: answer not focused")
+        // Drag-dismiss and Done still work on the answer box.
+        app.buttons["Done"].firstMatch.tap()
+        gone(keyboard)
+        endSession()
+    }
+
+    func testKeyboardSettings() {
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        let field = el("serverField")
+        wait(field, 10)
+        field.tap()
+        keyboardUp()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()  // the empty form below
+        gone(keyboard)
+        field.tap()
+        keyboardUp()
+        app.navigationBars["Settings"].tap()  // the title, not a control
+        gone(keyboard)
+        app.tabBars.buttons["Today"].tap()  // a tab with the keyboard up: one tap
+        wait(el("targetField"))
+    }
+
+    func testKeyboardEditCard() {
+        openReview()
+        answer("no idea")
+        el("checkAnswer").tap()
+        wait(el("continue"))
+        el("more").tap()
+        app.buttons["Edit card"].tap()
+        let prompt = el("editPrompt"), reference = el("editAnswer")
+        wait(prompt, 10)
+        prompt.tap()
+        keyboardUp()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.56)).tap()  // the empty form below
+        gone(keyboard)
+        reference.tap()
+        keyboardUp()
+        prompt.tap()  // from one field straight to the other
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(keyboard.exists && focused(prompt), "switching fields in Edit card dropped the keyboard")
+        app.navigationBars["Edit card"].staticTexts["Edit card"].tap()
+        gone(keyboard)
+        reference.tap()
+        keyboardUp()
+        app.buttons["Cancel"].tap()  // one tap with the keyboard up closes the sheet
+        gone(prompt)
+        endSession()
+    }
+
+    /// The reminder's cue. A reminder that's on asks for notifications, so the prompt is
+    /// answered first.
+    func testKeyboardReminder() {
+        app.launchArguments = ["-baseURL", base, "-reminder.on", "YES"]
+        app.launch()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        if allow.waitForExistence(timeout: 8) { allow.tap() }
+        wait(el("streakPill"))
+        el("streakPill").tap()
+        if !el("dayCard").waitForExistence(timeout: 8) { el("streakPill").tap() }  // a tap while Today redrew
+        wait(el("dayCard"), 8)
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reminder'")).firstMatch
+        app.swipeUp()
+        wait(row, 10)
+        row.tap()
+        let cue = el("cueField")
+        wait(cue, 10)
+        cue.tap()
+        keyboardUp()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()  // the empty form below
+        gone(keyboard)
+        cue.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()  // the end of the text
+        let old = (cue.value as? String) ?? ""
+        let placeholder = cue.placeholderValue ?? ""
+        cue.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old == placeholder ? 0 : old.count))
+        cue.typeText("After dinner")
+        retap(cue)
+        app.navigationBars["Reminder"].staticTexts["Reminder"].tap()
+        gone(keyboard)
+        XCTAssertEqual(cue.value as? String, "After dinner")
+    }
+
+    // MARK: - #79: the review flow, with and without motion
+
+    /// `measure` read as fast as XCUITest allows while `act` runs and for `seconds` after.
+    /// A spring shows up as values between the first and the last; Reduce Motion as none.
+    func trace(_ seconds: TimeInterval, _ measure: () -> CGFloat?, until done: () -> Bool = { true },
+               _ act: () -> Void) -> [CGFloat] {
+        var out: [CGFloat] = []
+        if let v = measure() { out.append(v) }
+        act()
+        var end = Date().addingTimeInterval(seconds)
+        var finished = false
+        while Date() < end {
+            if let v = measure() { out.append(v) }
+            if !finished, done() {
+                finished = true
+                end = Date().addingTimeInterval(seconds)
+            } else if !finished {
+                end = Date().addingTimeInterval(seconds)
+            }
+        }
+        return out
+    }
+
+    /// Values that sit clearly between where it started and where it settled.
+    func between(_ v: [CGFloat]) -> [CGFloat] {
+        guard let first = v.first, let last = v.last else { return [] }
+        return v.filter { abs($0 - first) > 1 && abs($0 - last) > 1 }
+    }
+
+    func check(_ what: String, _ v: [CGFloat], reduce: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThan(v.count, 3, "\(what): too few samples \(v)", file: file, line: line)
+        XCTAssertGreaterThan(abs((v.first ?? 0) - (v.last ?? 0)), 5, "\(what) didn't move: \(v)", file: file, line: line)
+        if reduce {
+            XCTAssertEqual(between(v), [], "\(what) passed through in-between positions under Reduce Motion: \(v)",
+                           file: file, line: line)
+        } else {
+            XCTAssertFalse(between(v).isEmpty, "\(what) jumped instead of moving: \(v)", file: file, line: line)
+        }
+    }
+
+    /// Start a review, focus the answer box, tap outside to dismiss, answer wrong, read the
+    /// Why panel, continue to the next card. Along the way, the grade's arrival, the Why
+    /// opening and the card change are traced: they move under motion and snap or fade, never
+    /// slide, under Reduce Motion.
+    func reviewFlow(_ tag: String, reduce: Bool) {
+        if reduce { app.launchArguments += ["-reduceMotion", "YES"] }
+        openReview()
+        let prompt = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Polish card'")).firstMatch.label
+        let field = el("answerField")
+        let startX = field.frame.minX
+        shot("\(tag)01-review-card")
+        field.tap()
+        keyboardUp()
+        shot("\(tag)02-answer-focused")
+        tapEmptySpace()
+        gone(keyboard)
+        shot("\(tag)03-tapped-outside")
+        answer("no idea at all")
+        el("checkAnswer").tap()
+        let reference = el("reference")
+        wait(reference)
+        shot("\(tag)04-checking")
+        // The grade arrives: its idea unit opens under the answer and pushes everything below
+        // down. Read from the Grade buttons: a plain container's accessibility frame skips
+        // straight to where it ends, a button's follows it. One query a round, until it has
+        // moved and for a while after.
+        let grade = el("grade.again")
+        let before = grade.frame.minY
+        var latest = before
+        let graded = trace(0.8, { latest = grade.frame.minY; return latest }, until: { abs(latest - before) > 1 }) {}
+        XCTAssertTrue(text("Not quite").exists)
+        check("Grade row as the grade arrived", graded, reduce: reduce)
+        shot("\(tag)05-wrong")
+        // The Why: long, so held short with Show more, and never under the bottom buttons.
+        let more = el("explanation.more")
+        wait(more)
+        XCTAssertEqual(more.label, "Show more")
+        check("Grade row as the Why opened", trace(0.8, { grade.frame.minY }) { more.tap() }, reduce: reduce)
+        XCTAssertEqual(more.label, "Show less")
+        XCTAssertTrue(text("Step 6").exists)
+        app.swipeUp()
+        let why = el("explanation"), cont = el("continue")
+        XCTAssertTrue(more.isHittable)
+        XCTAssertLessThanOrEqual(why.frame.maxY, el("dontGetIt").frame.minY, "the Why runs under the bottom buttons")
+        XCTAssertLessThanOrEqual(why.frame.maxY, cont.frame.minY)
+        shot("\(tag)06-why-expanded")
+        // The card change: the next card's answer box slides in from the right, or under
+        // Reduce Motion fades in where it ends up.
+        let next = trace(1.0, { field.exists ? field.frame.minX : nil }, until: { field.exists }) { cont.tap() }
+        XCTAssertFalse(text(prompt).exists, "still on the same card")
+        // Under load the samples can miss the slide itself and catch only the spring's last
+        // overshoot (a point either side), so anything off by more than half a point counts.
+        let moved = next.filter { abs($0 - startX) > 0.5 }
+        if reduce {
+            XCTAssertEqual(moved, [], "the next card slid in under Reduce Motion: \(next)")
+        } else {
+            XCTAssertFalse(moved.isEmpty, "the next card didn't slide in: \(next)")
+        }
+        shot("\(tag)07-next-card")
+        // Answered wrong too, then left: the card going keeps its own state. It must never
+        // show the next card's "Checking your answer" or "Waiting" on its way out.
+        answer("no idea")
+        el("checkAnswer").tap()
+        // As its grade arrives, each status line shows one string at a time: never the verdict,
+        // the grade's caption or the footnote twice over (old and new fading into each other).
+        let verdicts = app.staticTexts.matching(NSPredicate(format: "label IN %@", ["Checking your answer", "Not quite", "That's it"]))
+        let captions = app.staticTexts.matching(identifier: "gradeCaption")
+        let footnotes = app.staticTexts.matching(identifier: "footnote")
+        var doubled: [String] = []
+        let settle = Date().addingTimeInterval(30)
+        var settledAt: Date?
+        while Date() < settle, settledAt.map({ Date().timeIntervalSince($0) < 1 }) ?? true {
+            if verdicts.count > 1 { doubled.append("verdict") }
+            if captions.count > 1 || footnotes.count > 1 { doubled.append("caption or footnote") }
+            if settledAt == nil, text("Not quite").exists { settledAt = Date() }
+        }
+        XCTAssertNotNil(settledAt, "the grade never arrived")
+        XCTAssertEqual(doubled, [], "a status line showed two strings at once")
+        XCTAssertEqual(captions.firstMatch.label, "Tap to change")
+        let leftover = app.staticTexts.matching(NSPredicate(format: "label == 'Checking your answer' OR label == 'Waiting'"))
+        XCTAssertEqual(leftover.count, 0)
+        var seen = 0
+        _ = trace(1.0, { seen = max(seen, leftover.count); return 0 }) { el("continue").tap() }
+        XCTAssertEqual(seen, 0, "the leaving card showed the next card's state")
+        endSession()
+    }
+
+    // MARK: - #77: "I don't get this" asks why
+
+    /// fake_serve's reason cards answer this well enough to pass.
+    let reasonAnswer = "billing.now, the name billing looks up; clock's attribute now"
+
+    /// Answer a card, tap "I don't get this", pick "The question is unclear", read the
+    /// rewording in the question's place, continue; answer the next card, pick "This is obvious
+    /// to me" and add the contrast card; on a book card see the book's title. Opening the
+    /// contrast card's answer moves what's below it under motion and snaps under Reduce Motion.
+    func reasonFlow(_ tag: String, reduce: Bool) {
+        if reduce { app.launchArguments += ["-reduceMotion", "YES"] }
+        openReview(seed: "reason-cards", until: "Reason")
+        var reworded = false, contrast = false, book = false
+        let deadline = Date().addingTimeInterval(240)
+        while !(reworded && contrast && book), Date() < deadline {
+            if text("earlier answer").exists {  // a grade that failed earlier: grade it to go on
+                el("grade.good").tap()
+                continue
+            }
+            guard el("checkAnswer").waitForExistence(timeout: 2) else {
+                if el("continue").exists { el("continue").tap() }
+                continue
+            }
+            if text("Reason book card").exists, !book {
+                XCTAssertEqual(el("bookTitle").label, "Pride and Prejudice · In your own words")
+                shot("\(tag)06-book-title")
+                book = true
+                dontKnowBeforeAnswering(tag)
+                continue
+            } else if text("Reason card").exists, !reworded {
+                unclearAfterAnswering(tag)
+                reworded = true
+                continue
+            } else if text("Reason card").exists, !contrast {
+                obviousAfterAnswering(tag, reduce: reduce)
+                contrast = true
+                continue
+            } else {
+                if !text("Reason book card").exists {
+                    XCTAssertFalse(el("bookTitle").exists, "a card from no book shows a book title")
+                }
+                answer("no idea")
+            }
+            el("checkAnswer").tap()
+            wait(el("continue"))
+            el("continue").tap()
+        }
+        XCTAssertTrue(reworded && contrast && book, "reworded \(reworded), contrast \(contrast), book \(book)")
+        // What the server kept: each reason logged, the card flagged unclear, the contrast card added.
+        let log = post("reasons")
+        let modes = log["modes"] as? [String] ?? []
+        XCTAssertTrue(modes.contains("unclear") && modes.contains("obvious"), "\(modes)")
+        XCTAssertFalse((log["unclear"] as? [String] ?? []).isEmpty, "\(log)")
+        XCTAssertFalse((log["added"] as? [String] ?? []).isEmpty, "\(log)")
+        endSession()
+    }
+
+    func unclearAfterAnswering(_ tag: String) {
+        answer(reasonAnswer)
+        el("checkAnswer").tap()
+        wait(text("That's it"))
+        shot("\(tag)01-answered")
+        el("dontGetIt").tap()
+        let unclear = app.buttons["The question is unclear"]
+        wait(unclear, 10)
+        XCTAssertFalse(app.buttons["I don't know the answer"].exists)  // its answer is on screen
+        XCTAssertTrue(app.buttons["This is obvious to me"].exists)
+        shot("\(tag)02-reason-picker")
+        unclear.tap()
+        wait(text("Put plainly"))  // the rewording, in the question's place
+        XCTAssertTrue(el("rewordedLabel").exists)  // marked as reworded
+        XCTAssertFalse(el("splitNote").exists)
+        XCTAssertTrue(el("dontGetIt").exists)  // the reason not tried yet is still on offer
+        shot("\(tag)03-reworded")
+        XCTAssertGreaterThanOrEqual(el("originalWording").frame.height.rounded(), 44)
+        el("originalWording").tap()
+        wait(text("Reason card"))
+        XCTAssertFalse(text("Put plainly").exists)
+        el("originalWording").tap()
+        wait(text("Put plainly"))
+        el("continue").tap()
+    }
+
+    func obviousAfterAnswering(_ tag: String, reduce: Bool) {
+        answer(reasonAnswer)
+        el("checkAnswer").tap()
+        wait(text("That's it"))
+        el("dontGetIt").tap()
+        let obvious = app.buttons["This is obvious to me"]
+        wait(obvious, 10)
+        obvious.tap()
+        wait(el("offeredCard"))
+        XCTAssertFalse(el("offeredAnswerText").exists)
+        shot("\(tag)04-contrast-offered")
+        let add = el("addCard")
+        let opened = trace(0.8, { add.frame.minY }) { el("offeredAnswer").tap() }
+        if reduce {
+            check("Add to reviews as the answer opened", opened, reduce: true)
+        } else {
+            // A snap gives exactly two values; any other means it moved, even if the samples
+            // only caught the spring settling within a point of where it ends.
+            XCTAssertTrue(opened.contains { abs($0 - opened[0]) > 0.01 && abs($0 - opened.last!) > 0.01 },
+                          "Add to reviews jumped instead of moving: \(opened)")
+        }
+        XCTAssertTrue(el("offeredAnswerText").exists)
+        XCTAssertGreaterThanOrEqual(add.frame.height.rounded(), 44)
+        add.tap()
+        wait(el("cardAdded"))
+        XCTAssertFalse(el("addCard").exists)
+        shot("\(tag)05-contrast-added")
+        el("continue").tap()
+    }
+
+    /// "I don't know the answer" before answering: the answer shows as a miss, with why and a
+    /// background card. Graded a pass by hand, the verdict turns neutral and the help stays.
+    func dontKnowBeforeAnswering(_ tag: String) {
+        el("dontGetIt").tap()
+        let dontKnow = app.buttons["I don't know the answer"]
+        wait(dontKnow, 10)
+        XCTAssertFalse(app.buttons["This is obvious to me"].exists)  // offered once answered
+        dontKnow.tap()
+        wait(text("Not quite"))
+        XCTAssertTrue(el("reference").exists)
+        wait(el("offeredCard"))
+        shot("\(tag)07-dont-know-miss")
+        el("grade.good").tap()
+        wait(text("Graded as known"))
+        XCTAssertFalse(text("That's it").exists)
+        XCTAssertTrue(el("offeredCard").exists)  // the help stays through the regrade
+        shot("\(tag)08-dont-know-regraded")
+        el("continue").tap()
+    }
+
+    /// A 60-word question: with the keyboard up, the answer box and Check answer sit above it,
+    /// before and after "The question is unclear" rewords it, and Check answer acts from
+    /// there. The scroll that brings them up passes through no in-between position under
+    /// Reduce Motion.
+    func longQuestion(_ tag: String, reduce: Bool) {
+        if reduce { app.launchArguments += ["-reduceMotion", "YES"] }
+        openReview(seed: "long-card", until: "Reason long card")
+        let field = el("answerField"), checkButton = el("checkAnswer")
+        func above(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
+            keyboardUp(file: file, line: line)
+            Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
+            // The keyboard's top, counting the Done bar that floats above it and takes taps
+            // (isHittable doesn't see it: it is in the keyboard's window).
+            let top = ([keyboard.frame.minY] + app.toolbars.allElementsBoundByIndex
+                .map(\.frame).filter { $0.height < 100 && $0.minY > 100 }.map(\.minY)).min()!
+            XCTAssertTrue(checkButton.isHittable, "\(what): Check answer not hittable", file: file, line: line)
+            XCTAssertLessThanOrEqual(checkButton.frame.maxY, top, "\(what): Check answer under the keyboard",
+                                     file: file, line: line)
+            XCTAssertLessThanOrEqual(field.frame.maxY, top, "\(what): answer box under the keyboard",
+                                     file: file, line: line)
+        }
+        let start = checkButton.frame.minY
+        var latest = start
+        let moved = trace(2.0, { latest = checkButton.frame.minY; return latest },
+                          until: { abs(latest - start) > 1 }) { field.tap() }
+        if reduce {
+            check("Check answer as the keyboard came up", moved, reduce: true)
+        } else {  // the 0.3 s spring is quicker than XCUITest can sample: it must at least move
+            XCTAssertGreaterThan(abs((moved.first ?? 0) - (moved.last ?? 0)), 5, "Check answer didn't move: \(moved)")
+        }
+        above("the 60-word question")
+        shot("\(tag)01-long-question-keyboard")
+        tapEmptySpace()
+        gone(keyboard)
+        app.swipeDown()
+        el("dontGetIt").tap()
+        wait(app.buttons["The question is unclear"], 10)
+        app.buttons["The question is unclear"].tap()
+        wait(text("Put plainly"))
+        app.swipeDown()
+        field.tap()
+        above("the reworded question")
+        shot("\(tag)02-reworded-keyboard")
+        // A long answer grows the box line by line: Check answer keeps clear of the Done bar.
+        field.typeText("billing.now, the name billing looks up, because billing ran from clock import now at"
+                       + " import and holds its own reference to the function, so a patch on clock.now"
+                       + " rebinds a different name and never reaches the charge code")
+        above("a 35-word answer")
+        shot("\(tag)03-long-answer-keyboard")
+        checkButton.tap()  // straight from the keyboard
+        wait(el("continue"))
+        endSession()
+    }
+
+    /// A card that asks two things (live card 25): every rewording asks two things too, so the
+    /// best one shows with a plain note that the card is flagged to be split. There is no Try
+    /// again that can't succeed, and the other reasons stay on offer.
+    func testTwoPartCard() {
+        openReview(seed: "two-part-card", until: "Reason two-part card")
+        el("dontGetIt").tap()
+        wait(app.buttons["The question is unclear"], 10)
+        app.buttons["The question is unclear"].tap()
+        wait(el("splitNote"))
+        XCTAssertTrue(el("splitNote").label.contains("asks two things"))
+        XCTAssertTrue(el("rewordedLabel").exists)
+        XCTAssertTrue(text("Put plainly").exists)
+        XCTAssertFalse(el("tryAgain").exists)
+        XCTAssertTrue(el("dontGetIt").exists)
+        shot("t01-two-part-card")
+        let log = post("reasons")
+        XCTAssertFalse((log["two_part"] as? [String] ?? []).isEmpty, "\(log)")
+        endSession()
+    }
+
+    func testLongQuestion() { longQuestion("l", reduce: false) }
+
+    func testLongQuestionReduceMotion() { longQuestion("lm", reduce: true) }
+
+    func testReasonPicker() { reasonFlow("w", reduce: false) }
+
+    func testReasonPickerReduceMotion() { reasonFlow("wm", reduce: true) }
+
+    func testReviewFlow() { reviewFlow("r", reduce: false) }
+
+    func testReviewFlowReduceMotion() { reviewFlow("rm", reduce: true) }
+}

@@ -1,0 +1,34 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      # mlx-whisper is Apple-silicon only. Skip its CUDA torch stack (~5 GB on
+      # Linux, unused here) and add mlx's CPU build, which the tokenizer import
+      # needs to load on Linux.
+      - run: |
+          uv sync --locked \
+            --no-install-package torch --no-install-package triton \
+            --no-install-package cuda-bindings --no-install-package cuda-pathfinder --no-install-package cuda-toolkit \
+            --no-install-package nvidia-cublas --no-install-package nvidia-cuda-cupti --no-install-package nvidia-cuda-nvrtc \
+            --no-install-package nvidia-cuda-runtime --no-install-package nvidia-cudnn-cu13 --no-install-package nvidia-cufft \
+            --no-install-package nvidia-cufile --no-install-package nvidia-curand --no-install-package nvidia-cusolver \
+            --no-install-package nvidia-cusparse --no-install-package nvidia-cusparselt-cu13 --no-install-package nvidia-nccl-cu13 \
+            --no-install-package nvidia-nvjitlink --no-install-package nvidia-nvshmem-cu13 --no-install-package nvidia-nvtx
+          uv pip install "mlx[cpu]==$(uv pip show mlx | sed -n 's/^Version: //p')"
+      # The lesson page test drives Chromium.
+      - run: uv run --no-sync playwright install --with-deps chromium
+      - run: uv run --no-sync pytest
+      # TODO(dotfiles#290): run bin/diff-coverage-gate and bin/test-tamper-check once they land.

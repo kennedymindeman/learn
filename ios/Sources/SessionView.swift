@@ -1,0 +1,1449 @@
+import SwiftUI
+
+/// One open-ended session: reviews first, then lesson cards, until he stops or nothing is left.
+struct SessionView: View {
+    @ObservedObject var model: SessionModel
+    /// For a break's "Any words you marked?".
+    var lookups: any LookupAPI
+    var close: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var editing = false
+    @ReduceMotion private var reduce
+
+    /// One per card: a new one slides in from the trailing edge and the last leaves to the
+    /// leading edge. Its answer's feedback replaces the question in place, with a fade.
+    var cardKey: String {
+        if let u = model.snap?.ungraded.first { return "ungraded \(u.attemptId)" }
+        guard let step = model.step else { return "loading" }
+        return step.done == true ? "done" : "step \(step.stepId.map(String.init) ?? "")"
+    }
+
+    var screenKey: String { cardKey + (model.snap?.submitted != nil ? " answered" : "") }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                TopBar(model: model, close: { Task { await model.end(); close() } }, edit: { editing = true })
+                ZStack {
+                    content
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .id(cardKey)
+                        .transition(reduce ? .opacity : .asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity),
+                            removal: .move(edge: .leading).combined(with: .opacity)))
+                }
+                .clipped()
+                .animation(Motion.card(reduce), value: screenKey)
+            }
+            .background(Color.bg.ignoresSafeArea())
+            .toolbar(.hidden, for: .navigationBar)
+        }
+        .task { await model.begin() }
+        .onChange(of: scenePhase) { _, phase in model.scene(phase) }
+        .onChange(of: model.gone) { _, gone in if gone { close() } }
+        .sheet(isPresented: $editing) { EditCardSheet(model: model) }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let first = model.snap?.ungraded.first {
+            UngradedView(model: model, item: first)
+        } else if let step = model.step {
+            if step.done == true {
+                DoneView(model: model, snap: model.snap, step: step, close: { Task { await model.end(); close() } })
+            } else if step.isReading {
+                ReadingView(model: model, snap: model.snap, step: step)
+            } else if step.kind == "words" {
+                WordsView(model: model, lookups: lookups, book: model.snap?.bookId)
+            } else if step.kind == "guesses" {
+                GuessesView(model: model, guesses: step.guesses ?? [])
+            } else if step.isGuess, step.type == "mc" {
+                GuessView(model: model, snap: model.snap, step: step)
+            } else if step.held == true, model.snap?.submitted != nil {
+                HeldGuessView(model: model, snap: model.snap, step: step)
+            } else if step.isQuestion, model.snap?.submitted != nil {
+                FeedbackView(model: model, snap: model.snap, step: step)
+            } else if step.isQuestion, ["free", "exact", "mc"].contains(step.type ?? "") {
+                QuestionView(model: model, step: step)
+            } else {
+                WebOnlyView(close: { Task { await model.end(); close() } })
+            }
+        } else {
+            VStack {
+                Spacer()
+                if let error = model.error {
+                    ErrorNote(text: error)
+                    Button("Try again") { Task { await model.begin() } }.buttonStyle(QuietButtonStyle(color: .sage))
+                } else {
+                    ProgressView().tint(.text2)
+                }
+                Spacer()
+            }
+            .padding(16)
+        }
+    }
+}
+
+// MARK: - Chrome
+
+private struct TopBar: View {
+    @ObservedObject var model: SessionModel
+    var close: () -> Void
+    var edit: () -> Void
+
+    var body: some View {
+        let step = model.step
+        let bar = step?.lessonBar
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Button(action: close) {
+                    Image(systemName: "xmark").font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Color.text2).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("End session")
+                .accessibilityIdentifier("endSession")
+                if let bar {
+                    HStack(spacing: 4) {
+                        ForEach(Array(bar.segments.enumerated()), id: \.offset) { _, seg in Bar(share: seg.share) }
+                    }
+                } else if step?.done != true, let step {
+                    Spacer()
+                    Text(model.snap?.book.map { "\($0) · \(Self.part(step))" } ?? "Review")
+                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.text1)
+                        .accessibilityIdentifier("sessionTitle")
+                    Spacer()
+                } else {
+                    Spacer()
+                }
+                Menu {
+                    Button("Edit card", systemImage: "wrench.adjustable", action: edit)
+                        // A held guess: its answer isn't shown, so an edit would overwrite it unseen.
+                        .disabled(model.snap?.submitted == nil || step?.held == true)
+                    Button("End session", systemImage: "xmark", role: .destructive, action: close)
+                } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Color.text2).frame(width: 44, height: 44)
+                }
+                .accessibilityIdentifier("more")
+            }
+            .padding(.horizontal, 8)
+            if let bar {
+                HStack {
+                    Text(bar.title).lineLimit(1)
+                    Spacer()
+                    Text(bar.segments[safe: bar.current]?.title == "Closing questions"
+                         ? "Closing questions" : "Item \(bar.current + 1) of \(bar.segments.count - (bar.segments.last?.title == "Closing questions" ? 1 : 0))")
+                }
+                .font(.system(size: 13)).foregroundStyle(Color.text3)
+                .padding(.horizontal, 20).padding(.top, 6)
+            } else if let step, step.done != true, model.snap?.book == nil, let start = model.snap?.reviewStartMinutes {
+                Bar(share: 1 - Double(step.reviewMinutes) / Double(max(start, step.reviewMinutes, 1)))
+                    .padding(.horizontal, 20)
+            }
+        }
+    }
+
+    /// Which part of a section break the step is.
+    static func part(_ step: Step) -> String {
+        switch step.role {
+        case "recall": return "recall"
+        case "line_finish", "line_who", "line_why": return "key lines"
+        case "concept": return "concepts"
+        case "preview": return "guessing ahead"
+        default: return step.kind == "guesses" ? "guesses checked" : step.kind == "words" ? "words" : "break"
+        }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+struct ErrorNote: View {
+    var text: String
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.circle")
+            .font(.system(size: 13)).foregroundStyle(Color.text2)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .card(fill: .s2, radius: 12)
+    }
+}
+
+private struct BottomButton: View {
+    var title: String
+    var id: String
+    var disabled = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(disabled)
+            .accessibilityIdentifier(id)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+    }
+}
+
+// MARK: - Reading
+
+private struct ReadingView: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    var step: Step
+
+    var kicker: (String, String) {
+        switch step.kind {
+        case "example": return ("Worked example", "hammer")
+        case "synthesis": return ("Putting it together", "square.stack.3d.up")
+        default: return ("Explanation", "lightbulb")
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    Kicker(text: kicker.0, symbol: kicker.1)
+                    let parts = ReadingView.lead(step.body ?? "")
+                    if !parts.lead.isEmpty {
+                        Text(RichText.inline(parts.lead))
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(Color.text1)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !parts.rest.isEmpty { RichText(text: parts.rest).padding(.top, 2) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(EdgeInsets(top: 22, leading: 20, bottom: 20, trailing: 20))
+                .background(LinearGradient(colors: [Color(hex: 0x1e1c19), Color(hex: 0x1a1816)], startPoint: .top, endPoint: .bottom),
+                            in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.line))
+                OtherWays(model: model, snap: snap)
+                }
+                .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 32)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .fadesAtBottom()
+            if let error = model.error { ErrorNote(text: error) }
+            if step.kind == "explain" { DontGetIt(model: model, snap: snap).padding(.top, 8) }
+            BottomButton(title: "Next", id: "next", disabled: model.busy) { Task { await model.next() } }
+        }
+    }
+
+    /// The first sentence is the card's headline; the rest is body text.
+    static func lead(_ text: String) -> (lead: String, rest: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.contains("```") || t.count < 140 { return t.contains("```") ? ("", t) : (t, "") }
+        if let r = t.range(of: ". ") {
+            return (String(t[..<r.lowerBound]) + ".", String(t[r.upperBound...]))
+        }
+        return (t, "")
+    }
+}
+
+// MARK: - I don't get this
+
+/// Until the first tap; then what it brought has its own buttons. On a question it first asks
+/// why, and each reason gets its own help (docs/research/confused-why-cards.md).
+private struct DontGetIt: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    @State private var asking = false
+    @State private var picked: String?
+
+    var answered: Bool { snap?.submitted != nil }
+    var isQuestion: Bool { snap?.step?.isQuestion == true }
+
+    /// The reasons still on offer: not one already tried on this card; "I don't know the
+    /// answer" only before answering (once answered, its answer is on screen), "This is obvious
+    /// to me" only after (a case built before would restate the unseen answer), neither on a guess.
+    var reasons: [(label: String, reason: String)] {
+        let all = [("I don't know the answer", "unknown"), ("The question is unclear", "unclear"),
+                   ("This is obvious to me", "obvious")]
+        return all.filter { _, r in
+            // A guess (role preview): no answer to not know yet, and a case built on it could
+            // hand him its held answer.
+            !(snap?.tried ?? []).contains(r) && !(r == "unknown" && answered)
+                && !(r == "obvious" && !answered)
+                && !(r != "unclear" && snap?.step?.role == "preview")
+        }
+    }
+
+    var body: some View {
+        // After a reason's help failed: why, beside Try again, and still the other reasons.
+        VStack(spacing: 4) {
+            if let error = model.error, model.retryReason != nil, model.explaining == nil {
+                ErrorNote(text: error).accessibilityIdentifier("retryError")
+            }
+            buttons
+        }
+    }
+
+    var buttons: some View {
+        HStack(spacing: 8) {
+            if let reason = model.retryReason, model.explaining == nil {
+                Button { pick(reason) } label: {
+                    Label("Try again", systemImage: "arrow.clockwise").padding(.horizontal, 12)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.sage)
+                    .accessibilityIdentifier("tryAgain")
+            }
+            ask
+        }
+    }
+
+    @ViewBuilder var ask: some View {
+        if model.explaining == nil, isQuestion ? !reasons.isEmpty : snap?.retellings == nil {
+            Button {
+                if isQuestion { asking = true } else { Task { await model.dontGetIt() } }
+            } label: {
+                Text("I don't get this").padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+            }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text2)
+                .accessibilityIdentifier("dontGetIt")
+                .confirmationDialog("What's getting in the way?", isPresented: $asking, titleVisibility: .visible) {
+                    ForEach(reasons, id: \.reason) { r in Button(r.label) { pick(r.reason) } }
+                } message: {
+                    Text(reasons.contains { $0.reason == "unknown" }
+                         ? "Not knowing it shows the answer and counts as a miss; you can change the grade after."
+                         : "Each gets its own help.")
+                }
+                .sensoryFeedback(.selection, trigger: picked)
+        }
+    }
+
+    func pick(_ reason: String) {
+        picked = reason
+        Task { await model.dontGetIt(reason) }
+    }
+}
+
+/// The card told other ways, each with "Closer, but still lost" for a slower take, then his
+/// own questions and a box to ask one. Every version can be marked "This helped".
+private struct OtherWays: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    @State private var question = ""
+    @FocusState private var focused: Bool
+    @ReduceMotion private var reduce
+
+    var body: some View {
+        if let ways = snap?.retellings {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(ways.enumerated()), id: \.offset) { i, way in
+                    let takes = [way] + (way.deeper ?? [])
+                    VStack(alignment: .leading, spacing: 8) {
+                        if way.isCard {
+                            Offered(model: model, card: way)
+                        } else {
+                            // The last take carries "Closer, but still lost": it builds on that one.
+                            ForEach(Array(takes.enumerated()), id: \.offset) { j, take in
+                                Told(model: model, way: take, symbol: j == 0 ? "arrow.triangle.branch" : "stairs",
+                                     deeper: j == takes.count - 1 ? i : nil)
+                            }
+                        }
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                }
+                ForEach(Array((snap?.asked ?? []).enumerated()), id: \.offset) { _, a in
+                    Told(model: model, way: a, symbol: "questionmark.bubble")
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                }
+                if model.explaining == "ask" { Waiting(text: "Answering your question") }
+                // A second reason on the same card: its wait shows under what the first brought.
+                if let wait = model.explaining.flatMap({ Self.waiting[$0] }) { Waiting(text: wait) }
+                HStack(alignment: .bottom, spacing: 8) {
+                    TextField("", text: $question, prompt: Text("What's still unclear?").foregroundStyle(Color.text3),
+                              axis: .vertical)
+                        .font(.system(size: 15)).foregroundStyle(Color.text1).tint(.sage)
+                        .lineLimit(1...4)
+                        .focused($focused)
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .card(fill: .s1, stroke: focused ? .sage : .line, radius: 16)
+                        .animation(Motion.change(reduce), value: focused)
+                        .accessibilityIdentifier("unclearField")
+                    Button("Ask") {
+                        Task {
+                            if await model.ask(question) {
+                                question = ""
+                                focused = false
+                            }
+                        }
+                    }
+                        .buttonStyle(QuietButtonStyle(color: .sage))
+                        .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.explaining != nil)
+                        .accessibilityIdentifier("askUnclear")
+                }
+            }
+            .transition(.opacity)
+        } else if let wait = model.explaining.flatMap({ Self.waiting[$0] }) {
+            Waiting(text: wait).transition(.opacity)
+        }
+    }
+
+    /// What the first tap is waiting on, by its reason ("first": an explanation card).
+    static let waiting = ["first": "Finding other ways to explain it", "unknown": "Explaining the answer",
+                          "unclear": "Rewording the question", "obvious": "Writing a case you could get wrong"]
+}
+
+/// A card offered after "I don't get this": its question, its answer on a tap, and one tap
+/// to add it to his reviews. The card on screen stays as it is.
+private struct Offered: View {
+    @ObservedObject var model: SessionModel
+    var card: Retelling
+    @State private var showAnswer = false
+    @ReduceMotion private var reduce
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Kicker(text: card.title, symbol: card.kind == "contrast" ? "arrow.left.arrow.right" : "books.vertical")
+            Text(RichText.inline(card.text))
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text1)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("offeredCard")
+            if showAnswer, let answer = card.answer {
+                RichText(text: answer, font: .system(size: 15), color: .text2)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("offeredAnswerText")
+            }
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(Motion.change(reduce)) { showAnswer.toggle() }  // under Reduce Motion: snaps
+                } label: { Tall(text: showAnswer ? "Hide answer" : "Show answer") }
+                    .foregroundStyle(Color.text2)
+                    .accessibilityIdentifier("offeredAnswer")
+                Spacer()
+                if card.added == true {
+                    Label("In your reviews", systemImage: "checkmark")
+                        .foregroundStyle(Color.sage)
+                        .accessibilityIdentifier("cardAdded")
+                } else {
+                    Button { Task { await model.addCard(card) } } label: { Tall(text: "Add to reviews") }
+                        .foregroundStyle(Color.sage)
+                        .accessibilityIdentifier("addCard")
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .frame(minHeight: 44)
+            .padding(.bottom, -8)  // 44 pt targets without a tall gap at the card's foot
+            .sensoryFeedback(.success, trigger: card.added) { _, now in now == true }
+        }
+    }
+}
+
+/// A question's text, or after "The question is unclear" its rewording in its place, with
+/// the original a tap away and "This helped" to keep the rewording for the card's rewrite.
+private struct Prompt: View {
+    @ObservedObject var model: SessionModel
+    var original: String
+    var reworded: Retelling?
+    var font: Font
+    var color: Color
+    @State private var showOriginal = false
+    @ReduceMotion private var reduce
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if reworded != nil, !showOriginal {
+                Text("Reworded").font(.system(size: 13)).foregroundStyle(Color.text3)
+                    .accessibilityIdentifier("rewordedLabel")
+            }
+            Text(RichText.inline(reworded.map { showOriginal ? original : $0.text } ?? original))
+                .font(font)
+                .lineSpacing(3)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("prompt")
+            if let note = reworded?.note {  // the card asks two things: flagged to be split
+                Label(note, systemImage: "scissors").font(.system(size: 13)).foregroundStyle(Color.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("splitNote")
+            }
+            if let r = reworded {
+                HStack(spacing: 12) {
+                    Button {
+                        withAnimation(Motion.change(reduce)) { showOriginal.toggle() }  // under Reduce Motion: snaps
+                    } label: { Tall(text: showOriginal ? "Show it reworded" : "Show the original") }
+                        .foregroundStyle(Color.text2)
+                        .accessibilityIdentifier("originalWording")
+                    Spacer()
+                    if r.helped == true {
+                        Label("Saved for the rewrite", systemImage: "checkmark")
+                            .foregroundStyle(Color.sage)
+                            .accessibilityIdentifier("helpedDone")
+                    } else {
+                        Button { Task { await model.helped(r) } } label: { Tall(text: "This helped") }
+                            .foregroundStyle(Color.text2)
+                            .accessibilityIdentifier("helped")
+                    }
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .frame(minHeight: 44)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// One version: its title, its text, and one row with "This helped" and, given the
+/// version's index, "Closer, but still lost".
+private struct Told: View {
+    @ObservedObject var model: SessionModel
+    var way: Retelling
+    var symbol: String
+    var deeper: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Kicker(text: way.title, symbol: symbol)
+            Collapsible(id: "told") { RichText(text: way.text, font: .system(size: 15), color: .text2) }
+            HStack(spacing: 12) {
+                if way.helped == true {
+                    Label("Saved for the rewrite", systemImage: "checkmark")
+                        .foregroundStyle(Color.sage)
+                        .accessibilityIdentifier("helpedDone")
+                } else {
+                    Button { Task { await model.helped(way) } } label: { Tall(text: "This helped") }
+                        .foregroundStyle(Color.text2)
+                        .accessibilityIdentifier("helped")
+                }
+                Spacer()
+                if let i = deeper {
+                    if model.explaining == "deeper \(i)" {
+                        ProgressView().tint(.sage)
+                        Text("Taking it slower").foregroundStyle(Color.text2)
+                            .accessibilityIdentifier("waiting")
+                    } else {
+                        Button { Task { await model.deeper(i) } } label: { Tall(text: "Closer, but still lost") }
+                            .foregroundStyle(Color.sage)
+                            .disabled(model.explaining != nil)
+                            .accessibilityIdentifier("deeper")
+                    }
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .frame(minHeight: 44)
+            .padding(.bottom, -8)  // 44 pt targets without a tall gap at the card's foot
+        }
+    }
+}
+
+/// A small text button's label, tapped anywhere in its 44 pt row height.
+private struct Tall: View {
+    var text: String
+
+    var body: some View { Text(text).frame(minHeight: 44).contentShape(Rectangle()) }
+}
+
+private struct Waiting: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().tint(.sage)
+            Text(text).font(.system(size: 13)).foregroundStyle(Color.text2)
+        }
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("waiting")
+    }
+}
+
+// MARK: - Question
+
+private struct QuestionView: View {
+    @ObservedObject var model: SessionModel
+    var step: Step
+    @FocusState private var focused: Bool
+    @ReduceMotion private var reduce
+
+    @State private var fieldHeight: CGFloat = 0
+    var isReview: Bool { step.lessonBar == nil }
+    var picked: String? { step.type == "mc" && !(model.snap?.draft ?? "").isEmpty ? model.snap?.draft : nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if isReview {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack {
+                                Kicker(text: kicker.text, symbol: kicker.symbol, color: step.role == "preview" ? .amber : .sage)
+                                    .accessibilityIdentifier("questionKind")
+                                Spacer()
+                                // A book card out of its break names its book beside the answer
+                                // type, on the same line; the title gives way when space is short.
+                                HStack(spacing: 0) {
+                                    if let book = step.book, model.snap?.book == nil {
+                                        Text(book).lineLimit(1)
+                                        Text(" · ").fixedSize()
+                                    }
+                                    Text(typeLabel).fixedSize()
+                                }
+                                .font(.system(size: 13)).foregroundStyle(Color.text3)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel([model.snap?.book == nil ? step.book : nil, typeLabel]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                                .accessibilityIdentifier(step.book != nil && model.snap?.book == nil ? "bookTitle" : "answerType")
+                            }
+                            prompt.padding(.top, 10)
+                            answerArea.padding(.top, 16)
+                        }
+                        .padding(EdgeInsets(top: 20, leading: 18, bottom: 20, trailing: 18))
+                        .card()
+                    } else {
+                        Kicker(text: step.retry == true ? "Once more" : "Your turn", symbol: "questionmark.circle")
+                        prompt.padding(.top, 8)
+                        answerArea.padding(.top, 16)
+                    }
+                    if let note = model.micNote {
+                        Text(note).font(.system(size: 13)).foregroundStyle(Color.text2)
+                            .padding(.top, 8).padding(.horizontal, 4)
+                            .accessibilityIdentifier("micNote")
+                    }
+                    if let error = model.error, model.retryReason == nil { ErrorNote(text: error).padding(.top, 10) }
+                    Button("Check answer") { Task { await model.submit(answer) } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
+                                  || model.mic != .idle)
+                        .accessibilityIdentifier("checkAnswer")
+                        .padding(.top, 12)
+                        .id("checkAnswer")
+                    // Below Check answer, which stays right under the field above the keyboard.
+                    DontGetIt(model: model, snap: model.snap).frame(maxWidth: .infinity).padding(.top, 4)
+                    OtherWays(model: model, snap: model.snap).padding(.top, 8)
+                }
+                .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            // The keyboard's Done bar floats over the visible area's foot and takes taps there:
+            // while typing, that strip is kept clear, so Check answer can scroll above it.
+            .safeAreaPadding(.bottom, focused ? 56 : 0)
+            .onChange(of: fieldHeight) {
+                // A growing answer pushes Check answer down: keep it above the keyboard.
+                guard focused else { return }
+                withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
+            }
+            .onChange(of: focused) { _, on in
+                guard on else { return }
+                // A long question pushes Check answer under the keyboard: bring it up with the
+                // field once the keyboard is in, as Today does for Start lesson.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
+                }
+            }
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused = false }.foregroundStyle(Color.sage)
+            }
+        }
+    }
+
+    var answer: String { model.snap?.draft ?? "" }
+
+    /// A review's label, or which part of a section break the question is.
+    var kicker: (text: String, symbol: String) {
+        if step.retry == true { return ("Once more", "arrow.triangle.2.circlepath") }
+        switch step.role {
+        case "line_finish": return ("Finish the line", "pencil")
+        case "recall": return ("What happened", "text.book.closed")
+        case "line_who": return ("Who says it", "person.wave.2")
+        case "line_why": return ("Why it matters", "lightbulb")
+        case "concept": return ("Concept", "square.stack.3d.up")
+        case "preview": return ("Guess first, not scored", "dice")
+        default: return ("Review", "arrow.triangle.2.circlepath")
+        }
+    }
+
+    var typeLabel: String {
+        switch step.type {
+        case "exact": return "Short answer"
+        case "mc": return "Pick one"
+        default: return step.role == "line_finish" ? "Close is fine" : "In your own words"
+        }
+    }
+
+    var prompt: some View {
+        Prompt(model: model, original: step.prompt ?? "", reworded: model.snap?.reworded,
+               font: .system(size: 20, weight: .semibold), color: .text1)
+    }
+
+    @ViewBuilder var answerArea: some View {
+        if step.type == "mc" {
+            VStack(spacing: 8) {
+                ForEach(step.options ?? [], id: \.self) { option in
+                    Button { model.setDraft(option) } label: {
+                        Text(RichText.inline(option)).font(.system(size: 17))
+                            .foregroundStyle(Color.text1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.vertical, 14)
+                            .card(fill: picked == option ? .sageBg : .s1,
+                                  stroke: picked == option ? .sageLine : .line, radius: 18)
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .accessibilityIdentifier("option")
+                    .accessibilityAddTraits(picked == option ? .isSelected : [])
+                }
+            }
+            .animation(Motion.change(reduce), value: picked)
+            .sensoryFeedback(.selection, trigger: picked)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                TextField("", text: Binding(get: { model.snap?.draft ?? "" }, set: { model.setDraft($0) }),
+                          prompt: Text(step.type == "exact" ? "Short answer" : "Answer in your own words").foregroundStyle(Color.text3),
+                          axis: .vertical)
+                    .font(.system(size: 17))
+                    .lineSpacing(3)
+                    .foregroundStyle(Color.text1)
+                    .tint(.sage)
+                    .lineLimit(step.type == "exact" ? 1...3 : 3...12)
+                    .focused($focused)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
+                    .accessibilityIdentifier("answerField")
+                Spacer(minLength: 10)
+                HStack {
+                    MicButton(model: model)
+                    Spacer()
+                    if !(model.snap?.draft ?? "").isEmpty {
+                        Button("Clear") { model.setDraft("") }
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.text2)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .accessibilityIdentifier("clearAnswer")
+                    }
+                }
+            }
+            .padding(EdgeInsets(top: 14, leading: 16, bottom: 4, trailing: 12))
+            .frame(minHeight: step.type == "exact" ? 60 : 112, alignment: .topLeading)
+            .background(Color.s1, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(focused ? Color.sage : Color.sageLine, lineWidth: 1.5))
+            .animation(Motion.change(reduce), value: focused)
+            .contentShape(Rectangle())
+            .onTapGesture { DispatchQueue.main.async { focused = true } }  // after the field's own tap, as in LookupSheet
+        }
+    }
+}
+
+/// Speak the answer: tap to record, tap to stop; the server's Whisper writes it into the
+/// box. Keyboard dictation still works too.
+private struct MicButton: View {
+    @ObservedObject var model: SessionModel
+
+    var body: some View {
+        Button { Task { await model.toggleMic() } } label: {
+            HStack(spacing: 6) {
+                switch model.mic {
+                case .idle, .starting:  // starting: the permission prompt may be up
+                    Image(systemName: "mic.fill")
+                    Text("Speak")
+                case .recording:
+                    Image(systemName: "stop.circle.fill").foregroundStyle(Color.coral)
+                    Text("Recording. Tap to stop").foregroundStyle(Color.text1)
+                case .transcribing:
+                    ProgressView().controlSize(.small).tint(.text2)
+                    Text("Writing it out")
+                }
+            }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.sage)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .disabled(model.mic == .starting || model.mic == .transcribing || model.busy)
+        .accessibilityIdentifier(model.mic == .idle ? "mic" : model.mic == .starting ? "micStarting"
+                                 : model.mic == .recording ? "micStop" : "transcribing")
+    }
+}
+
+// MARK: - Guess
+
+/// A guess before the card that teaches it: one tap, not scored, no grade. Once picked it
+/// shows the right option, and the next card teaches it.
+private struct GuessView: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    var step: Step
+
+    var picked: String? { snap?.submitted != nil ? snap?.answer : nil }
+    var right: String? { snap?.submitted?.reference }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Kicker(text: "Guess first, not scored", symbol: "dice", color: .amber)
+                        .accessibilityIdentifier("guessLabel")
+                    Text(RichText.inline(step.prompt ?? ""))
+                        .font(.system(size: 20, weight: .semibold))
+                        .lineSpacing(3)
+                        .foregroundStyle(Color.text1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                    VStack(spacing: 8) {
+                        ForEach(step.options ?? [], id: \.self) { option($0) }
+                    }
+                    .padding(.top, 16)
+                    Text(step.held == true ? HeldGuessView.note
+                         : picked == nil ? "Tap your best guess. The next card teaches it." : "Not scored. The next card teaches it.")
+                        .font(.system(size: 13)).foregroundStyle(Color.text3)
+                        .padding(.top, 12).padding(.horizontal, 4)
+                        .accessibilityIdentifier("guessNote")
+                    if let error = model.error { ErrorNote(text: error).padding(.top, 10) }
+                }
+                .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 32)
+            }
+            .fadesAtBottom()
+            if picked != nil {
+                BottomButton(title: "Continue", id: "continue", disabled: model.busy) { Task { await model.next() } }
+            }
+        }
+    }
+
+    /// Before the tap, a button; after it, the right option in sage and his pick marked.
+    @ViewBuilder func option(_ option: String) -> some View {
+        if let picked {
+            let isRight = option == right
+            let isMine = option == picked
+            HStack {
+                Text(RichText.inline(option)).font(.system(size: 17))
+                Spacer()
+                if isRight || isMine {
+                    Text(isMine ? "Your guess" : "Right answer").font(.system(size: 13, weight: .semibold))
+                }
+            }
+            .foregroundStyle(isRight ? Color.sage : isMine ? .text2 : .text3)
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .card(fill: isRight ? .sageBg : isMine ? .s2 : .s1,
+                  stroke: isRight ? .sageLine : isMine ? .line2 : .line, radius: 18)
+            .opacity(isRight || isMine ? 1 : 0.55)
+            .accessibilityIdentifier(isRight ? "guessRight" : "guessOther")
+        } else {
+            Button { Task { await model.submit(option) } } label: {
+                Text(RichText.inline(option)).font(.system(size: 17))
+                    .foregroundStyle(Color.text1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+                    .card(fill: .s1, stroke: .line, radius: 18)
+            }
+            .buttonStyle(CardButtonStyle())
+            .disabled(model.busy)
+            .accessibilityIdentifier("guessOption")
+        }
+    }
+}
+
+/// A typed guess at a section not read yet: kept, with its answer held until the
+/// section's break.
+private struct HeldGuessView: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    var step: Step
+    static let note = "Not scored. Answers after reading: the section's break shows this guess beside its answer."
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Kicker(text: "Guess saved", symbol: "checkmark", color: .amber)
+                    Text(RichText.inline(step.prompt ?? ""))
+                        .font(.system(size: 15)).foregroundStyle(Color.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                    AnswerBox(label: "Your guess", text: snap?.answer ?? "", fill: .s1, stroke: .line, labelColor: .text2)
+                    Text(Self.note).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
+                        .accessibilityIdentifier("guessNote")
+                    if let error = model.error { ErrorNote(text: error) }
+                }
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
+            }
+            .fadesAtBottom()
+            BottomButton(title: "Continue", id: "continue", disabled: model.busy) { Task { await model.next() } }
+        }
+    }
+}
+
+/// A section break's look back: each guess he made before reading, beside its answer.
+private struct GuessesView: View {
+    @ObservedObject var model: SessionModel
+    var guesses: [CheckedGuess]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Kicker(text: "Your guesses, checked", symbol: "dice", color: .amber)
+                        .accessibilityIdentifier("guessesChecked")
+                    Text("What you guessed before reading, beside what happened. Not scored.")
+                        .font(.system(size: 13)).foregroundStyle(Color.text3)
+                    ForEach(Array(guesses.enumerated()), id: \.offset) { _, g in checked(g) }
+                    if let error = model.error { ErrorNote(text: error) }
+                }
+                .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 32)
+            }
+            .fadesAtBottom()
+            BottomButton(title: "Next", id: "next", disabled: model.busy) { Task { await model.next() } }
+        }
+    }
+
+    /// A right pick sage, a wrong one coral, a typed guess neutral beside the answer.
+    func checked(_ g: CheckedGuess) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(RichText.inline(g.prompt)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text1)
+                .fixedSize(horizontal: false, vertical: true)
+            AnswerBox(label: g.right == true ? "Your guess was right" : g.right == false ? "Your guess was wrong" : "Your guess",
+                      text: g.guess,
+                      fill: g.right == true ? .sageBg : g.right == false ? .coralBg : .s2,
+                      stroke: g.right == true ? .sageLine : g.right == false ? .coralLine : .line,
+                      labelColor: g.right == true ? .sage : g.right == false ? .coral : .text2)
+            if g.right != true {
+                AnswerBox(label: "What happened", text: g.answer, fill: .s1, stroke: .line, labelColor: .text2)
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+}
+
+/// A read section's break, once all of its own cards are asked (the server's words step):
+/// "Any words you marked?" opens the lookup sheet for several words in a row, one card
+/// each; closing it, or skipping, goes on with the break. `book`: nil in a break saved by
+/// an older build, which can only skip.
+private struct WordsView: View {
+    @ObservedObject var model: SessionModel
+    var lookups: any LookupAPI
+    var book: Int?
+    @State private var looking = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Kicker(text: "Words you marked", symbol: "character.book.closed")
+                    Text("Any words you marked?")
+                        .font(.system(size: 24, weight: .semibold)).foregroundStyle(Color.text1)
+                        .accessibilityIdentifier("wordsStep")
+                    Text("Look them up now, one after another. Each becomes a card: the word on the front, its meaning and the book's sentence on the back.")
+                        .font(.system(size: 15)).foregroundStyle(Color.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 16).padding(.top, 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let error = model.error { ErrorNote(text: error) }
+            VStack(spacing: 8) {
+                if book != nil {
+                    Button { looking = true } label: { Label("Look up words", systemImage: "magnifyingglass") }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(model.busy)
+                        .accessibilityIdentifier("lookUpWords")
+                }
+                Button("No words. Continue") { Task { await model.next() } }
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text2)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .disabled(model.busy)
+                    .accessibilityIdentifier("skipWords")
+            }
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        }
+        .sheet(isPresented: $looking, onDismiss: { Task { await model.next() } }) {
+            if let book { LookupSheet(model: LookupModel(api: lookups, book: book, session: model.snap?.sessionId)) }
+        }
+    }
+}
+
+// MARK: - Feedback
+
+private struct FeedbackView: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    var step: Step
+
+    var feedback: Feedback? { snap?.feedback }
+    var final: String? { feedback?.final }
+    var wrong: Bool { final == "again" }
+    var pending: Bool { final == nil }
+    /// "I don't know the answer" graded a pass by hand: "That's it" beside "I don't know"
+    /// would read as a joke.
+    var regradedMiss: Bool { !wrong && !pending && snap?.answer == SessionModel.dontKnow && feedback?.proposed == "again" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    verdict
+                    Prompt(model: model, original: step.prompt ?? "", reworded: snap?.reworded,
+                           font: .system(size: 15), color: .text2)
+                        .padding(.top, 2)
+                    if step.type == "mc" {
+                        options  // the right option is marked there: no Reference box repeating it
+                    } else {
+                        mine
+                        AnswerBox(label: "Reference", text: snap?.submitted?.reference ?? "", fill: .s1, stroke: .line, labelColor: .text2)
+                            .accessibilityIdentifier("reference")
+                    }
+                    if let why = snap?.submitted?.explanation, !why.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Kicker(text: "Why", symbol: "lightbulb")
+                            Collapsible(id: "explanation") { RichText(text: why, font: .system(size: 15), color: .text2) }
+                        }
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("explanation")
+                    }
+                    OtherWays(model: model, snap: snap)
+                    GradeControl(feedback: feedback) { g in Task { await model.override(g) } }
+                        .disabled(model.busy)
+                    if let line = footnote {
+                        Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
+                            .contentTransition(.identity)  // swaps at once, like the verdict
+                            .accessibilityIdentifier("footnote")
+                    }
+                    if let error = model.error, model.retryReason == nil { ErrorNote(text: error) }
+                }
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
+            }
+            .fadesAtBottom()
+            .scrollDismissesKeyboard(.interactively)
+            .scrollIndicatorsFlash(onAppear: true)
+            .sensoryFeedback(trigger: final) { old, new in
+                guard let new else { return nil }
+                if old != nil { return .selection }  // he changed the grade
+                return new == "again" ? .error : .success
+            }
+            // Its slot is kept while the grade is on its way, so the grade arriving doesn't
+            // shrink the scroll area and move what's in it.
+            DontGetIt(model: model, snap: snap).padding(.top, 8)
+                .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
+            BottomButton(title: "Continue", id: "continue",
+                         disabled: model.busy || feedback?.needsGrade == true && final == nil) {
+                Task { await model.next() }
+            }
+        }
+    }
+
+    var footnote: String? {
+        if feedback?.needsGrade == true, final == nil { return "The grader didn't finish this one. Pick a grade to move on." }
+        if wrong { return step.lessonBar != nil ? "You'll see this one again before the lesson ends." : "You'll see this one again in a few cards." }
+        if pending { return "Your grade arrives in a moment. You can move on now; it applies when it lands." }
+        return nil
+    }
+
+    @ViewBuilder var verdict: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                if pending {
+                    ProgressView().tint(.text2).frame(width: 32, height: 32)
+                        .background(Color.s2, in: Circle())
+                } else {
+                    // The grade arriving: its mark pops in where the spinner was.
+                    Image(systemName: wrong ? "xmark" : "checkmark").font(.system(size: 14, weight: .bold))
+                        .frame(width: 32, height: 32)
+                        .background(wrong ? Color.coralBg : regradedMiss ? .s2 : .sageBg, in: Circle())
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
+            .frame(width: 32, height: 32)
+            // One label that swaps at once: two words fading over each other read as garble.
+            Text(pending ? (feedback?.needsGrade == true ? "Grade it yourself" : "Checking your answer")
+                 : wrong ? "Not quite" : regradedMiss ? "Graded as known" : "That's it")
+                .contentTransition(.identity)
+        }
+        .font(.system(size: 20, weight: .bold))
+        .foregroundStyle(pending || regradedMiss ? Color.text2 : wrong ? .coral : .sage)
+        .accessibilityIdentifier("verdict")
+    }
+
+    var mine: some View {
+        AnswerBox(label: "Your answer", text: snap?.answer ?? "",
+                  fill: pending ? .s1 : wrong ? .coralBg : .sageBg,
+                  stroke: pending ? .line : wrong ? .coralLine : .sageLine,
+                  labelColor: pending ? .text2 : wrong ? .coral : .sage,
+                  units: feedback?.marks ?? [])
+    }
+
+    /// Wrong pick coral, right answer sage, the rest faded.
+    var options: some View {
+        VStack(spacing: 8) {
+            ForEach(step.options ?? [], id: \.self) { option in
+                let isRef = option == snap?.submitted?.reference
+                let isMine = option == snap?.answer
+                HStack {
+                    Text(RichText.inline(option)).font(.system(size: 15))
+                    Spacer()
+                    if isMine { Text("Your pick").font(.system(size: 13, weight: .semibold)) }
+                }
+                .foregroundStyle(isRef ? Color.sage : isMine ? .coral : .text3)
+                .padding(.horizontal, 14).padding(.vertical, 12)
+                .card(fill: isRef ? .sageBg : isMine ? .coralBg : .s1,
+                      stroke: isRef ? .sageLine : isMine ? .coralLine : .line, radius: 18)
+                .opacity(isRef || isMine ? 1 : 0.55)
+            }
+        }
+    }
+}
+
+private struct AnswerBox: View {
+    var label: String
+    var text: String
+    var fill: Color
+    var stroke: Color
+    var labelColor: Color
+    var units: [IdeaUnit] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(labelColor)
+            Text(RichText.inline(text)).font(.system(size: 15)).lineSpacing(2).foregroundStyle(Color.text1)
+                .fixedSize(horizontal: false, vertical: true)
+            if !units.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(units.enumerated()), id: \.offset) { _, u in
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: u.present ? "checkmark" : "xmark").font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(u.present ? Color.sage : .coral)
+                                .frame(width: 18, height: 18)
+                                .background(u.present ? Color.sageBg : .coralBg, in: Circle())
+                            Text(RichText.inline(u.unit)).font(.system(size: 13)).foregroundStyle(Color.text2)
+                        }
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(fill: fill, stroke: stroke, radius: 18)
+    }
+}
+
+/// Again / Hard / Good / Easy. The proposed grade applies by itself; one tap overrides it.
+struct GradeControl: View {
+    var feedback: Feedback?
+    /// No grade will arrive: he picks one.
+    var manual = false
+    var pick: (String) -> Void
+    static let grades = ["again", "hard", "good", "easy"]
+
+    var body: some View {
+        let final = feedback?.final
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Grade").font(.system(size: 13)).foregroundStyle(Color.text3)
+                Text(caption).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text1)
+                    .contentTransition(.identity)  // one step, like the verdict: two words fading over each other read as garble
+                    .accessibilityIdentifier("gradeCaption")
+            }
+            Spacer()
+            HStack(spacing: 2) {
+                ForEach(Self.grades, id: \.self) { g in
+                    let on = g == final
+                    Button { pick(g) } label: {
+                        Text(g.capitalized).font(.system(size: 14, weight: .semibold))
+                            .frame(minWidth: 54, minHeight: 44)
+                            .foregroundStyle(on ? (g == "again" ? Color.coral : .sage) : .text2)
+                            .background(on ? (g == "again" ? Color.coralBg : .sageBg) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(on ? (g == "again" ? Color.coralLine : .sageLine) : .clear))
+                    }
+                    .accessibilityIdentifier("grade.\(g)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(Color.s2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .padding(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6))
+        .card()
+    }
+
+    var caption: String {
+        guard let fb = feedback, fb.final != nil else { return manual || feedback?.needsGrade == true ? "Pick one" : "Waiting" }
+        if fb.proposed != nil, fb.final != fb.proposed { return "You changed it" }
+        return "Tap to change"
+    }
+}
+
+// MARK: - End states
+
+private struct DoneView: View {
+    @ObservedObject var model: SessionModel
+    /// The card's state as last drawn: it stays put while the card leaves, instead of
+    /// showing the next card's state as it slides away.
+    let snap: Snapshot?
+    var step: Step
+    var close: () -> Void
+    @AppStorage(Pending.key) private var pendingJSON = "[]"
+    @State private var leftover: [String] = []
+    @State private var followUp: LessonStatus?
+    @State private var error: String?
+    @State private var starting = false
+
+    var lesson: LessonBar? { snap?.lessonBar }
+    var checking: Bool { model.checking }
+    var card: FollowUpCard { FollowUpCard(leftover: leftover, followUp: followUp) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            if card != .hidden, let lesson { more(lesson).padding(.horizontal, 16).padding(.bottom, 24) }
+            if checking {
+                // A read section's break waits for its last grades, a retry or another
+                // live break: a miss comes back before "Any words you marked?". poll()
+                // asks again until the server serves on.
+                VStack(spacing: 14) {
+                    ProgressView().tint(.sage).frame(width: 64, height: 64)
+                        .background(Color.sageBg, in: RoundedRectangle(cornerRadius: 21, style: .continuous))
+                    Text("Checking your last answers").font(.system(size: 24, weight: .bold)).foregroundStyle(Color.text1)
+                    Text("The break goes on once they're graded.")
+                        .font(.system(size: 15)).foregroundStyle(Color.text2).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 32)
+                .accessibilityIdentifier("checkingAnswers")
+            } else {
+            VStack(spacing: 14) {
+                IconTile(symbol: "leaf", fg: .sage, fill: .sageBg, size: 64)
+                Text(snap?.guessesOnly == true ? "Guesses saved" : snap?.book != nil ? "Break done" : "That's all for now")
+                    .font(.system(size: 24, weight: .bold)).foregroundStyle(Color.text1)
+                Text(snap?.guessesOnly == true ? "Read on. Once you finish the section, its break shows your guesses beside the answers."
+                     : snap?.book != nil ? "Its cards join your reviews. Read on, and move your bookmark on Today as you finish each chapter."
+                     : step.lessonMinutes > 0 || card == .tomorrow
+                     ? "Nothing else is waiting today. Your next lesson opens tomorrow."
+                     : "Nothing else is waiting. Start a new lesson from Today whenever you like.")
+                    .font(.system(size: 15)).foregroundStyle(Color.text2).multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 32)
+            .accessibilityIdentifier("done")
+            }
+            Spacer()
+            BottomButton(title: "Back to Today", id: "backToToday", action: close)
+        }
+        .task(id: step) {
+            await load()
+            // Grades still on their way: a failed one waits for him (the server re-grades
+            // failed answers when a session starts), an Again queues a retry. Keep asking.
+            while !Task.isCancelled, model.snap?.ungraded.isEmpty == true, model.done {
+                try? await Task.sleep(for: .seconds(5))
+                await model.poll()
+            }
+        }
+        .task(id: card == .writing) {
+            // The same polling as Today, while the follow-up is being written.
+            while !Task.isCancelled, card == .writing {
+                try? await Task.sleep(for: .seconds(4))
+                await load()
+                if let list = await Pending.check(model.client, Pending.decode(pendingJSON)) {
+                    pendingJSON = Pending.encode(list)
+                }
+            }
+        }
+    }
+
+    /// The server says whether a follow-up exists and when it opens; a relaunch on this
+    /// screen therefore finds it, and the pending list covers a server that hasn't answered yet.
+    func load() async {
+        guard let id = lesson?.lessonId, let s = try? await model.client.lesson(id) else { return }
+        leftover = s.leftoverPieces ?? []
+        let known = s.followUp ?? Pending.decode(pendingJSON).first { $0.continues == id }?.id
+        followUp = if let known { try? await model.client.lesson(known) } else { nil }
+    }
+
+    /// The pieces this lesson left for a follow-up, and what to do about them.
+    func more(_ lesson: LessonBar) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Kicker(text: "There's more to \(lesson.title)", symbol: "leaf")
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(leftover, id: \.self) { piece in
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle().fill(Color.sage).frame(width: 5, height: 5).padding(.top, 7)
+                        Text(piece).font(.system(size: 15)).foregroundStyle(Color.text1)
+                    }
+                }
+            }
+            switch card {
+            case .offer, .failed:
+                if case .failed(let why) = card {
+                    Text("Couldn't write it: \(why)").font(.system(size: 13)).foregroundStyle(Color.text2)
+                } else {
+                    Text("One lesson covers only so much. Continue with these next.")
+                        .font(.system(size: 13)).foregroundStyle(Color.text2)
+                }
+                Button(card == .offer ? "Continue" : "Try again") { Task { await start(lesson) } }
+                    .buttonStyle(QuietButtonStyle(color: .sage))
+                    .disabled(starting)
+                    .accessibilityIdentifier("continueFollowUp")
+            case .writing:
+                HStack(spacing: 10) {
+                    ProgressView().tint(.sage)
+                    Text("Writing the next lesson. It takes a few minutes; it'll also be on Today.")
+                        .font(.system(size: 13)).foregroundStyle(Color.text2)
+                }
+                .accessibilityIdentifier("followUpPending")
+            case .start:
+                // Its cards come next in this session.
+                Button("Start the next lesson") {
+                    Task {
+                        await model.next()
+                        await load()  // still done: the budget filled up meanwhile, so it says tomorrow
+                    }
+                }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier("startFollowUp")
+            case .tomorrow:
+                Text("The next lesson is ready. It opens tomorrow: today's review budget has no room for it.")
+                    .font(.system(size: 13)).foregroundStyle(Color.text2)
+                    .accessibilityIdentifier("followUpTomorrow")
+            case .later:
+                Text("The next lesson is ready. It comes after the lesson already under way.")
+                    .font(.system(size: 13)).foregroundStyle(Color.text2)
+            case .hidden:
+                EmptyView()
+            }
+            if let error { ErrorNote(text: error) }
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
+    }
+
+    /// The server returns the follow-up already begun, if any, so a retry never duplicates it.
+    func start(_ lesson: LessonBar) async {
+        guard !starting else { return }
+        starting = true
+        defer { starting = false }
+        do {
+            let s = try await model.client.continueLesson(from: lesson.lessonId)
+            let others = Pending.decode(pendingJSON).filter { $0.id != s.lessonId && $0.continues != lesson.lessonId }
+            if s.status == "generating" {
+                pendingJSON = Pending.encode(others + [PendingLesson(id: s.lessonId, target: lesson.title, continues: lesson.lessonId)])
+            }
+            followUp = try await model.client.lesson(s.lessonId)
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// An answer the grader gave up on after he moved on. Its card stays out of reviews
+/// until he grades it here.
+private struct UngradedView: View {
+    @ObservedObject var model: SessionModel
+    var item: Ungraded
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "hand.raised").font(.system(size: 14, weight: .bold))
+                            .frame(width: 32, height: 32).background(Color.s2, in: Circle())
+                        Text("Grade it yourself")
+                    }
+                    .font(.system(size: 20, weight: .bold)).foregroundStyle(Color.text2)
+                    Text("The grader couldn't finish this earlier answer. It comes back to your reviews once you grade it.")
+                        .font(.system(size: 13)).foregroundStyle(Color.text3)
+                    Text(RichText.inline(item.prompt)).font(.system(size: 15)).foregroundStyle(Color.text2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    AnswerBox(label: "Your answer", text: item.answer, fill: .s1, stroke: .line, labelColor: .text2)
+                    AnswerBox(label: "Reference", text: item.reference, fill: .s1, stroke: .line, labelColor: .text2)
+                    if !item.explanation.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Kicker(text: "Why", symbol: "lightbulb")
+                            RichText(text: item.explanation, font: .system(size: 15), color: .text2)
+                        }
+                        .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+                    }
+                    GradeControl(feedback: nil, manual: true) { g in Task { await model.gradeLater(item.attemptId, g) } }
+                        .disabled(model.busy)
+                    if let error = model.error { ErrorNote(text: error) }
+                }
+                .padding(.horizontal, 16).padding(.top, 10)
+            }
+        }
+    }
+}
+
+private struct WebOnlyView: View {
+    var close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            VStack(alignment: .leading, spacing: 10) {
+                IconTile(symbol: "globe", fg: .sage, fill: .sageBg)
+                Text("Continue on the web").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.text1)
+                Text("This one needs a code editor. Open learn on your laptop to do it there; the rest of your session waits for you.")
+                    .font(.system(size: 15)).foregroundStyle(Color.text2)
+            }
+            .padding(18).frame(maxWidth: .infinity, alignment: .leading).card()
+            .padding(.horizontal, 16)
+            Spacer()
+            BottomButton(title: "End session", id: "endWeb", action: close)
+        }
+    }
+}
+
+private struct EditCardSheet: View {
+    @ObservedObject var model: SessionModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var prompt = ""
+    @State private var answer = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Question") {
+                    TextField("Question", text: $prompt, axis: .vertical).accessibilityIdentifier("editPrompt")
+                }
+                Section {
+                    TextField("Reference answer", text: $answer, axis: .vertical).accessibilityIdentifier("editAnswer")
+                } header: { Text("Reference answer") } footer: {
+                    Text("Changing the question or answer starts its schedule over.")
+                }
+                if let error = model.error { Text(error).foregroundStyle(Color.coral) }
+            }
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.bg)
+            .navigationTitle("Edit card")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        var fields: [String: String] = [:]
+                        if prompt != model.step?.prompt { fields["prompt"] = prompt }
+                        // A held guess's answer is never shown here, so it is never sent.
+                        if model.step?.held != true, answer != model.snap?.submitted?.reference { fields["answer"] = answer }
+                        Task {
+                            let ok = fields.isEmpty ? true : await model.editCard(fields)
+                            if ok { dismiss() }
+                        }
+                    }
+                    .disabled(prompt.trimmingCharacters(in: .whitespaces).isEmpty || answer.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .tint(.sage)
+        .onAppear {
+            prompt = model.step?.prompt ?? ""
+            answer = model.snap?.submitted?.reference ?? ""
+        }
+    }
+}

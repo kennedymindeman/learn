@@ -1,0 +1,2311 @@
+{
+ "slug": "pride-and-prejudice",
+ "title": "Pride and Prejudice",
+ "author": "Jane Austen",
+ "source_text": "../../content/pg1342.txt",
+ "source_url": "https://www.gutenberg.org/ebooks/1342",
+ "numbering": "volumes",
+ "volumes": [
+  23,
+  19,
+  19
+ ],
+ "aliases": {
+  "Charlotte Lucas": "Charlotte",
+  "Miss Lucas": "Charlotte",
+  "Mr. Darcy": "Darcy",
+  "Fitzwilliam Darcy": "Darcy",
+  "Mr. Bingley": "Bingley",
+  "Charles Bingley": "Bingley",
+  "Lizzy": "Elizabeth",
+  "Eliza": "Elizabeth",
+  "Elizabeth Bennet": "Elizabeth",
+  "Miss Elizabeth Bennet": "Elizabeth",
+  "Jane Bennet": "Jane",
+  "Miss Bennet": "Jane",
+  "Mr. Wickham": "Wickham",
+  "Collins": "Mr. Collins",
+  "William Collins": "Mr. Collins",
+  "Lady Catherine de Bourgh": "Lady Catherine",
+  "Caroline Bingley": "Miss Bingley",
+  "Georgiana Darcy": "Georgiana",
+  "Miss Darcy": "Georgiana",
+  "Lydia Bennet": "Lydia",
+  "Kitty Bennet": "Kitty",
+  "Catherine Bennet": "Kitty",
+  "Mary Bennet": "Mary"
+ },
+ "sections": [
+  {
+   "id": "s1",
+   "from": 1,
+   "to": 6,
+   "summary": "Mr. Bingley, rich and single, rents Netherfield, and Mrs. Bennet sets her sights on him for one of her five daughters. Mr. Bennet teases her but has already called on him. At the Meryton assembly Bingley is delighted with Jane, while his friend Darcy refuses to dance with anyone outside his party and calls Elizabeth only “tolerable,” which she overhears and laughs about. Charlotte Lucas argues that Jane should show her feelings more plainly and that happiness in marriage is a matter of chance. Darcy, meanwhile, begins to be drawn to Elizabeth's fine eyes and lively manner.",
+   "preview": [
+    {
+     "id": "bennet-hears-rich",
+     "type": "text",
+     "q": "Mrs. Bennet hears that Netherfield Park is let at last. What does she want her husband to do first?",
+     "answer": "Call on Mr. Bingley as soon as he arrives, so the daughters can be introduced to him.",
+     "ch": 1,
+     "quote": "you must visit him as soon as he comes"
+    },
+    {
+     "id": "bennet-talks-wife",
+     "type": "mc",
+     "q": "How would you guess Mr. Bennet talks to his wife?",
+     "options": [
+      "With teasing and dry sarcasm",
+      "With patient, careful explanations",
+      "Rarely at all; he is afraid of her",
+      "With open anger"
+     ],
+     "answer": 0,
+     "ch": 1,
+     "quote": "a mixture of quick parts, sarcastic humour, reserve, and caprice"
+    },
+    {
+     "id": "neighbourhood-thinks-bingley",
+     "type": "mc",
+     "q": "By the end of the first public ball, what does the neighbourhood think of Mr. Bingley?",
+     "options": [
+      "Proud and hard to please",
+      "Too shy to dance",
+      "Amiable, lively and unreserved",
+      "Handsome, but cold to everyone he meets"
+     ],
+     "answer": 2,
+     "ch": 3,
+     "quote": "he was lively and unreserved, danced every dance"
+    },
+    {
+     "id": "charlotte-lucas-gives",
+     "type": "text",
+     "q": "Charlotte Lucas gives her view on how well a woman should know a man before marrying him. Guess her view.",
+     "answer": "Hardly at all: happiness in marriage is “entirely a matter of chance,” so it is better to know as little as possible of a partner's faults beforehand.",
+     "ch": 6,
+     "quote": "Happiness in marriage is entirely a matter of chance"
+    }
+   ],
+   "recall": [
+    {
+     "id": "yearly-income-ballroom",
+     "type": "mc",
+     "q": "What yearly income does the ballroom say Mr. Darcy has?",
+     "options": [
+      "£10,000",
+      "£2,000",
+      "£4,000 or £5,000",
+      "£20,000"
+     ],
+     "answer": 0,
+     "ch": 3,
+     "quote": "his having ten thousand a year"
+    },
+    {
+     "id": "darcy-dances-assembly",
+     "type": "text",
+     "q": "Whom does Darcy dance with at the Meryton assembly?",
+     "answer": "Only Mrs. Hurst and Miss Bingley, once each; he declines to be introduced to any other lady.",
+     "ch": 3,
+     "quote": "danced only once with Mrs. Hurst and once with Miss Bingley, declined being introduced to any other lady"
+    },
+    {
+     "id": "bennet-sister-bingley",
+     "type": "mc",
+     "q": "Which Bennet sister does Bingley dance with twice at the assembly?",
+     "options": [
+      "Elizabeth",
+      "Jane",
+      "Lydia",
+      "Mary"
+     ],
+     "answer": 1,
+     "ch": 3,
+     "quote": "danced with her twice"
+    },
+    {
+     "id": "sir-william-lucas",
+     "type": "text",
+     "q": "How did Sir William Lucas get his knighthood?",
+     "answer": "He had been in trade in Meryton and was knighted after presenting an address to the King while he was mayor.",
+     "ch": 5,
+     "quote": "risen to the honour of knighthood by an address to the king during his mayoralty"
+    },
+    {
+     "id": "charlotte-think-jane",
+     "type": "mc",
+     "q": "What does Charlotte say a woman who likes a man had better do?",
+     "options": [
+      "Hide her feelings, so as to seem more ladylike and modest",
+      "Show more affection than she feels, to secure him",
+      "Wait for him to make the first move",
+      "Ask her father to speak to the gentleman on her behalf"
+     ],
+     "answer": 1,
+     "ch": 6,
+     "quote": "a woman had better show more affection than she feels"
+    },
+    {
+     "id": "end-elizabeth-has",
+     "type": "text",
+     "q": "By the end of {ch:6}, what about Elizabeth has Darcy started to notice?",
+     "answer": "Her fine eyes: he finds her face made uncommonly intelligent by the beautiful expression of her dark eyes.",
+     "ch": 6,
+     "quote": "the beautiful expression of her dark eyes"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "truth-universally",
+     "ch": 1,
+     "quote": "It is a truth universally acknowledged, that a single man in possession of a good fortune must be in want of a wife.",
+     "start": "It is a truth universally acknowledged,",
+     "why": "It announces the book's subject, marriage and money, and sets the dry, mocking voice the narrator keeps to the end.",
+     "who": {
+      "options": [
+       "Mrs. Bennet, urging her husband to call on Mr. Bingley",
+       "The narrator, in the novel's opening sentence",
+       "Charlotte Lucas, advising Elizabeth about Jane"
+      ],
+      "answer": 1
+     }
+    },
+    {
+     "id": "tolerable",
+     "ch": 3,
+     "quote": "She is tolerable: but not handsome enough to tempt me; and I am in no humour at present to give consequence to young ladies who are slighted by other men.",
+     "start": "She is tolerable:",
+     "why": "It is the first impression the title points to: Darcy's pride on show, and the insult that starts Elizabeth's prejudice against him. She laughs it off in public, but it stings.",
+     "who": {
+      "options": [
+       "Miss Bingley, to Mrs. Hurst, mocking the Bennets at the assembly",
+       "Mr. Hurst, to Bingley at the Meryton assembly, when asked to dance",
+       "Darcy, to Bingley at the Meryton assembly, within Elizabeth's hearing"
+      ],
+      "answer": 2
+     }
+    },
+    {
+     "id": "forgive-pride",
+     "ch": 5,
+     "quote": "I could easily forgive his pride, if he had not mortified mine.",
+     "start": "I could easily forgive his pride,",
+     "why": "Elizabeth admits, half joking, that her dislike of Darcy comes from wounded vanity. Pride and prejudice are tangled from the start: her judgment of him is not impartial.",
+     "who": {
+      "options": [
+       "Elizabeth, to Charlotte and the Lucases, the morning after the assembly",
+       "Jane, to her mother, in the carriage on the night of the assembly",
+       "Charlotte Lucas, to Jane, the morning after the assembly"
+      ],
+      "answer": 0
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "pride-vanity",
+     "kind": "theme",
+     "title": "Pride versus vanity",
+     "q": "Mary Bennet draws a distinction between pride and vanity. What is it?",
+     "answer": "Pride is about your own opinion of yourself; vanity is about what you want others to think of you. So a person can be proud without being vain.",
+     "ch": 5,
+     "quote": "Pride relates more to our opinion of ourselves; vanity to what we would have others think of us."
+    },
+    {
+     "id": "ironic-narrator",
+     "kind": "technique",
+     "title": "The ironic narrator",
+     "q": "The novel's first sentence states a “truth.” How is the narrator using irony there?",
+     "answer": "The “truth” is upside down: the local families are the ones who want the rich man, and they treat him as property owed to their daughters. The narrator states their self-interest as if it were a law of nature and trusts the reader to see through it.",
+     "ch": 1,
+     "quote": "this truth is so well fixed in the minds of the surrounding families, that he is considered as the rightful property of some one or other of their daughters."
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-truth-universally",
+     "reveals": "line_who-truth-universally",
+     "because": "names the narrator's voice, the who card's speaker"
+    },
+    {
+     "card": "concept-ironic-narrator",
+     "reveals": "line_who-truth-universally",
+     "because": "its front names the novel's first sentence, the who card's occasion"
+    },
+    {
+     "card": "concept-ironic-narrator",
+     "reveals": "line_finish-truth-universally",
+     "because": "its answer paraphrases the ending: the families want the rich man"
+    },
+    {
+     "card": "concept-ironic-narrator",
+     "reveals": "line_why-truth-universally",
+     "because": "its answer explains the line's irony and voice, as the why card asks"
+    },
+    {
+     "card": "line_why-tolerable",
+     "reveals": "line_who-tolerable",
+     "because": "names Darcy's insult and Elizabeth overhearing it"
+    },
+    {
+     "card": "line_why-forgive-pride",
+     "reveals": "line_who-forgive-pride",
+     "because": "says Elizabeth admits it, half joking"
+    },
+    {
+     "card": "line_who-tolerable",
+     "reveals": "line_who-forgive-pride",
+     "because": "its answer has Darcy slighting Elizabeth within her hearing, so the pride he mortified is hers"
+    },
+    {
+     "card": "line_why-tolerable",
+     "reveals": "line_who-forgive-pride",
+     "because": "its answer has Darcy's insult stinging Elizabeth, so the pride he mortified is hers"
+    },
+    {
+     "card": "question-darcy-dances-assembly",
+     "reveals": "line_who-tolerable",
+     "because": "its answer has Darcy at the assembly declining every other lady, the who card's scene"
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "from": 7,
+   "to": 12,
+   "summary": "Jane rides to Netherfield in the rain, falls ill, and must stay. Elizabeth walks over to nurse her and is drawn into the household for several days. The Bingley sisters sneer at her muddy walk and her relations in trade; Miss Bingley flirts with Darcy and tries to make him dislike Elizabeth. Darcy and Elizabeth spar about accomplishments, pride, and faults, and he finds himself more taken with her than is safe given her family. He resolves to show her no sign of admiration, and the sisters return home, where only Mr. Bennet is truly glad to see them.",
+   "preview": [
+    {
+     "id": "elizabeth-get-netherfield",
+     "type": "text",
+     "q": "How does Elizabeth get to Netherfield, and how does she look when she arrives?",
+     "answer": "She walks, three miles across muddy fields, and arrives with weary ankles, dirty stockings and a face glowing with exercise.",
+     "ch": 7,
+     "quote": "with weary ancles, dirty stockings, and a face glowing with the warmth of exercise"
+    },
+    {
+     "id": "bingley-done-in-a-hurry",
+     "type": "text",
+     "q": "Mrs. Bennet hopes Bingley will not think of leaving Netherfield soon. Guess how he describes the way he makes up his mind.",
+     "answer": "In a hurry: whatever he does is done in a hurry, so if he resolved to quit Netherfield he would probably be off in five minutes.",
+     "ch": 9,
+     "quote": "Whatever I do is done in a hurry"
+    },
+    {
+     "id": "darcy-country-society",
+     "type": "text",
+     "q": "Darcy remarks that a country neighbourhood offers few subjects for the study of character. Guess how Mrs. Bennet takes it.",
+     "answer": "As an insult to the country: she insists there is quite as much of that going on there as in town, and boasts that they dine with four-and-twenty families, while Elizabeth blushes for her.",
+     "ch": 9,
+     "quote": "I know we dine with four-and-twenty families",
+     "also": [
+      {
+       "ch": 9,
+       "quote": "offended by his manner of mentioning a country neighbourhood"
+      }
+     ]
+    },
+    {
+     "id": "darcy-asks-reel",
+     "type": "text",
+     "q": "At Netherfield, Darcy asks Elizabeth whether she would like to dance a reel. Guess her answer.",
+     "answer": "No: she says he only wanted her to say yes so that he could despise her taste, so she won't dance, and he may despise her if he dares. He says he does not dare.",
+     "ch": 10,
+     "quote": "now despise me if you dare"
+    }
+   ],
+   "recall": [
+    {
+     "id": "news-has-delighted",
+     "type": "mc",
+     "q": "What news has delighted Kitty and Lydia at the start of {ch:7}?",
+     "options": [
+      "A ball at Netherfield",
+      "Their aunt's move to London",
+      "A new circulating library",
+      "A militia regiment quartered at Meryton for the winter"
+     ],
+     "answer": 3,
+     "ch": 7,
+     "quote": "the recent arrival of a militia regiment in the neighbourhood"
+    },
+    {
+     "id": "bennets-relatives-bingley",
+     "type": "text",
+     "q": "Which of the Bennets' relatives do the Bingley sisters laugh at, and why?",
+     "answer": "Their uncles: one an attorney in Meryton, another living near Cheapside in London. They think such low connections must hurt the girls' chances of marrying well.",
+     "ch": 8,
+     "quote": "lives somewhere near Cheapside"
+    },
+    {
+     "id": "while-darcy-writes",
+     "type": "mc",
+     "q": "While Darcy writes a letter in {ch:10}, who is it to and who keeps interrupting?",
+     "options": [
+      "His steward; Mr. Hurst",
+      "Sir William Lucas; Elizabeth",
+      "Bingley's solicitor; Mrs. Hurst",
+      "His sister; Miss Bingley"
+     ],
+     "answer": 3,
+     "ch": 10,
+     "quote": "repeatedly calling off his attention by messages to his sister"
+    },
+    {
+     "id": "lydia-get-bingley",
+     "type": "text",
+     "q": "What does Lydia get Bingley to promise?",
+     "answer": "To give a ball at Netherfield.",
+     "ch": 9,
+     "quote": "to give a ball at Netherfield"
+    },
+    {
+     "id": "picturesque-fourth",
+     "type": "mc",
+     "q": "On a garden walk at Netherfield, Mrs. Hurst takes Darcy's free arm and leaves Elizabeth to walk alone. Darcy suggests the avenue. What does Elizabeth say?",
+     "options": [
+      "That she is wanted upstairs by Jane",
+      "That she would rather walk with Miss Bingley",
+      "That they are charmingly grouped, and a fourth would spoil the picturesque",
+      "That the avenue is too damp after the rain, and she will keep to the gravel walk"
+     ],
+     "answer": 2,
+     "ch": 10,
+     "quote": "The picturesque would be spoilt by admitting a fourth"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "extensive-reading",
+     "ch": 8,
+     "quote": "and to all she must yet add something more substantial in the improvement of her mind by extensive reading.",
+     "start": "and to all she must yet add something more substantial",
+     "why": "Darcy values a reading, thinking mind over drawing-room polish, and that is what Elizabeth has. It hints at what draws him to her, and shows him more serious than Miss Bingley.",
+     "who": {
+      "options": [
+       "Miss Bingley, listing accomplishments at Netherfield to impress the company",
+       "Darcy, at Netherfield, adding to Miss Bingley's list of what an accomplished woman needs",
+       "Mrs. Hurst, at Netherfield, agreeing with her sister's list of what a lady must know"
+      ],
+      "answer": 1
+     }
+    },
+    {
+     "id": "good-opinion",
+     "ch": 11,
+     "quote": "My good opinion once lost is lost for ever.",
+     "start": "My good opinion once lost",
+     "why": "Darcy owns a real fault: he is resentful and slow to forgive. Elizabeth calls implacable resentment a shade in a character. Both of them are quick to judge and slow to revise a judgment.",
+     "who": {
+      "options": [
+       "Darcy, at Netherfield, when Elizabeth presses him to name his faults",
+       "Elizabeth, to Charlotte, after she is slighted at the assembly",
+       "Miss Bingley, to Mrs. Hurst, about Elizabeth's walk to Netherfield"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "never-ridicule",
+     "ch": 11,
+     "quote": "I hope I never ridicule what is wise or good. Follies and nonsense, whims and inconsistencies, do divert me, I own, and I laugh at them whenever I can.",
+     "start": "I hope I never ridicule what is wise or good.",
+     "why": "It is Elizabeth's creed: she laughs at folly, never at goodness. It is her charm, and also her risk, because a mind quick to find people ridiculous can be quick to misjudge them."
+    }
+   ],
+   "concepts": [
+    {
+     "id": "proper-pride",
+     "kind": "theme",
+     "title": "Proper pride",
+     "q": "Darcy claims that in one kind of person, pride is no fault. Which kind, and how does Elizabeth react?",
+     "answer": "Someone with a real superiority of mind: then, he says, pride will always be under good regulation. Elizabeth turns away to hide a smile, since she hears a proud man excusing his own pride.",
+     "ch": 11,
+     "quote": "But pride--where there is a real superiority of mind--pride will be always under good regulation."
+    },
+    {
+     "id": "decorum-walk",
+     "kind": "period",
+     "title": "Decorum and the walk to Netherfield",
+     "q": "Why are the Bingley sisters scandalised that Elizabeth walked to Netherfield to see Jane?",
+     "answer": "A gentleman's daughter was expected to travel by carriage, or at least with company. Walking three miles alone through the mud looked wild and countrified to fashionable eyes: Miss Bingley calls it “a most country-town indifference to decorum.” Bingley and Darcy see affection and fine eyes instead.",
+     "ch": 8,
+     "quote": "To walk three miles, or four miles, or five miles, or whatever it is, above her ancles in dirt, and alone, quite alone!"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-extensive-reading",
+     "reveals": "line_who-extensive-reading",
+     "because": "says Darcy values a reading mind"
+    },
+    {
+     "card": "line_why-good-opinion",
+     "reveals": "line_who-good-opinion",
+     "because": "says Darcy owns the fault"
+    },
+    {
+     "card": "question-news-has-delighted",
+     "reveals": "question-lydia-get-bingley",
+     "because": "a wrong option offers a ball at Netherfield, the promise Lydia gets"
+    },
+    {
+     "card": "concept-proper-pride",
+     "reveals": "line_who-good-opinion",
+     "because": "its front has Darcy defending his pride to Elizabeth at Netherfield, the who card's scene"
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "from": 13,
+   "to": 18,
+   "summary": "Mr. Collins, heir to Longbourn, arrives meaning to marry one of the daughters; told Jane is likely taken, he settles on Elizabeth. In Meryton the family meets Mr. Wickham, whose strange encounter with Darcy sets Elizabeth wondering. Wickham tells her Darcy cheated him of a promised living, and she believes him readily. At the Netherfield ball Wickham stays away; Elizabeth dances with Darcy and challenges him about Wickham, and her family embarrasses her at every turn: Collins accosts Darcy, Mary sings too long, and Mrs. Bennet broadcasts her hopes for Jane's marriage.",
+   "preview": [
+    {
+     "id": "collins-writes-ahead",
+     "type": "text",
+     "q": "Mr. Collins writes ahead before his visit. Guess what he says he wants to do about the entail and his cousins.",
+     "answer": "He offers to make amends to the daughters for being the one who will inherit; his real plan, revealed soon after, is to choose a wife among them.",
+     "ch": 13,
+     "quote": "readiness to make them every possible amends"
+    },
+    {
+     "id": "collins-reads-aloud",
+     "type": "text",
+     "q": "Mr. Collins reads aloud to the family. What book, and how does Lydia take it?",
+     "answer": "Fordyce's Sermons. Lydia interrupts after three pages with gossip about the officers, and he is offended.",
+     "ch": 14,
+     "quote": "Fordyce's Sermons"
+    },
+    {
+     "id": "meryton-elizabeth-meets",
+     "type": "text",
+     "q": "In Meryton, Elizabeth meets a charming newcomer just as Darcy and Bingley ride by. Watch the two men's faces. What happens?",
+     "answer": "Both change colour: one turns white, the other red. Wickham touches his hat and Darcy barely returns the salute.",
+     "ch": 15,
+     "quote": "Both changed colour, one looked white, the other red"
+    },
+    {
+     "id": "netherfield-ball-collins",
+     "type": "text",
+     "q": "At the Netherfield ball Mr. Collins wants to do something that breaks the usual rules of manners. What?",
+     "answer": "Introduce himself to Mr. Darcy without being introduced. Elizabeth warns him Darcy will think it an impertinent freedom; he answers that a clergyman's office equals the highest rank in dignity, and goes anyway.",
+     "ch": 18,
+     "quote": "his addressing him without introduction as an impertinent freedom",
+     "also": [
+      {
+       "ch": 18,
+       "quote": "the clerical office as equal in point of dignity with the highest rank in the kingdom"
+      }
+     ]
+    }
+   ],
+   "recall": [
+    {
+     "id": "collins-changes-sisters",
+     "type": "mc",
+     "q": "Told that Jane is likely to be engaged soon, Mr. Collins turns from her to Elizabeth. How long does the change take him?",
+     "options": [
+      "A week of careful thought",
+      "Only as long as Mrs. Bennet takes to stir the fire",
+      "Until after the Netherfield ball",
+      "A night's sleep and a letter to Lady Catherine"
+     ],
+     "answer": 1,
+     "ch": 15,
+     "quote": "done while Mrs. Bennet was stirring the fire"
+    },
+    {
+     "id": "wickham-darcy-him",
+     "type": "text",
+     "q": "What does Wickham say Darcy did to him?",
+     "answer": "Refused him the church living that old Mr. Darcy, his godfather, had left him. Wickham says old Mr. Darcy's fondness for him irritated the son from early on.",
+     "ch": 16,
+     "quote": "the living fell, it was given elsewhere",
+     "also": [
+      {
+       "ch": 16,
+       "quote": "his father's uncommon attachment to me irritated him"
+      }
+     ]
+    },
+    {
+     "id": "lady-catherine-related",
+     "type": "mc",
+     "q": "How is Lady Catherine related to Darcy, according to Wickham?",
+     "options": [
+      "She is his godmother, chosen by his late father",
+      "She is his cousin by marriage",
+      "She was guardian to his late father as a boy",
+      "His mother was her sister: she is his aunt"
+     ],
+     "answer": 3,
+     "ch": 16,
+     "quote": "Lady Catherine de Bourgh and Lady Anne Darcy were sisters"
+    },
+    {
+     "id": "wickham-absent-netherfield",
+     "type": "text",
+     "q": "Why is Wickham absent from the Netherfield ball, according to Denny?",
+     "answer": "Officially business in town, but Denny hints he stayed away to avoid “a certain gentleman here”: Darcy.",
+     "ch": 18,
+     "quote": "if he had not wished to avoid a certain gentleman here"
+    },
+    {
+     "id": "interrupts-darcy-dance",
+     "type": "mc",
+     "q": "Who interrupts Elizabeth and Darcy's dance at the Netherfield ball with compliments and a hint about Jane and Bingley?",
+     "options": [
+      "Mr. Hurst, Bingley's brother-in-law",
+      "Sir William Lucas",
+      "Mr. Collins",
+      "Mrs. Bennet"
+     ],
+     "answer": 1,
+     "ch": 18,
+     "quote": "he stopped, with a bow of superior courtesy, to compliment him on his dancing and his partner"
+    },
+    {
+     "id": "bennet-talk-supper",
+     "type": "text",
+     "q": "At supper, in Darcy's hearing, what does Mrs. Bennet say Jane's marriage will do for her younger daughters?",
+     "answer": "Throw them in the way of other rich men.",
+     "ch": 18,
+     "quote": "her expectation that Jane would be soon married to Mr. Bingley",
+     "also": [
+      {
+       "ch": 18,
+       "quote": "throw them in the way of other rich men"
+      }
+     ]
+    }
+   ],
+   "quotes": [
+    {
+     "id": "previous-study",
+     "ch": 14,
+     "quote": "May I ask whether these pleasing attentions proceed from the impulse of the moment, or are the result of previous study?",
+     "start": "May I ask whether these pleasing attentions",
+     "why": "Mr. Bennet's irony at work: he draws Collins out for his own amusement, and Collins is too foolish to notice he is being mocked. It shows Collins's absurd flattery and Mr. Bennet's habit of laughing at people rather than dealing with them.",
+     "who": {
+      "options": [
+       "Mr. Bennet, to Mr. Collins after dinner at Longbourn, when Collins boasts of his compliments to Lady Catherine",
+       "Elizabeth, to Wickham at her aunt Philips's party, when he praises her family with suspicious warmth",
+       "Darcy, to Elizabeth, during their dance at the Netherfield ball"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "not-sensible",
+     "ch": 15,
+     "quote": "Mr. Collins was not a sensible man, and the deficiency of nature had been but little assisted by education or society",
+     "start": "Mr. Collins was not a sensible man,",
+     "why": "A rare flat verdict from the narrator, who usually lets characters expose themselves. It explains Collins's mix of humility and self-importance, and sets up everything he says next as comedy.",
+     "who": {
+      "options": [
+       "The narrator, introducing Mr. Collins's character in plain terms",
+       "Elizabeth, to Jane, after their first evening with Mr. Collins",
+       "Mary, to Kitty, on the evening Mr. Collins arrives"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "delighted-us",
+     "ch": 18,
+     "quote": "That will do extremely well, child. You have delighted us long enough. Let the other young ladies have time to exhibit.",
+     "start": "That will do extremely well, child.",
+     "why": "Mr. Bennet stops Mary with a public put-down, adding to the family's embarrassment in front of the Bingleys and Darcy. His wit is real, but so is his failure to guide his family: he mocks instead.",
+     "who": {
+      "options": [
+       "Mrs. Bennet, to Lydia, hushing her laughter at the Netherfield ball",
+       "Mr. Bennet, to Mary, stopping her singing at the Netherfield ball",
+       "Sir William Lucas, to Maria, at Lucas Lodge"
+      ],
+      "answer": 1
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "entail",
+     "kind": "period",
+     "title": "The entail",
+     "q": "Why can Mr. Collins, a distant cousin, expect to inherit Longbourn over Mr. Bennet's own daughters?",
+     "answer": "The estate is entailed on the male line: by a legal settlement it must pass to the nearest male heir. With no son, Mr. Bennet's heir is his cousin Collins, who can turn the family out when Mr. Bennet dies.",
+     "ch": 13,
+     "quote": "I do think it is the hardest thing in the world, that your estate should be entailed away from your own children"
+    },
+    {
+     "id": "free-indirect",
+     "kind": "technique",
+     "title": "Free indirect speech",
+     "q": "In {ch:16} the narration says of Wickham that everything he said and did was done well. Whose judgment is that, and what is the technique called?",
+     "answer": "Elizabeth's. The narrator slips into her point of view without saying “she thought” (free indirect speech), so the reader takes Wickham in through her eyes and in her words.",
+     "ch": 16,
+     "quote": "Whatever he said, was said well; and whatever he did, done gracefully."
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-previous-study",
+     "reveals": "line_who-previous-study",
+     "because": "says Mr. Bennet draws Collins out"
+    },
+    {
+     "card": "line_why-not-sensible",
+     "reveals": "line_who-not-sensible",
+     "because": "calls it the narrator's verdict"
+    },
+    {
+     "card": "line_why-delighted-us",
+     "reveals": "line_who-delighted-us",
+     "because": "says Mr. Bennet stops Mary"
+    },
+    {
+     "card": "line_why-previous-study",
+     "reveals": "line_who-delighted-us",
+     "because": "names Mr. Bennet's habit of laughing at people, which marks him as the speaker"
+    },
+    {
+     "card": "line_why-delighted-us",
+     "reveals": "line_who-previous-study",
+     "because": "names Mr. Bennet's mocking wit, which marks him as the speaker"
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "from": 19,
+   "to": 23,
+   "summary": "Mr. Collins proposes to Elizabeth with a pompous speech and will not take her refusal seriously. Mrs. Bennet insists she accept, but Mr. Bennet backs Elizabeth. The Bingley party leaves Netherfield for London, and Miss Bingley's letter hints that Bingley will marry Georgiana Darcy. Jane believes the letter; Elizabeth suspects the sisters and Darcy of keeping him away. Within days Charlotte Lucas accepts Mr. Collins for the security he offers, shocking Elizabeth and enraging Mrs. Bennet.{vol: This ends Volume I.}",
+   "preview": [
+    {
+     "id": "collins-private-audience",
+     "type": "text",
+     "q": "Mr. Collins asks Mrs. Bennet for a private audience with Elizabeth. Guess what Elizabeth tries to do, and what her mother does.",
+     "answer": "Elizabeth begs her mother not to go and gets up to leave herself; Mrs. Bennet insists that she stay and hear Mr. Collins, and takes Kitty upstairs.",
+     "ch": 19,
+     "quote": "Lizzy, I insist upon your staying and hearing Mr. Collins"
+    },
+    {
+     "id": "collins-gives-reasons",
+     "type": "text",
+     "q": "Mr. Collins gives his reasons for wanting to marry as if reciting a speech. Guess one.",
+     "answer": "Above all, that Lady Catherine has advised it: she told him a clergyman like him must marry, and to choose a gentlewoman, an active, useful sort of person.",
+     "ch": 19,
+     "quote": "it is the particular advice and recommendation of the very noble lady"
+    },
+    {
+     "id": "collins-resignation",
+     "type": "text",
+     "q": "Once his hopes of Elizabeth are over, Mr. Collins consoles himself with a general observation. Guess what it is.",
+     "answer": "That resignation is never so perfect as when the blessing denied begins to lose its value: he now doubts that she would have made him happy.",
+     "ch": 20,
+     "quote": "resignation is never so perfect as when the blessing denied begins to lose somewhat of its value in our estimation"
+    },
+    {
+     "id": "wickham-explains-elizabeth",
+     "type": "text",
+     "q": "Wickham explains to Elizabeth why he missed the Netherfield ball. Guess his explanation.",
+     "answer": "He found it better not to meet Darcy, as being in the same room with him for hours might be more than he could bear.",
+     "ch": 21,
+     "quote": "that I had better not meet Mr. Darcy"
+    }
+   ],
+   "recall": [
+    {
+     "id": "bingley-letter-jane",
+     "type": "mc",
+     "q": "What does Miss Bingley's letter to Jane say?",
+     "options": [
+      "Bingley is ill in London",
+      "Bingley intends to propose at Christmas",
+      "The whole party has left for London with no plan to return this winter",
+      "Darcy has gone to Pemberley alone"
+     ],
+     "answer": 2,
+     "ch": 21,
+     "quote": "The whole party have left Netherfield by this time, and are on their way to town"
+    },
+    {
+     "id": "elizabeth-read-letter",
+     "type": "text",
+     "q": "How does Elizabeth read the letter differently from Jane?",
+     "answer": "She thinks Miss Bingley sees her brother is in love with Jane and wants him to marry Miss Darcy instead.",
+     "ch": 21,
+     "quote": "Miss Bingley sees that her brother is in love with you and wants him to marry Miss Darcy"
+    },
+    {
+     "id": "rational-creature",
+     "type": "mc",
+     "q": "During Mr. Collins's proposal, what does Elizabeth insist she is?",
+     "options": [
+      "A rational creature speaking the truth from her heart",
+      "A woman whose heart is already promised to another gentleman",
+      "A daughter who must obey her father",
+      "Too young to think of marrying"
+     ],
+     "answer": 0,
+     "ch": 19,
+     "quote": "a rational creature speaking the truth from her heart"
+    },
+    {
+     "id": "elizabeth-hears-engagement",
+     "type": "text",
+     "q": "How does Elizabeth first react when Charlotte tells her she is engaged?",
+     "answer": "With open astonishment (“Engaged to Mr. Collins! my dear Charlotte, impossible!”), before she recovers enough to wish her happiness.",
+     "ch": 22,
+     "quote": "Engaged to Mr. Collins! my dear Charlotte, impossible!"
+    },
+    {
+     "id": "bennet-respond-sir",
+     "type": "mc",
+     "q": "How does Mrs. Bennet first respond when Sir William announces the engagement?",
+     "options": [
+      "She congratulates him warmly on his daughter's good luck",
+      "She faints",
+      "She says nothing and leaves the room in silence",
+      "She insists he must be mistaken"
+     ],
+     "answer": 3,
+     "ch": 23,
+     "quote": "protested he must be entirely mistaken"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "reject-addresses",
+     "ch": 19,
+     "quote": "it is usual with young ladies to reject the addresses of the man whom they secretly mean to accept, when he first applies for their favour",
+     "start": "it is usual with young ladies to reject the addresses",
+     "why": "Collins cannot hear a woman's “no” as meaning no; he treats her refusal as a ritual. It shows his vanity and how little say women were expected to have.",
+     "who": {
+      "options": [
+       "Mr. Collins, to Elizabeth, after she refuses his proposal",
+       "Mrs. Bennet, to Elizabeth, after the proposal",
+       "Mr. Bennet, to Mrs. Bennet, in his library"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "unhappy-alternative",
+     "ch": 20,
+     "quote": "An unhappy alternative is before you, Elizabeth. From this day you must be a stranger to one of your parents. Your mother will never see you again if you do not marry Mr. Collins, and I will never see you again if you do.",
+     "start": "An unhappy alternative is before you, Elizabeth.",
+     "why": "Mr. Bennet backs Elizabeth's refusal, choosing her happiness over the estate's security. It is his best moment as a father, and typically he makes it a joke at his wife's expense.",
+     "who": {
+      "options": [
+       "Mrs. Bennet, to Elizabeth in the breakfast-room, after she hears that Elizabeth has refused Mr. Collins",
+       "Mr. Collins, to Elizabeth, withdrawing his proposal with dignified resignation",
+       "Mr. Bennet, to Elizabeth in his library, when Mrs. Bennet demands he make her accept Mr. Collins"
+      ],
+      "answer": 2
+     }
+    },
+    {
+     "id": "not-romantic",
+     "ch": 22,
+     "quote": "I am not romantic, you know. I never was. I ask only a comfortable home; and, considering Mr. Collins's character, connections, and situation in life, I am convinced that my chance of happiness with him is as fair as most people can boast on entering the marriage state.",
+     "start": "I am not romantic, you know. I never was.",
+     "why": "Charlotte chooses with open eyes and says so plainly. Elizabeth is shocked, but the book takes Charlotte's reasoning seriously.",
+     "who": {
+      "options": [
+       "Jane, to Elizabeth, on hearing of Mr. Collins's proposal",
+       "Mrs. Bennet, to Lady Lucas",
+       "Charlotte Lucas, to Elizabeth, explaining her engagement to Mr. Collins"
+      ],
+      "answer": 2
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "honourable-provision",
+     "kind": "period",
+     "title": "Marriage as provision",
+     "q": "For a gentleman's daughter of small fortune in this period, what did marriage offer that nothing else did?",
+     "answer": "A secure income, a home, and standing. She could not respectably earn a living (being a governess was about the only option), so marriage was the only honourable way to be provided for.",
+     "ch": 22,
+     "quote": "it was the only honourable provision for well-educated young women of small fortune"
+    },
+    {
+     "id": "self-exposure",
+     "kind": "technique",
+     "title": "Comic self-exposure",
+     "q": "Mr. Collins proposes by listing his reasons for marrying, in order. What does Austen gain by letting him talk rather than describing him?",
+     "answer": "He condemns himself out of his own mouth: setting a clerical example comes first, his happiness second, Lady Catherine's advice third, and love not at all. The narrator barely needs to judge him; his own pompous words do the satire.",
+     "ch": 19,
+     "quote": "My reasons for marrying are, first, that I think it a right thing for every clergyman in easy circumstances (like myself) to set the example of matrimony in his parish"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-reject-addresses",
+     "reveals": "line_who-reject-addresses",
+     "because": "says Collins treats her refusal as a ritual"
+    },
+    {
+     "card": "line_why-unhappy-alternative",
+     "reveals": "line_who-unhappy-alternative",
+     "because": "says Mr. Bennet backs Elizabeth's refusal"
+    },
+    {
+     "card": "line_why-not-romantic",
+     "reveals": "line_who-not-romantic",
+     "because": "names Charlotte explaining her choice to Elizabeth"
+    },
+    {
+     "card": "line_why-not-romantic",
+     "reveals": "question-elizabeth-hears-engagement",
+     "because": "says Elizabeth is shocked"
+    },
+    {
+     "card": "question-elizabeth-hears-engagement",
+     "reveals": "line_who-not-romantic",
+     "because": "its front has Charlotte telling Elizabeth she is engaged"
+    },
+    {
+     "card": "concept-honourable-provision",
+     "reveals": "line_finish-not-romantic",
+     "because": "its answer paraphrases the ending: a home and a secure provision"
+    },
+    {
+     "card": "line_who-unhappy-alternative",
+     "reveals": "line_who-reject-addresses",
+     "because": "its options say Elizabeth has refused Mr. Collins, the reject-addresses occasion"
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "from": 24,
+   "to": 29,
+   "summary": "Jane's hopes fade as Bingley stays away; Mrs. Gardiner takes her to London, where Miss Bingley's coldness finally convinces her she was mistaken. Mrs. Gardiner also warns Elizabeth off Wickham, who soon courts Mary King for her new fortune, with Elizabeth taking it lightly. In spring Elizabeth visits Charlotte at Hunsford with Sir William and Maria, sees how Charlotte manages Mr. Collins, and dines at Rosings, where Lady Catherine cross-examines her and she answers with unusual frankness.",
+   "preview": [
+    {
+     "id": "bennet-grievances",
+     "type": "text",
+     "q": "When Mrs. Gardiner arrives for Christmas, Mrs. Bennet has many grievances to tell her. Guess the chief one.",
+     "answer": "That two of her girls had been on the point of marriage and nothing came of it: Lizzy might have been Mr. Collins's wife by now, and Lady Lucas will have a daughter married before she has.",
+     "ch": 25,
+     "quote": "Two of her girls had been on the point of marriage, and after all there was nothing in it"
+    },
+    {
+     "id": "gardiner-staying-longbourn",
+     "type": "text",
+     "q": "Mrs. Gardiner, staying at Longbourn over Christmas, gives Elizabeth a warning. Guess what about.",
+     "answer": "Not to fall in love with Wickham: with no fortune on either side, such an attachment would be imprudent.",
+     "ch": 26,
+     "quote": "Do not involve yourself, or endeavour to involve him, in an affection which the want of fortune would make so very imprudent"
+    },
+    {
+     "id": "charlotte-has-live",
+     "type": "text",
+     "q": "Charlotte has to live with Mr. Collins. Guess one way she makes it bearable.",
+     "answer": "She encourages his gardening, which keeps him outdoors, and talks up how healthy the exercise is.",
+     "ch": 28,
+     "quote": "owned she encouraged it as much as possible"
+    },
+    {
+     "id": "rosings-dinner-praise",
+     "type": "text",
+     "q": "At the first dinner at Rosings, Mr. Collins sits at the foot of the table. Guess how he behaves there.",
+     "answer": "As if life could offer nothing greater: he carves, eats and praises every dish with delight.",
+     "ch": 29,
+     "quote": "He carved and ate and praised with delighted alacrity"
+    }
+   ],
+   "recall": [
+    {
+     "id": "wickham-turn-attentions",
+     "type": "mc",
+     "q": "Who does Wickham turn his attentions to in this section, and what is her attraction?",
+     "options": [
+      "Kitty, who is lively",
+      "Miss Mary King, who has inherited £10,000",
+      "Charlotte, who is sensible",
+      "Miss Bingley, who is fashionable"
+     ],
+     "answer": 1,
+     "ch": 26,
+     "quote": "The sudden acquisition of ten thousand pounds was the most remarkable charm of the young lady"
+    },
+    {
+     "id": "happens-jane-calls",
+     "type": "text",
+     "q": "What happens when Jane calls on Miss Bingley in London?",
+     "answer": "Miss Bingley takes weeks to return the visit, then makes a slight, formal apology and is plainly cold. Jane admits she was entirely deceived in her.",
+     "ch": 26,
+     "quote": "entirely deceived in Miss Bingley's regard for me",
+     "also": [
+      {
+       "ch": 26,
+       "quote": "she made a slight, formal apology for not calling before"
+      }
+     ]
+    },
+    {
+     "id": "travels-elizabeth-hunsford",
+     "type": "mc",
+     "q": "Who travels with Elizabeth to Hunsford?",
+     "options": [
+      "Jane and Mr. and Mrs. Gardiner",
+      "Sir William and Maria Lucas",
+      "Lydia and Kitty with Mrs. Bennet",
+      "Mr. and Mrs. Philips of Meryton"
+     ],
+     "answer": 1,
+     "ch": 27,
+     "quote": "Sir William Lucas, and his daughter Maria"
+    },
+    {
+     "id": "elizabeth-think-sees",
+     "type": "text",
+     "q": "What does Elizabeth think when she first sees Miss de Bourgh?",
+     "answer": "That she looks sickly and cross, and will make Darcy a very proper wife.",
+     "ch": 28,
+     "quote": "She looks sickly and cross. Yes, she will do for him very well"
+    },
+    {
+     "id": "elizabeth-answer-lady",
+     "type": "mc",
+     "q": "How does Elizabeth answer when Lady Catherine asks her age?",
+     "options": [
+      "She tells her straight away, without fuss",
+      "She asks Lady Catherine's age in return",
+      "She dodges with a joke, then says she is not one-and-twenty",
+      "She says she is the same age as Charlotte"
+     ],
+     "answer": 2,
+     "ch": 29,
+     "quote": "I am not one-and-twenty",
+     "also": [
+      {
+       "ch": 29,
+       "quote": "your Ladyship can hardly expect me to own it"
+      }
+     ]
+    }
+   ],
+   "quotes": [
+    {
+     "id": "more-i-see",
+     "ch": 24,
+     "quote": "The more I see of the world the more am I dissatisfied with it; and every day confirms my belief of the inconsistency of all human characters, and of the little dependence that can be placed on the appearance of either merit or sense.",
+     "start": "The more I see of the world",
+     "why": "Disappointed by Bingley's desertion and Charlotte's marriage, Elizabeth turns cynical, against Jane, who will think ill of no one. It restates the book's question: how far can appearances be trusted?",
+     "who": {
+      "options": [
+       "Jane, to her aunt Gardiner, after Miss Bingley's letter",
+       "Mrs. Gardiner, to Jane, about her niece's interest in Wickham",
+       "Elizabeth, to Jane, after Bingley's departure and Charlotte's engagement"
+      ],
+      "answer": 2
+     }
+    },
+    {
+     "id": "rocks-mountains",
+     "ch": 27,
+     "quote": "Adieu to disappointment and spleen. What are men to rocks and mountains?",
+     "start": "Adieu to disappointment and spleen.",
+     "why": "Elizabeth shrugs off men and disappointment in a burst of high spirits. It shows her resilience and her love of nature, and it pokes fun at the fashion for picturesque tours.",
+     "who": {
+      "options": [
+       "Elizabeth, when Mrs. Gardiner invites her on a summer tour to the Lakes",
+       "Lydia, to Kitty, laughing about the officers at their aunt Philips's",
+       "Charlotte, to Mr. Collins, admiring the view from the Hunsford parsonage garden"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "decidedly",
+     "ch": 29,
+     "quote": "you give your opinion very decidedly for so young a person.",
+     "start": "you give your opinion very decidedly",
+     "why": "Lady Catherine expects deference from everyone beneath her, and is surprised to meet an independent mind in a young woman of no fortune. It sets rank against independence of mind.",
+     "who": {
+      "options": [
+       "Lady Catherine, to Elizabeth after dinner at Rosings, on the Bennet girls' upbringing",
+       "Mr. Collins, to Elizabeth on the walk to Rosings, telling her not to be uneasy about her apparel",
+       "Mrs. Gardiner, to Elizabeth in London, when Elizabeth defends her judgment of Wickham with spirit"
+      ],
+      "answer": 0
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "rank",
+     "kind": "period",
+     "title": "Rank and condescension",
+     "q": "Before dinner at Rosings, Mr. Collins tells Elizabeth not to worry about her plain dress. What is his reason, and what does it show about rank?",
+     "answer": "Lady Catherine will not think worse of her for it, because she likes the distinction of rank preserved: inferiors should look inferior. Rank ordered every social meeting, and the great expected their notice (“condescension”) to be received with gratitude.",
+     "ch": 29,
+     "quote": "She likes to have the distinction of rank preserved."
+    },
+    {
+     "id": "mercenary-prudent",
+     "kind": "theme",
+     "title": "Mercenary or prudent?",
+     "q": "In {ch:27}, Elizabeth asks Mrs. Gardiner a pointed question about marrying for money. What is it, and why is it hard to answer?",
+     "answer": "Where prudence ends and greed begins. Everyone in the book has to think about money when marrying, so the same choice can be called sensible or mercenary depending on who makes it and who is judging; Charlotte's match is the book's example.",
+     "ch": 27,
+     "quote": "what is the difference in matrimonial affairs, between the mercenary and the prudent motive?"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-more-i-see",
+     "reveals": "line_who-more-i-see",
+     "because": "names Elizabeth, Jane, Bingley's desertion and Charlotte's marriage"
+    },
+    {
+     "card": "line_why-rocks-mountains",
+     "reveals": "line_who-rocks-mountains",
+     "because": "says Elizabeth mocks the picturesque tour"
+    },
+    {
+     "card": "line_why-decidedly",
+     "reveals": "line_who-decidedly",
+     "because": "names Lady Catherine and Elizabeth's cool answers"
+    },
+    {
+     "card": "question-elizabeth-answer-lady",
+     "reveals": "line_who-decidedly",
+     "because": "its front has Lady Catherine questioning Elizabeth, the who card's occasion"
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "from": 30,
+   "to": 36,
+   "summary": "Darcy and his cousin Colonel Fitzwilliam visit Rosings. Darcy keeps calling at the parsonage and walking where Elizabeth walks, and she still misreads him. Fitzwilliam lets slip that Darcy separated a friend from an imprudent match, and Elizabeth realises it was Bingley and Jane. That evening Darcy proposes, dwelling on her inferior family; she refuses, accusing him over Jane and Wickham. Next morning he hands her a letter: he thought Jane indifferent, and Wickham squandered £3,000 in place of the living and then tried to elope with Georgiana for her fortune. Rereading it, Elizabeth sees her own prejudice and vanity.",
+   "preview": [
+    {
+     "id": "pianoforte-elizabeth-teases",
+     "type": "text",
+     "q": "At the pianoforte, Elizabeth teases Colonel Fitzwilliam with a story about Darcy in Hertfordshire. What is it?",
+     "answer": "At the first ball he danced only four dances, though gentlemen were scarce and ladies were sitting down without partners.",
+     "ch": 31,
+     "quote": "He danced only four dances"
+    },
+    {
+     "id": "lady-catherine-has",
+     "type": "text",
+     "q": "Lady Catherine has never learned music. Guess what she claims she would have been if she had.",
+     "answer": "“A great proficient.”",
+     "ch": 31,
+     "quote": "If I had ever learnt, I should have been a great proficient"
+    },
+    {
+     "id": "darcy-elizabeth-discuss",
+     "type": "text",
+     "q": "Darcy and Elizabeth discuss how far Charlotte has settled from her family. Guess what Darcy calls fifty miles of good road.",
+     "answer": "“A very easy distance”: little more than half a day's journey.",
+     "ch": 32,
+     "quote": "I call it a very easy distance"
+    },
+    {
+     "id": "colonel-fitzwilliam-explains",
+     "type": "text",
+     "q": "Colonel Fitzwilliam explains why he can't marry anyone he likes. Guess his reason.",
+     "answer": "He is a younger son: younger sons cannot marry where they like and must pay attention to money.",
+     "ch": 33,
+     "quote": "Younger sons cannot marry where they like"
+    }
+   ],
+   "recall": [
+    {
+     "id": "colonel-fitzwilliam-shares",
+     "type": "mc",
+     "q": "What does Colonel Fitzwilliam tell Elizabeth he shares with Darcy?",
+     "options": [
+      "A small estate in the north, left to them both",
+      "The guardianship of Miss Darcy",
+      "A box at the theatre in town",
+      "An old debt to Lady Catherine that neither can repay"
+     ],
+     "answer": 1,
+     "ch": 33,
+     "quote": "I am joined with him in the guardianship of Miss Darcy"
+    },
+    {
+     "id": "give-two-reasons",
+     "type": "text",
+     "q": "Give two reasons Elizabeth flings at Darcy when he proposes.",
+     "answer": "He ruined Jane's happiness by separating her from Bingley, and he ruined Wickham's prospects out of malice.",
+     "ch": 34,
+     "quote": "had you behaved in a more gentlemanlike manner"
+    },
+    {
+     "id": "darcy-letter-separate",
+     "type": "text",
+     "q": "According to Darcy's letter, why did he separate Bingley from Jane?",
+     "answer": "He believed Jane, though cheerful and pleasant, showed no sign of special regard; and he objected to the impropriety of her family's behaviour.",
+     "ch": 35,
+     "quote": "without any symptom of peculiar regard"
+    },
+    {
+     "id": "letter-wickham-get",
+     "type": "mc",
+     "q": "According to the letter, what did Wickham get instead of the living?",
+     "options": [
+      "Nothing at all",
+      "£500",
+      "A place in Darcy's household",
+      "£3,000"
+     ],
+     "answer": 3,
+     "ch": 35,
+     "quote": "three thousand pounds"
+    },
+    {
+     "id": "wickham-attempt-ramsgate",
+     "type": "mc",
+     "q": "What did Wickham attempt at Ramsgate, per the letter?",
+     "options": [
+      "To fight a duel with Darcy",
+      "To persuade fifteen-year-old Georgiana to elope with him",
+      "To steal from Pemberley",
+      "To marry Miss Bingley"
+     ],
+     "answer": 1,
+     "ch": 35,
+     "quote": "she was persuaded to believe herself in love and to consent to an elopement"
+    },
+    {
+     "id": "wickham-impropriety",
+     "type": "text",
+     "q": "Rereading the letter, what does Elizabeth now see was wrong in how Wickham first told her his story?",
+     "answer": "That he poured it out to someone he had only just met: an impropriety she had not noticed at the time.",
+     "ch": 36,
+     "quote": "the impropriety of such communications to a stranger"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "in-vain",
+     "ch": 34,
+     "quote": "In vain have I struggled. It will not do. My feelings will not be repressed. You must allow me to tell you how ardently I admire and love you.",
+     "start": "In vain have I struggled.",
+     "why": "Darcy's proposal opens with passion and then dwells on her inferior family and his struggle against loving her. He expects to be accepted; his pride turns the proposal into an insult.",
+     "who": {
+      "options": [
+       "Colonel Fitzwilliam, to Elizabeth, walking in the park at Rosings",
+       "Darcy, to Elizabeth, alone at the Hunsford parsonage",
+       "Mr. Collins, to Elizabeth, in the little parlour at Longbourn"
+      ],
+      "answer": 1
+     }
+    },
+    {
+     "id": "gentlemanlike",
+     "ch": 34,
+     "quote": "You are mistaken, Mr. Darcy, if you suppose that the mode of your declaration affected me in any other way than as it spared me the concern which I might have felt in refusing you, had you behaved in a more gentlemanlike manner.",
+     "start": "You are mistaken, Mr. Darcy, if you suppose",
+     "why": "Elizabeth strikes at what Darcy prides himself on most, being a gentleman: she objects to how he behaved, not only to what she holds against him. He starts at the words."
+    },
+    {
+     "id": "never-knew-myself",
+     "ch": 36,
+     "quote": "Till this moment, I never knew myself.",
+     "start": "Till this moment,",
+     "why": "The turning point of the novel. Rereading Darcy's letter, Elizabeth sees she has been “blind, partial, prejudiced, absurd,” led by wounded vanity. Pride and prejudice turn out to be hers as well as his.",
+     "who": {
+      "options": [
+       "Darcy, to Colonel Fitzwilliam, after the refused proposal",
+       "Elizabeth, to herself, rereading Darcy's letter",
+       "Jane, in a letter from London to her aunt Gardiner"
+      ],
+      "answer": 1
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "vanity-folly",
+     "kind": "theme",
+     "title": "Prejudice and self-knowledge",
+     "q": "After Darcy's letter, what does Elizabeth decide drove her misjudgment of Darcy and Wickham?",
+     "answer": "Vanity, not love: pleased by one man's attention and offended by the other's neglect, she welcomed prejudice and ignorance and drove reason away. First impressions flattered or wounded her vanity, and she took that for discernment.",
+     "ch": 36,
+     "quote": "But vanity, not love, has been my folly."
+    },
+    {
+     "id": "the-letter",
+     "kind": "technique",
+     "title": "The letter as a turning point",
+     "q": "{ch:35} is almost entirely Darcy's letter. Why does Austen hand the story to a letter at this point?",
+     "answer": "It lets Darcy speak for himself, calmly and at length, for the first time, so the reader hears his side outside Elizabeth's view of him. Then the next chapter shows her rereading it, and we watch her judgment change line by line.",
+     "ch": 35,
+     "quote": "Be not alarmed, madam, on receiving this letter"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "question-give-two-reasons",
+     "reveals": "line_who-in-vain",
+     "because": "its front has Darcy proposing, the who card's answer"
+    },
+    {
+     "card": "line_why-in-vain",
+     "reveals": "line_who-in-vain",
+     "because": "calls it Darcy's proposal"
+    },
+    {
+     "card": "line_why-never-knew-myself",
+     "reveals": "line_who-never-knew-myself",
+     "because": "says Elizabeth sees it rereading Darcy's letter"
+    },
+    {
+     "card": "line_why-never-knew-myself",
+     "reveals": "concept-vanity-folly",
+     "because": "names wounded vanity as what led her"
+    },
+    {
+     "card": "concept-vanity-folly",
+     "reveals": "line_finish-never-knew-myself",
+     "because": "its answer paraphrases the ending: she misread herself"
+    },
+    {
+     "card": "concept-vanity-folly",
+     "reveals": "line_who-never-knew-myself",
+     "because": "its front puts Elizabeth's judgment after the letter, the who card's occasion"
+    },
+    {
+     "card": "question-wickham-impropriety",
+     "reveals": "line_who-never-knew-myself",
+     "because": "its front has Elizabeth rereading the letter, the who card's occasion"
+    },
+    {
+     "card": "concept-the-letter",
+     "reveals": "line_who-never-knew-myself",
+     "because": "its answer has her rereading the letter next chapter"
+    },
+    {
+     "card": "question-darcy-letter-separate",
+     "reveals": "question-give-two-reasons",
+     "because": "its front says Darcy separated Bingley from Jane, one of the reasons she gives"
+    },
+    {
+     "card": "line_why-gentlemanlike",
+     "reveals": "line_who-in-vain",
+     "because": "its answer has Elizabeth answering Darcy's declaration, so the declaration was his"
+    },
+    {
+     "card": "line_finish-gentlemanlike",
+     "reveals": "line_who-in-vain",
+     "because": "its start names Mr. Darcy and its ending his declaration, which she refuses"
+    }
+   ]
+  },
+  {
+   "id": "s7",
+   "from": 37,
+   "to": 42,
+   "summary": "Elizabeth leaves Kent, gives Jane the truth about Wickham but keeps back Darcy's part in parting her from Bingley, and the sisters agree not to expose Wickham. Mary King has gone away, so Wickham is free again. The regiment leaves for Brighton and Lydia goes with Mrs. Forster; Elizabeth warns her father, but he lets her go. Elizabeth reflects on her parents' unhappy marriage. Her tour with the Gardiners is cut short from the Lakes to Derbyshire, and she agrees to visit Pemberley once assured Darcy is away.{vol: This ends Volume II.}",
+   "preview": [
+    {
+     "id": "lydia-inn-prank",
+     "type": "text",
+     "q": "On the way home Lydia tells her sisters about a piece of fun at Colonel Forster's. Guess what they did.",
+     "answer": "They dressed up Chamberlayne in woman's clothes to pass for a lady, and the men who came in did not know him at all.",
+     "ch": 39,
+     "quote": "dressed up Chamberlayne in woman's clothes, on purpose to pass for a lady"
+    },
+    {
+     "id": "bennet-broken-heart",
+     "type": "text",
+     "q": "Mrs. Bennet is sure Jane has lost Bingley for good. Guess what comfort she takes from it.",
+     "answer": "That Jane will die of a broken heart, and then Bingley will be sorry for what he has done.",
+     "ch": 40,
+     "quote": "Jane will die of a broken heart, and then he will be sorry for what he has done"
+    },
+    {
+     "id": "regiment-moving-brighton",
+     "type": "text",
+     "q": "The regiment is moving to Brighton. Guess who gets invited to go too, and by whom.",
+     "answer": "Lydia, invited by Mrs. Forster, the colonel's young wife.",
+     "ch": 41,
+     "quote": "an invitation from Mrs. Forster"
+    },
+    {
+     "id": "bennet-miller-regiment",
+     "type": "text",
+     "q": "As the regiment's last week in Meryton begins, Mrs. Bennet remembers a regiment leaving when she was young. Guess how she took it.",
+     "answer": "She cried for two days together when Colonel Miller's regiment went away, and thought she should have broken her heart.",
+     "ch": 41,
+     "quote": "I cried for two days together when Colonel Miller's regiment went away"
+    }
+   ],
+   "recall": [
+    {
+     "id": "news-lydia-bring",
+     "type": "mc",
+     "q": "What news does Lydia bring about Mary King?",
+     "options": [
+      "She is engaged to Wickham",
+      "She has gone to her uncle at Liverpool, so Wickham is safe",
+      "She has married an officer",
+      "She lost her fortune"
+     ],
+     "answer": 1,
+     "ch": 39,
+     "quote": "She is gone down to her uncle at Liverpool"
+    },
+    {
+     "id": "part-darcy-letter",
+     "type": "text",
+     "q": "What part of Darcy's letter does Elizabeth hold back from Jane?",
+     "answer": "The second half: Darcy's part in separating Bingley from Jane and Bingley's real feelings.",
+     "ch": 40,
+     "quote": "She dared not relate the other half of Mr. Darcy's letter"
+    },
+    {
+     "id": "lydia-treats-inn",
+     "type": "mc",
+     "q": "At the inn on the way home, Lydia says she means to treat her sisters. Who pays?",
+     "options": [
+      "Her sisters: she has spent hers at a shop",
+      "Kitty, out of her own pocket-money",
+      "The innkeeper puts it on Mr. Bennet's account",
+      "Lydia, with money from her aunt Philips"
+     ],
+     "answer": 0,
+     "ch": 39,
+     "quote": "you must lend us the money, for we have just spent ours at the shop out there"
+    },
+    {
+     "id": "elizabeth-tells-wickham",
+     "type": "text",
+     "q": "When Elizabeth tells Wickham Darcy improves on acquaintance, how does he react?",
+     "answer": "He grows uneasy, asks whether it is only Darcy's manners that have improved, and listens with anxious attention. Elizabeth says that in essentials Darcy is very much what he ever was.",
+     "ch": 41,
+     "quote": "In essentials, I believe, he is very much what he ever was",
+     "also": [
+      {
+       "ch": 41,
+       "quote": "an apprehensive and anxious attention"
+      }
+     ]
+    },
+    {
+     "id": "gardiners-tour-shortened",
+     "type": "mc",
+     "q": "Why must the Gardiners shorten their summer tour?",
+     "options": [
+      "Mrs. Gardiner's poor health",
+      "The cost of a long journey",
+      "Mr. Gardiner's business",
+      "Bad weather in the north"
+     ],
+     "answer": 2,
+     "ch": 42,
+     "quote": "Mr. Gardiner would be prevented by business"
+    },
+    {
+     "id": "condition-elizabeth-agree",
+     "type": "text",
+     "q": "On what condition does Elizabeth agree to see Pemberley?",
+     "answer": "Only after asking the chambermaid at the inn and hearing that the family is not there for the summer.",
+     "ch": 42,
+     "quote": "A most welcome negative followed"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "all-the-goodness",
+     "ch": 40,
+     "quote": "One has got all the goodness, and the other all the appearance of it.",
+     "start": "One has got all the goodness,",
+     "why": "Elizabeth sums up the book's lesson about appearances: charm is not character. That she can joke about it shows how far she has come.",
+     "who": {
+      "options": [
+       "Jane, to Mrs. Gardiner, trying to think well of both men",
+       "Mrs. Gardiner, to her husband, on their tour",
+       "Elizabeth, to Jane, after telling her the truth about Darcy and Wickham"
+      ],
+      "answer": 2
+     }
+    },
+    {
+     "id": "exposed-herself",
+     "ch": 41,
+     "quote": "Lydia will never be easy till she has exposed herself in some public place or other, and we can never expect her to do it with so little expense or inconvenience to her family as under the present circumstances.",
+     "start": "Lydia will never be easy till she has exposed herself",
+     "why": "Elizabeth asks him to stop Lydia going to Brighton; he lets her go to keep the peace at home and answers a serious warning with a joke. It shows his habit of choosing his own ease over a father's authority.",
+     "who": {
+      "options": [
+       "Mrs. Bennet, to Kitty, when Kitty complains that Lydia is invited to Brighton without her",
+       "Mr. Bennet, to Elizabeth, when she begs him not to let Lydia go to Brighton",
+       "Kitty, to Lydia, jealous that only Lydia has been invited to Brighton by Mrs. Forster"
+      ],
+      "answer": 1
+     }
+    },
+    {
+     "id": "captivated-by-youth",
+     "ch": 42,
+     "quote": "Her father, captivated by youth and beauty, and that appearance of good-humour which youth and beauty generally give, had married a woman whose weak understanding and illiberal mind had very early in their marriage put an end to all real affection for her.",
+     "start": "Her father, captivated by youth and beauty,",
+     "why": "The Bennets' marriage is the book's warning example: a match made on looks and first impressions. It is the marriage Elizabeth is determined not to repeat.",
+     "who": {
+      "options": [
+       "The narrator, on what Elizabeth sees in her parents' marriage after Lydia leaves",
+       "Elizabeth, to Jane, on what she sees in their parents' marriage after Lydia leaves",
+       "Lady Catherine, to Elizabeth at Rosings, on how badly the Bennet girls have been brought up"
+      ],
+      "answer": 0
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "respect-esteem",
+     "kind": "theme",
+     "title": "What a marriage needs",
+     "q": "In {ch:42}, how does Mr. Bennet console himself in his marriage, and what does the book suggest a lasting marriage needs?",
+     "answer": "The country, his books, and amusement at his wife's ignorance and folly. A lasting marriage needs respect, esteem, and confidence, which in his marriage vanished early and for good.",
+     "ch": 42,
+     "quote": "Respect, esteem, and confidence had vanished for ever"
+    },
+    {
+     "id": "shared-respectability",
+     "kind": "period",
+     "title": "A family's shared respectability",
+     "q": "Why does Elizabeth argue that Lydia's behaviour threatens all the Bennet sisters, not just Lydia?",
+     "answer": "A family's respectability was shared: one daughter's wildness or disgrace lowered every sister's standing and her chances of a good marriage. Elizabeth says the family's importance in the world must suffer from Lydia's unrestrained character.",
+     "ch": 41,
+     "quote": "Our importance, our respectability in the world, must be affected by the wild volatility"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "concept-respect-esteem",
+     "reveals": "line_finish-captivated-by-youth",
+     "because": "its answer paraphrases the ending: what ended early in their marriage"
+    },
+    {
+     "card": "concept-respect-esteem",
+     "reveals": "line_who-captivated-by-youth",
+     "because": "its front sets the narrator's account of the marriage in chapter 42"
+    },
+    {
+     "card": "line_why-all-the-goodness",
+     "reveals": "line_who-all-the-goodness",
+     "because": "says Elizabeth sums it up and jokes"
+    },
+    {
+     "card": "line_why-exposed-herself",
+     "reveals": "line_who-exposed-herself",
+     "because": "says Elizabeth asks him to stop Lydia and he lets her go"
+    },
+    {
+     "card": "concept-shared-respectability",
+     "reveals": "line_who-exposed-herself",
+     "because": "its front has Elizabeth arguing Lydia's danger, the occasion of the line"
+    },
+    {
+     "card": "question-part-darcy-letter",
+     "reveals": "line_who-all-the-goodness",
+     "because": "its front has Elizabeth telling Jane what Darcy's letter said, the who card's occasion"
+    }
+   ]
+  },
+  {
+   "id": "s8",
+   "from": 43,
+   "to": 47,
+   "summary": "At Pemberley the housekeeper praises Darcy, and Darcy himself appears, a day before he was expected. He is courteous to Elizabeth and to the Gardiners, whom he invites to fish, and asks to introduce his sister, who turns out to be simply shy. Elizabeth's feelings warm into gratitude and something more, while Miss Bingley's sneers fall flat. Then letters from Jane: Lydia has run off with Wickham, probably unmarried. Elizabeth tells Darcy, who leaves gravely, and she hurries home with the Gardiners, sure the disgrace has ended any chance with him. Lydia's note treats it all as a joke.",
+   "preview": [
+    {
+     "id": "darcy-treats-gardiners",
+     "type": "text",
+     "q": "How would you guess Darcy treats the Gardiners, a merchant and his wife?",
+     "answer": "With striking civility: he talks easily with Mr. Gardiner and invites him to fish at Pemberley.",
+     "ch": 43,
+     "quote": "to fish there as often as he chose"
+    },
+    {
+     "id": "darcy-ask-introduce",
+     "type": "text",
+     "q": "Who does Darcy ask to introduce to Elizabeth?",
+     "answer": "His sister, Georgiana.",
+     "ch": 43,
+     "quote": "Will you allow me, or do I ask too much, to introduce my sister"
+    },
+    {
+     "id": "bingley-remembers-date",
+     "type": "text",
+     "q": "When Elizabeth meets Bingley again, he recalls the last time they met. Guess what he remembers about it.",
+     "answer": "The exact date: it is above eight months, he says, since the 26th of November, when they were all dancing together at Netherfield. He also asks whether all her sisters are at Longbourn.",
+     "ch": 44,
+     "quote": "We have not met since the 26th of November, when we were all dancing together at Netherfield"
+    },
+    {
+     "id": "bingley-makes-dig",
+     "type": "text",
+     "q": "Miss Bingley makes a dig at Elizabeth in front of Georgiana. Guess the subject.",
+     "answer": "The militia: she asks whether the regiment's leaving Meryton isn't a great loss to Elizabeth's family, a jab aimed at Wickham.",
+     "ch": 45,
+     "quote": "are not the ----shire militia removed from Meryton"
+    }
+   ],
+   "recall": [
+    {
+     "id": "georgiana-darcy-really",
+     "type": "mc",
+     "q": "What is Georgiana Darcy really like?",
+     "options": [
+      "Very proud, as Wickham said",
+      "Loud and lively like Lydia",
+      "Cold and sarcastic",
+      "Exceedingly shy"
+     ],
+     "answer": 3,
+     "ch": 44,
+     "quote": "she was only exceedingly shy"
+    },
+    {
+     "id": "darcy-finally-bingley",
+     "type": "text",
+     "q": "What does Darcy finally say to Miss Bingley about Elizabeth's looks?",
+     "answer": "That he has for many months considered her one of the handsomest women of his acquaintance.",
+     "ch": 45,
+     "quote": "one of the handsomest women of my acquaintance"
+    },
+    {
+     "id": "georgiana-first-met",
+     "type": "mc",
+     "q": "Where does Elizabeth first meet Georgiana Darcy?",
+     "options": [
+      "At a ball in the assembly rooms at Lambton",
+      "In the picture gallery at Pemberley",
+      "On the walk by the stream at Pemberley, with her brother",
+      "At the inn at Lambton, the morning after she arrives"
+     ],
+     "answer": 3,
+     "ch": 44,
+     "quote": "on the very morning after their own arrival at Lambton these visitors came"
+    },
+    {
+     "id": "second-letter-make",
+     "type": "text",
+     "q": "Why does the second letter make things worse?",
+     "answer": "They were traced toward London and are thought not to have gone to Scotland, so they may not be married at all.",
+     "ch": 46,
+     "quote": "they are not gone to Scotland"
+    },
+    {
+     "id": "first-told-news",
+     "type": "text",
+     "q": "Who is the first person Elizabeth tells of the news in Jane's letters?",
+     "answer": "Darcy, who calls just as she is hurrying out to find her uncle.",
+     "ch": 46,
+     "quote": "I have just had a letter from Jane, with such dreadful news"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "mistress-of-pemberley",
+     "ch": 43,
+     "quote": "at that moment she felt that to be mistress of Pemberley might be something!",
+     "start": "at that moment she felt that",
+     "why": "Wry, self-aware irony: seeing the estate, Elizabeth feels a pang about the proposal she refused. The narrator lets her admit that money and position matter without making her mercenary.",
+     "who": {
+      "options": [
+       "The narrator, giving Elizabeth's thought as she first sees Pemberley house across the valley",
+       "Mrs. Gardiner, to Elizabeth, as their carriage first comes in sight of Pemberley house across the valley",
+       "Miss Bingley, to Mrs. Hurst at Pemberley, when Elizabeth and Mrs. Gardiner call on Georgiana"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "cross-word",
+     "ch": 43,
+     "quote": "I have never had a cross word from him in my life, and I have known him ever since he was four years old.",
+     "start": "I have never had a cross word from him in my life,",
+     "why": "Testimony from someone who has known Darcy all his life, as a master and landlord, overturns the Meryton verdict. A servant's word counts because she has seen him every day, not just at a ball.",
+     "who": {
+      "options": [
+       "Georgiana, to Elizabeth, about her brother, when Elizabeth and Mrs. Gardiner call at Pemberley",
+       "Mrs. Reynolds, the Pemberley housekeeper, showing Elizabeth and the Gardiners round",
+       "Mrs. Gardiner, to Elizabeth, recalling what she heard of the Darcys when she lived in Lambton"
+      ],
+      "answer": 1
+     }
+    },
+    {
+     "id": "you-will-laugh",
+     "ch": 47,
+     "quote": "You will laugh when you know where I am gone, and I cannot help laughing myself at your surprise to-morrow morning, as soon as I am missed.",
+     "start": "You will laugh when you know where I am gone,",
+     "why": "Lydia treats a ruinous elopement as a prank. Her thoughtlessness is total, and it stands against the family's terror at what it means for all of them.",
+     "who": {
+      "options": [
+       "Kitty, to Jane, confessing what she knew",
+       "Lydia, in her note to Mrs. Forster, written as she runs off with Wickham",
+       "Wickham, in a note left for Colonel Forster on the night he leaves Brighton"
+      ],
+      "answer": 1
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "pemberley-taste",
+     "kind": "technique",
+     "title": "Setting as character",
+     "q": "Pemberley's grounds are described as natural beauty that an awkward taste has hardly spoiled. How does the description of the place work in the story?",
+     "answer": "The estate stands in for its owner: tasteful without show, nothing false or ostentatious. Elizabeth reads Darcy's character in his house and grounds before she meets him there, and the reader is invited to do the same.",
+     "ch": 43,
+     "quote": "She had never seen a place for which nature had done more, or where natural beauty had been so little counteracted by an awkward taste."
+    },
+    {
+     "id": "elopement-ruin",
+     "kind": "period",
+     "title": "Elopement and ruin",
+     "q": "Why is an elopement without marriage a disaster for the whole Bennet family, not just for Lydia?",
+     "answer": "A woman who lived with a man unmarried lost her reputation for good, and the shame fell on her family, wrecking her sisters' chances of respectable marriage. Mary pronounces the loss “irretrievable.”",
+     "ch": 47,
+     "quote": "loss of virtue in a female is irretrievable"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-cross-word",
+     "reveals": "line_who-cross-word",
+     "because": "calls it a servant's testimony"
+    },
+    {
+     "card": "line_why-mistress-of-pemberley",
+     "reveals": "line_who-mistress-of-pemberley",
+     "because": "says the narrator lets Elizabeth feel it on seeing the estate"
+    },
+    {
+     "card": "line_why-you-will-laugh",
+     "reveals": "line_who-you-will-laugh",
+     "because": "says Lydia treats the elopement as a prank"
+    },
+    {
+     "card": "concept-pemberley-taste",
+     "reveals": "line_who-mistress-of-pemberley",
+     "because": "its answer has Elizabeth reading Darcy in his grounds before meeting him"
+    },
+    {
+     "card": "concept-elopement-ruin",
+     "reveals": "question-second-letter-make",
+     "because": "its front speaks of an elopement without marriage"
+    },
+    {
+     "card": "concept-elopement-ruin",
+     "reveals": "line_who-you-will-laugh",
+     "because": "its front has Lydia eloping, so the note's writer is the one who has gone"
+    }
+   ]
+  },
+  {
+   "id": "s9",
+   "from": 48,
+   "to": 52,
+   "summary": "Mr. Bennet and Mr. Gardiner search London in vain; Mr. Collins writes a cruel letter of comfort. Then Mr. Gardiner reports the couple found and Wickham willing to marry on surprisingly small terms, and Mr. Bennet assumes his brother-in-law paid heavily. Mrs. Bennet rejoices; Elizabeth, sure she has lost Darcy, values him as never before. Lydia returns married and shameless and lets slip that Darcy was at the wedding. Mrs. Gardiner's letter reveals he found the pair, paid Wickham's debts, and bought his commission, and the Gardiners suspect he did it for Elizabeth.",
+   "preview": [
+    {
+     "id": "meryton-blackens-wickham",
+     "type": "text",
+     "q": "Guess what Meryton now says about Wickham, the man it once thought so charming.",
+     "answer": "That he is the wickedest young man in the world: everybody finds out they had always distrusted the appearance of his goodness.",
+     "ch": 48,
+     "quote": "Everybody declared that he was the wickedest young man in the world"
+    },
+    {
+     "id": "bennet-laid-by",
+     "type": "text",
+     "q": "Mr. Bennet has often wished he had managed his money differently. Guess what he wishes he had done.",
+     "answer": "Laid by a yearly sum for his wife and children instead of spending his whole income. While they were sure of having a son, saving had seemed useless.",
+     "ch": 50,
+     "quote": "instead of spending his whole income, he had laid by an annual sum"
+    },
+    {
+     "id": "lydia-comes-back",
+     "type": "text",
+     "q": "Lydia comes back to Longbourn. Guess her attitude.",
+     "answer": "Utterly unashamed: she boasts, shows off her ring, and takes Jane's place at table because she is a married woman.",
+     "ch": 51,
+     "quote": "because I am a married woman"
+    },
+    {
+     "id": "wickham-past-quarrel",
+     "type": "text",
+     "q": "Wickham, walking with Elizabeth, brings up the living he says he ought to have had. Guess how she answers him.",
+     "answer": "She lets him know she has heard that the living was left him only conditionally, and that he once declared he would never take orders; then, for her sister's sake, she ends it with a smile: they are brother and sister now, so let them not quarrel about the past.",
+     "ch": 52,
+     "quote": "we are brother and sister, you know. Do not let us quarrel about the past"
+    }
+   ],
+   "recall": [
+    {
+     "id": "gardiner-letter-must",
+     "type": "mc",
+     "q": "According to Mr. Gardiner's letter, what must Mr. Bennet provide?",
+     "options": [
+      "£50 a year for life",
+      "Nothing; Wickham asks for no money",
+      "Lydia's equal share of the £5,000 settled on the children, plus £100 a year",
+      "A single payment of £500, once they marry"
+     ],
+     "answer": 2,
+     "ch": 49,
+     "quote": "one hundred pounds per annum"
+    },
+    {
+     "id": "where-wickham-go",
+     "type": "mc",
+     "q": "Where is Wickham to go after the wedding?",
+     "options": [
+      "Back to Meryton, to rejoin his old regiment there",
+      "Into the Navy, as an officer on a ship of the line",
+      "An ensigncy in a regiment quartered in the North",
+      "A clerk's post in Mr. Gardiner's warehouse in London"
+     ],
+     "answer": 2,
+     "ch": 50,
+     "quote": "quartered in the north"
+    },
+    {
+     "id": "lydia-let-slip",
+     "type": "text",
+     "q": "What does Lydia let slip about the wedding?",
+     "answer": "That Mr. Darcy was there, which was supposed to be a secret.",
+     "ch": 51,
+     "quote": "Mr. Darcy might have done as well"
+    },
+    {
+     "id": "gardiner-letter-found",
+     "type": "text",
+     "q": "According to Mrs. Gardiner's letter, who found the couple and paid to make the marriage happen?",
+     "answer": "Darcy: he tracked them down, paid Wickham's debts, and added £1,000 to Lydia's portion, insisting the Gardiners take the credit.",
+     "ch": 52,
+     "quote": "His debts are to be paid",
+     "also": [
+      {
+       "ch": 52,
+       "quote": "he had seen and talked with them both"
+      },
+      {
+       "ch": 52,
+       "quote": "rob him of his borrowed feathers"
+      }
+     ]
+    },
+    {
+     "id": "gardiner-darcy-stepped",
+     "type": "mc",
+     "q": "Why, per Mrs. Gardiner, did Darcy say he stepped in?",
+     "options": [
+      "He had promised his late father to look after Wickham whatever happened",
+      "Lady Catherine ordered him to save the family of her clergyman's cousin",
+      "He blamed his own mistaken pride for not exposing Wickham's character",
+      "Mr. Bennet wrote to him and begged him to find Lydia before it was too late"
+     ],
+     "answer": 2,
+     "ch": 52,
+     "quote": "He generously imputed the whole to his mistaken pride"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "death-a-blessing",
+     "ch": 48,
+     "quote": "The death of your daughter would have been a blessing in comparison of this.",
+     "start": "The death of your daughter",
+     "why": "Collins's piety is self-serving and cruel: he comforts by wounding, and congratulates himself on escaping a closer connection with the family. It is comic and appalling at once.",
+     "who": {
+      "options": [
+       "Mr. Collins, in his letter of “condolence” to Mr. Bennet after the elopement",
+       "Lady Catherine, in a letter to Mr. Bennet, after hearing from Hunsford of the elopement",
+       "Mrs. Bennet, lamenting to her sister Philips from her room upstairs after the elopement"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "to-blame",
+     "ch": 48,
+     "quote": "No, Lizzy, let me once in my life feel how much I have been to blame. I am not afraid of being overpowered by the impression. It will pass away soon enough.",
+     "start": "No, Lizzy, let me once in my life feel how much I have been to blame.",
+     "why": "Mr. Bennet admits his failure as a father, then undercuts it with a joke about how soon the feeling will pass. Even his repentance is ironic: he knows he will not change.",
+     "who": {
+      "options": [
+       "Mr. Bennet, to Elizabeth, back from the failed search in London",
+       "Mr. Gardiner, to Elizabeth, writing from London about the long search",
+       "Jane, to Elizabeth, when they first talk over Lydia's flight at Longbourn"
+      ],
+      "answer": 0
+     }
+    },
+    {
+     "id": "most-suit-her",
+     "ch": 50,
+     "quote": "She began now to comprehend that he was exactly the man who, in disposition and talents, would most suit her.",
+     "start": "She began now to comprehend that",
+     "why": "Love arrives as regret: Elizabeth understands Darcy's worth exactly when she believes it is too late.",
+     "who": {
+      "options": [
+       "Jane, to Elizabeth, about Bingley",
+       "The narrator, giving Elizabeth's thoughts once she believes Lydia's disgrace has ended any hope of Darcy",
+       "Mrs. Gardiner, in her long letter to Elizabeth, telling her of everything Darcy did to find Lydia and Wickham"
+      ],
+      "answer": 1
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "settlements",
+     "kind": "period",
+     "title": "Settlements and portions",
+     "q": "Mr. Gardiner reports the terms on which Wickham will marry Lydia. Why does Mr. Bennet find them suspicious?",
+     "answer": "A man as deep in debt as Wickham would not marry on so little, so Mr. Bennet assumes someone has paid him a large sum.",
+     "ch": 49,
+     "quote": "one hundred pounds per annum"
+    },
+    {
+     "id": "judged-by-family",
+     "kind": "theme",
+     "title": "Judged by family",
+     "q": "Mr. Collins writes that one daughter's “false step” will harm the others. Which of the book's questions does this bear on, and how does society answer it?",
+     "answer": "How far a person should be judged by their family and connections. Society judged that way without hesitation: Lydia's disgrace marks her sisters, and anyone who married into the family would share the connection.",
+     "ch": 48,
+     "quote": "this false step in one daughter will be injurious to the fortunes of all the others"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-death-a-blessing",
+     "reveals": "line_who-death-a-blessing",
+     "because": "says Collins comforts by wounding"
+    },
+    {
+     "card": "line_why-death-a-blessing",
+     "reveals": "concept-judged-by-family",
+     "because": "says Collins escapes a closer connection with the family"
+    },
+    {
+     "card": "concept-judged-by-family",
+     "reveals": "line_who-death-a-blessing",
+     "because": "its front quotes Collins's letter"
+    },
+    {
+     "card": "line_why-to-blame",
+     "reveals": "line_who-to-blame",
+     "because": "says Mr. Bennet admits his failure"
+    },
+    {
+     "card": "line_why-most-suit-her",
+     "reveals": "line_who-most-suit-her",
+     "because": "has Elizabeth seeing Darcy's worth when it seems too late"
+    },
+    {
+     "card": "line_who-most-suit-her",
+     "reveals": "question-gardiner-letter-found",
+     "because": "a wrong option says Mrs. Gardiner's letter tells what Darcy did to find them"
+    },
+    {
+     "card": "question-gardiner-darcy-stepped",
+     "reveals": "question-gardiner-letter-found",
+     "because": "its front says Darcy stepped in"
+    },
+    {
+     "card": "question-lydia-let-slip",
+     "reveals": "question-gardiner-letter-found",
+     "because": "its answer puts Darcy at the wedding"
+    }
+   ]
+  },
+  {
+   "id": "s10",
+   "from": 53,
+   "to": 56,
+   "summary": "The Wickhams leave for the North. Bingley returns to Netherfield and calls at Longbourn with Darcy, who is silent and grave, leaving Elizabeth unsure of him. Bingley visits again and again, and despite Mrs. Bennet's clumsy schemes he proposes and Jane accepts; she learns his sisters hid her London visit from him. Then Lady Catherine descends on Longbourn, has a stormy talk alone with Elizabeth, and leaves furious.",
+   "preview": [
+    {
+     "id": "bennet-valuable-son-in-law",
+     "type": "text",
+     "q": "As Lydia and Wickham leave Longbourn, Mr. Bennet gives his verdict on his new son-in-law. Guess its tone.",
+     "answer": "Mock pride: Wickham simpers and smirks and makes love to them all, and Mr. Bennet defies even Sir William Lucas to produce a more valuable son-in-law.",
+     "ch": 53,
+     "quote": "I defy even Sir William Lucas himself to produce a more valuable son-in-law"
+    },
+    {
+     "id": "netherfield-opened-again",
+     "type": "text",
+     "q": "Netherfield is to be opened again. Mrs. Bennet wants her husband to call on Mr. Bingley. Guess his reply.",
+     "answer": "No: she forced him into visiting last year, and it came to nothing; he won't be sent on a fool's errand again.",
+     "ch": 53,
+     "quote": "You forced me into visiting him last year"
+    },
+    {
+     "id": "darcy-comes-longbourn",
+     "type": "text",
+     "q": "Darcy comes to Longbourn with Bingley. Guess how he behaves.",
+     "answer": "Grave and silent, saying little to Elizabeth, more like his old reserve than his manner at Pemberley.",
+     "ch": 53,
+     "quote": "He was not seated by her"
+    },
+    {
+     "id": "bennet-dinner-boast",
+     "type": "text",
+     "q": "After Bingley and Darcy dine at Longbourn, Mrs. Bennet is sure the day passed off uncommonly well. Guess what she boasts of first.",
+     "answer": "The dinner: the venison was roasted to a turn, nobody had ever seen so fat a haunch, and the soup was fifty times better than the Lucases'.",
+     "ch": 54,
+     "quote": "The soup was fifty times better than what we had at the Lucases' last week"
+    }
+   ],
+   "recall": [
+    {
+     "id": "bennet-winks-kitty",
+     "type": "mc",
+     "q": "After tea in {ch:55}, how does Mrs. Bennet first try to leave Jane alone with Bingley?",
+     "options": [
+      "She feigns a sudden headache and retires",
+      "She asks Jane to show Bingley the garden",
+      "She asks Mary to play so the others will dance",
+      "She winks at Kitty and Elizabeth"
+     ],
+     "answer": 3,
+     "ch": 55,
+     "quote": "What do you keep winking at me for?"
+    },
+    {
+     "id": "jane-learn-bingley",
+     "type": "text",
+     "q": "What does Jane learn about why Bingley stayed away?",
+     "answer": "He never knew she was in London that spring; his sisters kept it from him.",
+     "ch": 55,
+     "quote": "he was totally ignorant of my being in town last spring"
+    },
+    {
+     "id": "darcy-seated",
+     "type": "mc",
+     "q": "At dinner at Longbourn after Bingley's return, where is Darcy seated?",
+     "options": [
+      "Beside Mrs. Bennet",
+      "Beside Elizabeth, as she had hoped",
+      "Beside Jane",
+      "Between Mr. Bennet and Kitty"
+     ],
+     "answer": 0,
+     "ch": 54,
+     "quote": "He was on one side of her mother"
+    },
+    {
+     "id": "lady-catherine-walk",
+     "type": "text",
+     "q": "Where does Lady Catherine ask Elizabeth to walk with her, so they can talk alone?",
+     "answer": "In a “prettyish kind of a little wilderness” on one side of the Longbourn lawn.",
+     "ch": 56,
+     "quote": "a prettyish kind of a little wilderness on one side of your lawn"
+    },
+    {
+     "id": "lady-catherine-darcy",
+     "type": "mc",
+     "q": "What does Lady Catherine say about Darcy and her daughter?",
+     "options": [
+      "They have been intended for each other since infancy",
+      "They have never met",
+      "They are already secretly married",
+      "Anne has refused him"
+     ],
+     "answer": 0,
+     "ch": 56,
+     "quote": "From their infancy, they have been intended for each other"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "so-complying",
+     "ch": 55,
+     "quote": "You are each of you so complying, that nothing will ever be resolved on; so easy, that every servant will cheat you; and so generous, that you will always exceed your income.",
+     "start": "You are each of you so complying,",
+     "why": "Mr. Bennet blesses Jane and Bingley with a joke that is also an accurate prediction: two easy-tempered people will be happy, and cheated. Even his warm moments come through irony.",
+     "who": {
+      "options": [
+       "Mrs. Bennet, to Jane and Bingley, on their engagement",
+       "Mr. Bennet, to Jane, on her engagement to Bingley",
+       "Elizabeth, to Jane, teasing her about her engagement"
+      ],
+      "answer": 1
+     }
+    },
+    {
+     "id": "gentlemans-daughter",
+     "ch": 56,
+     "quote": "He is a gentleman; I am a gentleman's daughter; so far we are equal.",
+     "start": "He is a gentleman;",
+     "why": "Elizabeth rejects Lady Catherine's ranking of people: she and Darcy are both of the gentry, so a match would be no degradation. She claims equality on the ground of rank itself."
+    },
+    {
+     "id": "shades-of-pemberley",
+     "ch": 56,
+     "quote": "Are the shades of Pemberley to be thus polluted?",
+     "start": "Are the shades of Pemberley",
+     "why": "Lady Catherine's snobbery at its height: a family whose daughter married the old steward's son would, she thinks, pollute an ancient estate. Her grandiose language makes her absurd.",
+     "who": {
+      "options": [
+       "Miss Bingley, to Darcy at Pemberley, sneering at the thought of Elizabeth there",
+       "Mr. Collins, in his letter to Mr. Bennet after Lydia's elopement, on the family's disgrace",
+       "Lady Catherine, to Elizabeth at Longbourn, objecting to a match with Darcy"
+      ],
+      "answer": 2
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "birth-and-connections",
+     "kind": "period",
+     "title": "Birth, connections, fortune",
+     "q": "Lady Catherine calls Elizabeth's hopes the “upstart pretensions” of a young woman who lacks three things. Which three, and what does that say about rank?",
+     "answer": "Family, connections, and fortune. Lady Catherine ranks people by birth: Darcy descends from a noble line on his mother's side and from ancient, though untitled, families on his father's.",
+     "ch": 56,
+     "quote": "the upstart pretensions of a young woman without family, connections, or fortune"
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-so-complying",
+     "reveals": "line_who-so-complying",
+     "because": "says Mr. Bennet blesses them"
+    },
+    {
+     "card": "line_why-shades-of-pemberley",
+     "reveals": "line_who-shades-of-pemberley",
+     "because": "calls it Lady Catherine's snobbery"
+    },
+    {
+     "card": "concept-birth-and-connections",
+     "reveals": "line_who-shades-of-pemberley",
+     "because": "its front has Lady Catherine scorning Elizabeth's hopes"
+    },
+    {
+     "card": "question-lady-catherine-walk",
+     "reveals": "line_who-shades-of-pemberley",
+     "because": "its front has Lady Catherine alone with Elizabeth at Longbourn"
+    },
+    {
+     "card": "line_why-gentlemans-daughter",
+     "reveals": "line_who-shades-of-pemberley",
+     "because": "its answer has Elizabeth answering Lady Catherine's objection to the match"
+    }
+   ]
+  },
+  {
+   "id": "s11",
+   "from": 57,
+   "to": 61,
+   "summary": "Mr. Collins writes to warn Mr. Bennet against a match between Elizabeth and Darcy, which Mr. Bennet finds absurd. Walking out with Darcy, Elizabeth thanks him for saving Lydia; he says he did it for her and asks if her feelings have changed. They have, and they become engaged; he tells her she taught him a hard lesson and properly humbled him. Jane is amazed, Mr. Bennet doubts until Elizabeth explains, and Mrs. Bennet is dazzled by Darcy's wealth. The last chapter settles everyone: Jane and Bingley near Pemberley, Kitty improving, Lydia and Wickham extravagant and always short of money, Lady Catherine eventually reconciled, and the Gardiners on the warmest terms with them both.",
+   "preview": [
+    {
+     "id": "bennet-reads-elizabeth",
+     "type": "text",
+     "q": "Mr. Bennet reads Elizabeth a letter he finds hilarious. Guess what he says people live for.",
+     "answer": "“For what do we live, but to make sport for our neighbours, and laugh at them in our turn?”",
+     "ch": 57,
+     "quote": "For what do we live, but to make sport for our neighbours, and laugh at them in our turn?"
+    },
+    {
+     "id": "bennet-never-looks",
+     "type": "text",
+     "q": "Mr. Bennet hears a rumour that Elizabeth is to marry a certain gentleman, and thinks it an admirable joke. Guess why it seems so absurd to him.",
+     "answer": "The man is Darcy, who, he says, never looks at any woman but to see a blemish, and probably never looked at Elizabeth in his life.",
+     "ch": 57,
+     "quote": "who never looks at any woman but to see a blemish"
+    },
+    {
+     "id": "jane-asks-elizabeth",
+     "type": "text",
+     "q": "Jane asks Elizabeth how long she has felt as she does. Guess Elizabeth's joking answer.",
+     "answer": "Since she first saw his beautiful grounds at Pemberley.",
+     "ch": 59,
+     "quote": "I must date it from my first seeing his beautiful grounds at Pemberley"
+    },
+    {
+     "id": "last-chapter-where",
+     "type": "text",
+     "q": "The last chapter says where everyone ends up. Guess what becomes of Kitty.",
+     "answer": "Away from Lydia and spending time with her elder sisters, she improves greatly: less irritable, less ignorant, less insipid.",
+     "ch": 61,
+     "quote": "less irritable, less ignorant, and less insipid"
+    }
+   ],
+   "recall": [
+    {
+     "id": "lady-catherine-visit",
+     "type": "mc",
+     "q": "What did Lady Catherine's visit actually do, by Darcy's account?",
+     "options": [
+      "Taught him to hope",
+      "Convinced him to marry Anne",
+      "Made him leave England",
+      "Turned him against Elizabeth's family"
+     ],
+     "answer": 0,
+     "ch": 58,
+     "quote": "It taught me to hope"
+    },
+    {
+     "id": "jane-hears-engagement",
+     "type": "text",
+     "q": "How does Jane first take Elizabeth's news of her engagement?",
+     "answer": "She cannot believe it and thinks Elizabeth is joking.",
+     "ch": 59,
+     "quote": "You are joking, Lizzy. This cannot be!"
+    },
+    {
+     "id": "bennet-react-learning",
+     "type": "mc",
+     "q": "How does Mr. Bennet react to learning Darcy paid for Lydia's marriage?",
+     "options": [
+      "“So much the better. It will save me a world of trouble and economy.”",
+      "He is deeply ashamed, and says he will never be able to look Darcy in the face",
+      "He refuses his consent to the marriage until Darcy has been repaid in full",
+      "He is very angry with Mr. Gardiner for keeping the secret from him so long"
+     ],
+     "answer": 0,
+     "ch": 59,
+     "quote": "So much the better. It will save me a world of trouble and economy"
+    },
+    {
+     "id": "elizabeth-asks-darcy",
+     "type": "text",
+     "q": "Elizabeth asks Darcy whether he admired her for her impertinence. What does he answer?",
+     "answer": "“For the liveliness of your mind I did.”",
+     "ch": 60,
+     "quote": "For the liveliness of your mind I did"
+    },
+    {
+     "id": "last-sentence-credit",
+     "type": "mc",
+     "q": "Who does the last sentence credit with uniting Darcy and Elizabeth?",
+     "options": [
+      "The Gardiners, who brought her into Derbyshire",
+      "Lady Catherine",
+      "Jane and Bingley, who brought the two families together",
+      "Colonel Fitzwilliam"
+     ],
+     "answer": 0,
+     "ch": 61,
+     "quote": "by bringing her into Derbyshire, had been the means of uniting them"
+    }
+   ],
+   "quotes": [
+    {
+     "id": "properly-humbled",
+     "ch": 58,
+     "quote": "By you, I was properly humbled. I came to you without a doubt of my reception. You showed me how insufficient were all my pretensions to please a woman worthy of being pleased.",
+     "start": "By you, I was properly humbled.",
+     "why": "Darcy credits Elizabeth's refusal with curing his pride. Both of them change: he learned humility from her, as she learned self-knowledge from his letter.",
+     "who": {
+      "options": [
+       "Bingley, to Jane, walking in the Longbourn shrubbery on the evening after their engagement",
+       "Mr. Bennet, to Elizabeth in his library, after reading Mr. Collins's latest letter aloud",
+       "Darcy, to Elizabeth, walking out from Longbourn after they come to an understanding"
+      ],
+      "answer": 2
+     }
+    },
+    {
+     "id": "in-the-middle",
+     "ch": 60,
+     "quote": "I cannot fix on the hour, or the spot, or the look, or the words, which laid the foundation. It is too long ago. I was in the middle before I knew that I had begun.",
+     "start": "I cannot fix on the hour,",
+     "why": "Love in this book grows slowly, through acquaintance, not at first sight: the reverse of the first impressions that misled everyone.",
+     "who": {
+      "options": [
+       "Jane, to Mrs. Bennet, about Bingley",
+       "Mrs. Bennet, to Lady Lucas, boasting of her daughter's engagement to a man of ten thousand a year",
+       "Darcy, when Elizabeth asks how he ever began to fall in love with her"
+      ],
+      "answer": 2
+     }
+    },
+    {
+     "id": "neither-happy",
+     "ch": 59,
+     "quote": "I know that you could be neither happy nor respectable, unless you truly esteemed your husband, unless you looked up to him as a superior.",
+     "start": "I know that you could be neither happy nor respectable,",
+     "why": "Mr. Bennet speaks from his own unhappy marriage and fears she is repeating his mistake. Respect, not only love or money, is what the novel asks of a marriage.",
+     "who": {
+      "options": [
+       "Jane, to Elizabeth, the night of the engagement",
+       "Mrs. Bennet, to Elizabeth in her dressing-room, on first hearing that she is to marry the rich Mr. Darcy",
+       "Mr. Bennet, to Elizabeth in his library, before she tells him how she has come to feel about Darcy"
+      ],
+      "answer": 2
+     }
+    }
+   ],
+   "concepts": [
+    {
+     "id": "selfish-being",
+     "kind": "theme",
+     "title": "Where Darcy's pride came from",
+     "q": "How does Darcy explain where his pride came from?",
+     "answer": "His upbringing: he was taught what was right but not taught to correct his temper, given good principles but left to follow them in pride and conceit. He has been selfish “in practice, though not in principle.”",
+     "ch": 58,
+     "quote": "I have been a selfish being all my life, in practice, though not in principle."
+    },
+    {
+     "id": "got-rid-of",
+     "kind": "technique",
+     "title": "Irony to the last chapter",
+     "q": "The final chapter opens with Mrs. Bennet's happiest day. How does the narrator's phrasing keep the irony going to the end?",
+     "answer": "It says she “got rid of” her two most deserving daughters: the phrase exposes that marrying them off, not their happiness, was her goal. The ironic voice of the first sentence closes the book too.",
+     "ch": 61,
+     "quote": "Happy for all her maternal feelings was the day on which Mrs. Bennet got rid of her two most deserving daughters."
+    }
+   ],
+   "reveals": [
+    {
+     "card": "line_why-properly-humbled",
+     "reveals": "line_who-properly-humbled",
+     "because": "says Darcy credits Elizabeth's refusal"
+    },
+    {
+     "card": "question-elizabeth-asks-darcy",
+     "reveals": "line_who-in-the-middle",
+     "because": "its front has Elizabeth asking Darcy about his love, the who card's occasion"
+    },
+    {
+     "card": "line_why-neither-happy",
+     "reveals": "line_who-neither-happy",
+     "because": "says Mr. Bennet speaks from his own marriage"
+    },
+    {
+     "card": "concept-selfish-being",
+     "reveals": "line_who-properly-humbled",
+     "because": "its front has Darcy explaining his pride, as he does to Elizabeth on their walk"
+    },
+    {
+     "card": "question-lady-catherine-visit",
+     "reveals": "line_who-properly-humbled",
+     "because": "its front has Darcy giving his account of things to Elizabeth after the visit, the who card's occasion"
+    },
+    {
+     "card": "question-bennet-react-learning",
+     "reveals": "line_who-neither-happy",
+     "because": "its front has Mr. Bennet learning about Darcy from Elizabeth, the who card's scene"
+    }
+   ]
+  }
+ ]
+}

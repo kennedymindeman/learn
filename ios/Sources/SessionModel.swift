@@ -1,0 +1,579 @@
+import Foundation
+import OSLog
+import SwiftUI
+
+/// Everything on screen in a session, saved after every change so a relaunch lands
+/// back on the same card with the same draft or feedback.
+struct Snapshot: Codable, Equatable {
+    var sessionId: Int
+    var step: Step?
+    /// The typed answer (or multiple-choice pick) on screen.
+    var draft = ""
+    /// Unsent drafts by card id: a card served again gets its draft back.
+    var drafts: [Int: String] = [:]
+    /// Answers waiting for his grade, shown before the next card.
+    var ungraded: [Ungraded] = []
+    /// Attempts he moved on from before their grade arrived: an Again queues a retry.
+    var gradesPending: [Int] = []
+    /// What Whisper heard into each card's draft, kept with the draft, so a carried draft
+    /// is still a spoken answer.
+    var spoken: [Int: String]?
+    var answer: String?
+    var submitted: Submitted?
+    var feedback: Feedback?
+    /// After "I don't get this": the card on screen told other ways, and his own questions
+    /// about it with their answers.
+    var retellings: [Retelling]?
+    var asked: [Retelling]?
+    /// "The question is unclear": the question reworded, shown in its place on this card,
+    /// answered or not.
+    var reworded: Retelling?
+    /// The reasons he gave for this card: "I don't get this" offers the others.
+    var tried: [String]?
+    /// The last lesson bar seen, kept for a lesson's closing screen.
+    var lessonBar: LessonBar?
+    var reviewStartMinutes: Int?
+    /// A book section's break: its chapters, for the top bar ("Vol. I, ch. 1–7").
+    var book: String?
+    /// That break only asks guesses: its section isn't read yet.
+    var guessesOnly: Bool?
+    /// That break's book, for looking up the words he marked.
+    var bookId: Int?
+}
+
+/// The book section whose break a session runs.
+struct BookBreak {
+    var id: Int
+    /// Its chapters, "Vol. I, ch. 1–7".
+    var label: String
+    /// Not read yet: the break only asks its guesses.
+    var guessesOnly: Bool
+    var bookId: Int?
+
+    init(id: Int, label: String, guessesOnly: Bool, bookId: Int? = nil) {
+        self.id = id
+        self.label = label
+        self.guessesOnly = guessesOnly
+        self.bookId = bookId
+    }
+
+    init(_ book: Book, _ s: BookSection) {
+        self.init(id: s.sectionId, label: book.span(s), guessesOnly: !s.passed, bookId: book.bookId)
+    }
+}
+
+@MainActor
+final class SessionModel: ObservableObject {
+    static let key = "session.snapshot"
+    /// The answer the server records for "I don't know the answer" (session.DONT_KNOW).
+    static let dontKnow = "I don't know"
+
+    @Published var snap: Snapshot?
+    @Published var error: String?
+    @Published var busy = false
+    /// The server lost the session: the screen closes back to Today.
+    @Published var gone = false
+    /// The answer box's mic: recording, then waiting on the server's Whisper.
+    enum Mic { case idle, starting, recording, transcribing }
+    @Published var mic = Mic.idle
+    /// Under the box when Whisper heard nothing; the next mic tap or keystroke clears it.
+    @Published var micNote: String?
+    let recorder: AudioRecorder
+    /// What "I don't get this" is waiting on for the card on screen: "first" (an explanation
+    /// card), a question's reason, "deeper <n>" or "ask". Next still works; a wait begun on
+    /// another card doesn't show here.
+    var explaining: String? { pending?.step == step?.stepId ? pending?.key : nil }
+    @Published private var pending: (step: Int, key: String)?
+    /// A reason whose help failed on the card on screen, for "Try again".
+    var retryReason: String? { failed?.step == step?.stepId ? failed?.reason : nil }
+    @Published private var failed: (step: Int, reason: String)?
+    var client: any SessionAPI
+    private var timing: [String: Any] = [:]
+    private var events: [[String: Any]] = []
+    private var polling: Int?
+    private var overrides = 0  // a poll reply sent before the latest override is stale
+
+    /// The book section whose break to start; nil for a normal session.
+    private let section: BookBreak?
+
+    init(client: any SessionAPI, recorder: AudioRecorder = Recorder(), section: BookBreak? = nil) {
+        self.client = client
+        self.recorder = recorder
+        self.section = section
+        snap = Self.saved()
+    }
+
+    static func saved() -> Snapshot? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+    }
+
+    private func save() {
+        UserDefaults.standard.set(snap.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.key)
+    }
+
+    /// `animated`: a result that lands on the card on screen (a grade, other ways to explain
+    /// it), which then moves into place; a value animation inside the card's ScrollView never
+    /// sees these changes, so the animation is set here. It must be the last published change
+    /// in its turn: a change right after an animated one (or one wrapped in withAnimation(nil))
+    /// never reached the screen, which left Continue drawn disabled after `busy` went false.
+    private func update(animated: Bool = false, _ change: (inout Snapshot) -> Void) {
+        guard var s = snap else { return }
+        change(&s)
+        if animated {
+            withAnimation(Motion.change(Motion.reduced)) { snap = s }
+            // One more pass next turn, for a view's own state its caller sets right after.
+            DispatchQueue.main.async { self.objectWillChange.send() }
+        } else {
+            snap = s
+        }
+        save()
+    }
+
+    var step: Step? { snap?.step }
+    var done: Bool { snap?.step?.done == true }
+
+    /// The verdict once a grade exists: "again" is wrong, anything else passed.
+    var final: String? { snap?.feedback?.final }
+
+    // MARK: - Flow
+
+    /// Resume the saved session, or start one and serve its first card.
+    func begin() async {
+        if let s = snap, s.step != nil {
+            if let aid = s.submitted?.attemptId { poll(aid) }
+            markRendered()
+        } else if snap != nil {
+            // Started, but its first card never arrived (offline, a relaunch): ask the same
+            // session again, so a break stays that section's break.
+            await run { try await self.advance() }
+        } else {
+            await run {
+                let old = UserDefaults.standard.object(forKey: "session.last") as? Int
+                let sid: Int
+                do {
+                    sid = try await self.client.startSession(replacing: old, section: self.section?.id)
+                } catch APIError.status(404, _) where old != nil {
+                    // The session to end is gone (a reset database): nothing to reclaim.
+                    sid = try await self.client.startSession(replacing: nil, section: self.section?.id)
+                }
+                UserDefaults.standard.set(sid, forKey: "session.last")
+                self.snap = Snapshot(sessionId: sid, book: self.section?.label, guessesOnly: self.section?.guessesOnly,
+                                     bookId: self.section?.bookId)
+                self.save()  // before the first card: a failure or relaunch keeps the break
+                try await self.advance()
+            }
+        }
+        await loadUngraded()
+    }
+
+    /// Answers the grader gave up on after he moved on; their cards stay out of the queue
+    /// until he grades them. The one on screen is graded there instead.
+    func loadUngraded() async {
+        guard let list = try? await client.needsGrade() else { return }
+        let here = snap?.submitted?.attemptId
+        update { $0.ungraded = list.filter { $0.attemptId != here } }
+    }
+
+    func gradeLater(_ attempt: Int, _ grade: String) async {
+        await run {
+            _ = try await self.client.grade(attempt, grade, client: [:])
+            self.update { $0.ungraded.removeAll { $0.attemptId == attempt } }
+            await Reminder.check(self.client)
+            if self.done { try await self.advance() }  // an Again queued a retry
+        }
+    }
+
+    /// A read section's break the server says isn't done: its words step is still to come.
+    var checking: Bool { snap?.book != nil && done && step?.breakWaiting == true }
+
+    /// The done screen's poll. A break asks again while the server says it is waiting; a
+    /// normal session once a grade he moved on from arrives (an Again queued a retry).
+    func poll() async {
+        await loadUngraded()
+        if snap?.book == nil { await settle() } else if checking { await next() }
+    }
+
+    /// Once a grade he moved on from arrives while the session is done, ask again: an
+    /// Again queued a retry.
+    func settle() async {
+        guard let waiting = snap?.gradesPending, !waiting.isEmpty else { return }
+        var settled: [Int] = []
+        for aid in waiting {
+            if let fb = try? await client.feedback(aid), fb.gradeStatus != "pending" { settled.append(aid) }
+        }
+        guard !settled.isEmpty else { return }
+        update { $0.gradesPending.removeAll { settled.contains($0) } }
+        await Reminder.check(client)
+        if done { await next() }
+    }
+
+    /// Move on: the grade, pending or not, applies on the server once it exists.
+    func next() async {
+        guard !busy else { return }  // a second tap while one is in flight
+        let answered = snap?.submitted != nil && step?.isGuess != true
+        await run { try await self.advance() }
+        // The server counts a review once he moves on from a graded answer.
+        if answered { await Reminder.check(client) }
+        await loadUngraded()  // a re-grade begun at session start may have failed since
+    }
+
+    private func advance() async throws {
+        guard let sid = snap?.sessionId else { return }
+        do {
+            let step = try await client.next(sid)
+            polling = nil
+            if mic == .starting || mic == .recording { _ = recorder.stop() }  // what he said was for the last card
+            mic = .idle
+            micNote = nil
+            // A guess has no grade to wait for.
+            let left = snap?.feedback?.final == nil && snap?.step?.isGuess != true ? snap?.submitted?.attemptId : nil
+            update {
+                if let left { $0.gradesPending.append(left) }
+                $0.step = step
+                let drafts = $0.drafts
+                $0.draft = step.cardId.flatMap { drafts[$0] } ?? ""
+                $0.answer = nil
+                $0.submitted = nil
+                $0.feedback = nil
+                $0.retellings = nil
+                $0.asked = nil
+                $0.reworded = nil
+                $0.tried = nil
+                if let bar = step.lessonBar { $0.lessonBar = bar }
+                if step.lessonBar == nil, step.isQuestion, $0.reviewStartMinutes == nil {
+                    $0.reviewStartMinutes = max(step.reviewMinutes, 1)
+                }
+            }
+            markRendered()
+        } catch APIError.needsGrade(let aid) {
+            let fb = try await client.feedback(aid)
+            update { $0.feedback = fb }
+            throw APIError.needsGrade(aid)
+        } catch APIError.status(404, let text) {
+            try await lost(sid, APIError.status(404, text))
+        }
+    }
+
+    /// A session call answered 404. When the server no longer has the session (a reset
+    /// database), drop it and go back to Today rather than retry forever; a break is offered
+    /// there again. Any other 404, say for a card, is an error to show.
+    private func lost(_ sid: Int, _ error: Error) async throws {
+        guard try await !client.sessionExists(sid) else { throw error }
+        polling = nil
+        snap = nil
+        save()
+        gone = true
+    }
+
+    func setDraft(_ text: String) {
+        micNote = nil
+        if timing["first_input_at"] == nil, !text.isEmpty { timing["first_input_at"] = monotonic() }
+        if let old = snap?.draft, text.count < old.count { timing["edits", default: 0] = (timing["edits"] as? Int ?? 0) + 1 }
+        update {
+            $0.draft = text
+            if let card = $0.step?.cardId {
+                $0.drafts[card] = text.isEmpty ? nil : text
+                if text.isEmpty { $0.spoken?[card] = nil }
+            }
+        }
+    }
+
+    func submit(_ answer: String) async {
+        guard !busy, let s = snap, let stepId = s.step?.stepId else { return }
+        let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        var client = timing
+        client["submitted_at"] = monotonic()
+        client["device"] = deviceModel
+        let heard = s.step?.cardId.flatMap { s.spoken?[$0] }
+        client["input_mode"] = s.step?.type == "mc" ? "tap" : heard.map { Self.stillSpoken(text, $0) } == true ? "whisper" : "keyboard"
+        client["events"] = events
+        await run {
+            do {
+                let out = try await self.client.submit(s.sessionId, step: stepId, answer: text, client: client)
+                self.update {
+                    $0.answer = text
+                    $0.submitted = out
+                    $0.retellings = nil  // after the grade, it explains the answer instead
+                    $0.asked = nil
+                    if let card = $0.step?.cardId {
+                        $0.drafts[card] = nil
+                        $0.spoken?[card] = nil
+                    }
+                }
+                if s.step?.isGuess != true { self.poll(out.attemptId) }
+            } catch APIError.answered(let aid) {
+                // Saved already; the first response was lost (timeout, relaunch). Show it.
+                let fb = try await self.client.feedback(aid)
+                self.update {
+                    $0.answer = fb.answer ?? text  // what was recorded, not what was resent
+                    $0.submitted = Submitted(attemptId: aid, reference: fb.reference, explanation: fb.explanation)
+                    $0.feedback = fb
+                    if let card = $0.step?.cardId { $0.drafts[card] = nil }
+                }
+                if fb.gradeStatus == "pending" { self.poll(aid) }
+            } catch APIError.status(409, _) {
+                // The question went back to the queue (an idle session after a server
+                // restart, or a late answer to a step the server took back): move on; its
+                // draft returns with it.
+                try await self.advance()
+            } catch APIError.status(404, let text) {
+                try await self.lost(s.sessionId, APIError.status(404, text))
+            }
+        }
+    }
+
+    /// Fetch the grade every second until it arrives, while this attempt is on screen.
+    private func poll(_ aid: Int) {
+        polling = aid
+        Task {
+            while polling == aid {
+                if await refresh(aid)?.gradeStatus != "pending", polling == aid { return }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// One poll: show the attempt's feedback unless he moved on or overrode it meanwhile.
+    @discardableResult
+    func refresh(_ aid: Int) async -> Feedback? {
+        let asked = overrides
+        guard let fb = try? await client.feedback(aid) else { return nil }
+        if asked == overrides, snap?.submitted?.attemptId == aid { update(animated: true) { $0.feedback = fb } }
+        return fb
+    }
+
+    func override(_ grade: String) async {
+        guard let aid = snap?.submitted?.attemptId else { return }
+        await run {
+            // Continue and the grade buttons are disabled while this is in flight, so the
+            // answer is for the card still on screen.
+            self.overrides += 1
+            let fb = try await self.client.grade(aid, grade, client: ["graded_at": monotonic()])
+            // The help already on the card (why, a card offered, slower takes) stays: it is
+            // about the question, not the grade.
+            self.update { $0.feedback = fb }  // not animated: run() sets busy right after
+        }
+    }
+
+    // MARK: - Speaking an answer
+
+    /// Tap to start recording, tap again to stop and send it to Whisper.
+    func toggleMic() async {
+        micNote = nil
+        switch mic {
+        case .idle:
+            error = nil
+            mic = .starting
+            do {
+                try await recorder.start()
+                // Ended (or moved on) while the permission prompt was up: stop at once.
+                guard mic == .starting else {
+                    _ = recorder.stop()
+                    return
+                }
+                mic = .recording
+            } catch {
+                if mic == .starting { mic = .idle }
+                self.error = error.localizedDescription
+            }
+        case .recording:
+            await transcribe(recorder.stop())
+        case .starting, .transcribing:
+            break
+        }
+    }
+
+    /// What Whisper heard goes after the text already in the box, where it stays editable.
+    /// On a failure the box keeps what it had.
+    func transcribe(_ wav: Data?) async {
+        guard let stepId = step?.stepId, let wav else {
+            mic = .idle
+            return
+        }
+        mic = .transcribing
+        error = nil
+        do {
+            let text = try await client.transcribe(stepId, wav: wav)
+            guard step?.stepId == stepId else { return }  // moved on meanwhile
+            mic = .idle
+            guard !text.isEmpty else {
+                micNote = "Didn't catch anything. Try again."
+                return
+            }
+            let draft = snap?.draft ?? ""
+            setDraft(draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n") ? draft + text : draft + " " + text)
+            update {
+                guard let card = $0.step?.cardId else { return }
+                $0.spoken = ($0.spoken ?? [:]).merging([card: text]) { "\($0) \($1)" }
+            }
+        } catch {
+            guard step?.stepId == stepId else { return }
+            mic = .idle
+            Logger(subsystem: "dev.kennedymindeman.learn", category: "mic")
+                .error("transcription failed: \(error.localizedDescription, privacy: .public)")
+            self.error = "Couldn't write that out. Try again, or type it."
+        }
+    }
+
+    /// An answer is spoken when at least half its words, counted with repeats, are words
+    /// Whisper heard.
+    static func stillSpoken(_ answer: String, _ heard: String) -> Bool {
+        func words(_ s: String) -> [Substring] { s.lowercased().split { !$0.isLetter && !$0.isNumber } }
+        var left = Dictionary(words(heard).map { ($0, 1) }, uniquingKeysWith: +)
+        let given = words(answer)
+        let matched = given.filter { w in
+            guard let n = left[w], n > 0 else { return false }
+            left[w] = n - 1
+            return true
+        }
+        return !given.isEmpty && matched.count * 2 >= given.count
+    }
+
+    // MARK: - I don't get this
+
+    /// The card's flag goes on the rewrite list on the server; grades and schedules stay.
+    /// A question says why (`reason`, one of the server's REASONS); "unknown" before he
+    /// answers comes back as a miss, shown like a graded answer.
+    func dontGetIt(_ reason: String? = nil) async {
+        let stepId = step?.stepId
+        failed = nil
+        await confusing(reason ?? "first", reason.map { ["reason": $0] } ?? [:]) { s, got in
+            if let missed = got.submitted {
+                s.answer = got.feedback?.answer ?? Self.dontKnow
+                s.submitted = missed
+                s.feedback = got.feedback
+                s.asked = nil
+                if let card = s.step?.cardId {
+                    s.drafts[card] = nil
+                    s.spoken?[card] = nil
+                }
+                s.draft = ""
+            }
+            s.reworded = got.sections.first { $0.kind == "rewrite" } ?? s.reworded
+            s.retellings = (s.retellings ?? []) + got.sections.filter { $0.kind != "rewrite" }
+            if let reason { s.tried = (s.tried ?? []) + [reason] }
+        }
+        // Failed, or (I don't know the answer) the miss recorded but its explanation failed.
+        if let reason, let stepId, step?.stepId == stepId, error != nil { failed = (stepId, reason) }
+    }
+
+    /// One tap: the card offered after "I don't get this" joins his reviews.
+    func addCard(_ r: Retelling) async {
+        guard r.added != true, let cid = r.confusionId, let idx = r.index else { return }
+        do {
+            try await client.addCard(cid, index: idx)
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        update(animated: true) {
+            $0.retellings = $0.retellings?.map {
+                var x = $0
+                if x.confusionId == cid, x.index == idx { x.added = true }
+                return x
+            }
+        }
+    }
+
+    /// "Closer, but still lost": a slower take built on version `i`, or on the last one built on it.
+    func deeper(_ i: Int) async {
+        guard let r = snap?.retellings?[safe: i] else { return }
+        await confusing("deeper \(i)", ["deeper": r.deeper?.last?.text ?? r.text]) { s, got in
+            let had = s.retellings?[i].deeper ?? []
+            s.retellings?[i].deeper = had + got.sections
+        }
+    }
+
+    /// "What's still unclear?": true once answered.
+    func ask(_ question: String) async -> Bool {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return false }
+        return await confusing("ask", ["question": q]) { $0.asked = ($0.asked ?? []) + $1.sections }
+    }
+
+    /// A reply that arrives after he moved on is dropped.
+    @discardableResult
+    private func confusing(_ key: String, _ body: [String: String],
+                           apply: @escaping (inout Snapshot, (sections: [Retelling], submitted: Submitted?, feedback: Feedback?)) -> Void) async -> Bool {
+        guard explaining == nil, let stepId = step?.stepId else { return false }
+        pending = (stepId, key)
+        error = nil
+        defer { if pending?.step == stepId { pending = nil } }
+        do {
+            let got = try await client.confusing(stepId, body)
+            // A recorded miss comes with its grade already given: fetched before it shows, so
+            // the card never reads "Checking your answer" first.
+            let fb = if let s = got.submitted { try? await client.feedback(s.attemptId) } else { Feedback?.none }
+            guard step?.stepId == stepId else { return false }
+            pending = nil  // before the animated update, which must be the last change this turn
+            if let e = got.error { error = e }
+            update(animated: true) { apply(&$0, (got.sections, got.submitted, fb)) }
+            if let s = got.submitted, fb == nil { poll(s.attemptId) }
+            return true
+        } catch {
+            if step?.stepId == stepId { self.error = error.localizedDescription }
+            return false
+        }
+    }
+
+    /// "This helped": the version is kept for a rewrite of the card to start from.
+    func helped(_ r: Retelling) async {
+        guard r.helped != true, let cid = r.confusionId, let idx = r.index else { return }
+        do {
+            try await client.helped(cid, index: idx)
+        } catch {
+            self.error = error.localizedDescription
+            return
+        }
+        func mark(_ list: [Retelling]?) -> [Retelling]? {
+            list?.map {
+                var x = $0
+                if x.confusionId == cid, x.index == idx { x.helped = true }
+                x.deeper = mark(x.deeper)
+                return x
+            }
+        }
+        update(animated: true) {
+            $0.retellings = mark($0.retellings)
+            $0.asked = mark($0.asked)
+            $0.reworded = mark($0.reworded.map { [$0] })?.first
+        }
+    }
+
+    func editCard(_ fields: [String: String]) async -> Bool {
+        guard let cid = snap?.step?.cardId else { return false }
+        var ok = false
+        await run {
+            try await self.client.editCard(cid, fields)
+            ok = true
+        }
+        return ok
+    }
+
+    /// Stop here. The server keeps any answered card; a shown card goes back in the queue.
+    func end() async {
+        if mic == .starting || mic == .recording { _ = recorder.stop() }
+        mic = .idle
+        if let sid = snap?.sessionId { try? await client.endSession(sid) }
+        polling = nil
+        snap = nil
+        save()
+    }
+
+    func scene(_ phase: ScenePhase) {
+        events.append(["at": monotonic(), "phase": phase == .active ? "foreground" : "background"])
+    }
+
+    private func markRendered() {
+        timing = ["rendered_at": monotonic()]
+        events = []
+    }
+
+    private func run(_ work: @escaping () async throws -> Void) async {
+        busy = true
+        error = nil
+        do { try await work() } catch { self.error = error.localizedDescription }
+        busy = false
+    }
+}

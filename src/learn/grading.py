@@ -1,0 +1,149 @@
+"""Two-stage grading: a pass/close/fail verdict (close is Hard, fail is Again), then
+Hard/Good/Easy for passes."""
+
+import json
+
+from fsrs import Rating
+
+from learn import llm
+
+PROMPT_VERSION = "grade-v3"
+
+RULES = """Rules:
+- An answer about a different concept fails, even if what it says is true. A vague or
+  generic answer that is true and on the question's topic is close, not a pass. Example:
+  Q "Why does reassigning math.sqrt affect other files?" A "because Python is dynamic" is
+  close: true and on topic, but it names no mechanism.
+- Extra correct material earns nothing. An answer that omits a required idea, or only
+  gestures at it, is close at best.
+- Extra wrong material counts against: a wrong claim about the same idea fails the answer.
+- For code, line-by-line narration ("it sets x, then loops...") scores below a purpose-level
+  answer ("it retries until the lock is free") and is close at best if the purpose is missing.
+- Paraphrase is fine: judge meaning, not wording. A unit is present when the answer states
+  its substance in other words, even plainly. Example: Q "Why does reassigning math.sqrt
+  change behavior in files you didn't edit?" unit "calls look up sqrt on the shared math
+  module object" is present in "The code and math is shared between files."
+- Only what the question asks for is required. Names, terms, examples and contrast cases in
+  the reference that the question doesn't ask about are not required."""
+
+STAGE1 = """You grade one free-recall answer.
+{rules}
+
+Question: {prompt}
+Reference answer: {answer}
+Required idea units:
+{units}
+Answer given: {given}
+
+First decide, for each required idea unit, whether the answer states it (present) or not
+(absent). Then give one verdict:
+pass: every required idea unit is present and there is no wrong claim about them.
+close: the answer addresses what the question asks and says something true and relevant
+  about it, but omits a required idea or only gestures at it.
+fail: a wrong claim about the idea, an answer about a different concept, a blank, or a
+  non-answer such as "I don't know".
+Unsure between pass and close: close. Unsure between close and fail: close.
+For close, the note starts with what the answer got right, then names the missing idea in
+one sentence.
+Reply with only a JSON object:
+{{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
+  "note": "one or two sentences for the learner: what was right and what was missing, what
+  was wrong, or why it passed"}}"""
+
+STAGE2 = """This answer already passed. Rate it Hard, Good, or Easy.
+Good is the default and should be most answers. Hard: correct but hesitant, partly
+garbled, or barely enough. Easy: complete, precise, and confident with nothing to fix.
+Question: {prompt}
+Reference answer: {answer}
+Answer given: {given}
+Reply with only a JSON object: {{"grade": "hard|good|easy", "reason": "one line"}}"""
+
+SAME_VALUE = """Does this answer mean the same value as the reference, for this question?
+Differences in wording, case, punctuation or format don't matter ("Zero", "zero." and "0" are
+the same); a different number, outcome or value does.
+Question: {prompt}
+Reference answer: {answer}
+Answer given: {given}
+Reply with only a JSON object: {{"same": true or false, "reason": "one line"}}"""
+
+NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
+reference states them, and mark those)"""
+
+STAGE2_GRADES = {"hard": Rating.Hard, "good": Rating.Good, "easy": Rating.Easy}
+
+
+def _norm(text):
+    return " ".join(text.casefold().strip().strip(".").split())
+
+
+def _credit(units, marks) -> tuple[int, int]:
+    """How many required units the answer states, out of how many. Only the required
+    units' marks count: found by their text, else the first ones, as the grader was asked
+    to list them. A card with no units counts the ideas the grader named."""
+    required = {_norm(u) for u in units}
+    mine = [m for m in marks if _norm(m["unit"]) in required] or marks[:len(units) or None]
+    return sum(m["present"] for m in mine), len(units) or len(marks)
+
+
+def grade(card, given: str) -> dict:
+    """Propose a grade for an answer to `card` (a cards row).
+
+    Returns {proposed: Rating|None, reason, idea_units, model, prompt_version}.
+    `proposed` is None when the grader failed, so a person must grade.
+    """
+    out = {"idea_units": None, "model": "rule", "prompt_version": PROMPT_VERSION}
+    given = given.strip()
+    if not given:
+        return out | {"proposed": Rating.Again, "reason": "No answer given."}
+    if card["kind"] == "mc":
+        # A correct choice is weaker evidence than recall, so it never counts as Good.
+        ok = given == card["answer"]
+        return out | {"proposed": Rating.Hard if ok else Rating.Again,
+                      "reason": "Correct choice." if ok else "Not the right option."}
+    if card["kind"] == "exact":
+        if _norm(given) == _norm(card["answer"]):
+            return out | {"proposed": Rating.Good, "reason": "Exact match."}
+        try:
+            r, model = llm.ask(SAME_VALUE.format(prompt=card["prompt"], answer=card["answer"],
+                                                 given=given))
+            if not isinstance(r["same"], bool):
+                raise TypeError("the grader's same is not true or false")
+        except Exception as e:  # a failed proposal should not end the session
+            return out | {"proposed": None, "reason": f"(no proposal: {e})"}
+        return out | {"model": model, "proposed": Rating.Good if r["same"] else Rating.Again,
+                      "reason": str(r.get("reason", ""))}
+    units = json.loads(card["idea_units"])
+    try:
+        r1, model = llm.ask(STAGE1.format(rules=RULES, prompt=card["prompt"], answer=card["answer"],
+                                   units="\n".join(f"- {u}" for u in units) or NO_UNITS,
+                                   given=given))
+        if not isinstance(r1["idea_units"], list):
+            raise TypeError("the grader's idea_units is not a list")
+        marks = r1["idea_units"]
+        # A malformed mark means the grader can't be trusted here: he grades it himself.
+        if not all(isinstance(m, dict) and isinstance(m.get("unit"), str)
+                   and isinstance(m.get("present"), bool) for m in marks):
+            raise ValueError("the grader returned a malformed idea-unit mark")
+        if units and not marks:
+            raise ValueError("the grader marked no idea unit")
+        out |= {"idea_units": marks, "model": model}
+        # Required means required: a pass with an absent unit is only close, whatever the
+        # model concluded. A near miss is Hard, so a roughly right answer isn't shown as
+        # wrong. An unknown verdict is a KeyError: no proposal.
+        complete = all(m["present"] for m in marks) and len(marks) >= len(units)
+        missed = {"pass": None if complete else Rating.Hard, "close": Rating.Hard,
+                  "fail": Rating.Again}[str(r1["verdict"]).strip().lower()]
+        reason = r1.get("note", "")
+    except Exception as e:  # a failed proposal should not end the session
+        return out | {"proposed": None, "reason": f"(no proposal: {e})"}
+    if missed:
+        got, of = _credit(units, marks)
+        if got:  # partial credit: the ideas he did state count, even though the card misses
+            reason = f"{got} of {of} ideas. {reason}"
+        return out | {"proposed": missed, "reason": reason}
+    try:
+        r2, _ = llm.ask(STAGE2.format(prompt=card["prompt"], answer=card["answer"], given=given))
+        proposed = STAGE2_GRADES.get(str(r2.get("grade", "")).strip().lower(), Rating.Good)
+    except Exception:
+        proposed = Rating.Good
+    return out | {"proposed": proposed, "reason": reason}
