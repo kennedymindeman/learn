@@ -404,9 +404,8 @@ function look(k){   // k: an index into hist, or null for the open card
   if (view === null) { live = cur; liveNote = $("note").textContent; }
   view = k; cur = k === null ? live : hist[k];
   draw();
-  if (k === null) {   // a grade that arrived while away is fetched again
+  if (k === null) {   // its grade, if it came while away, is drawn now; its poll kept running
     $("note").textContent = liveNote;
-    if (cur.attempt && !cur.fb && !cur.step.guess) poll(cur.attempt.attempt_id);
     return;
   }
   $("help").innerHTML = "";
@@ -519,13 +518,14 @@ function shown(a, text){   // the answer is in: show the reference, then wait fo
   $("note").textContent = "";
   if (!cur.step.guess) poll(a.attempt_id);
 }
-async function poll(aid){
-  while (cur?.attempt?.attempt_id === aid) {
+async function poll(aid){   // one loop per card: it keeps going while Back shows an earlier one
+  const c = cur;
+  while (c.attempt?.attempt_id === aid && (cur === c || live === c && view !== null)) {
     const fb = await get(`/attempts/${aid}`).catch(() => null);
-    if (cur?.attempt?.attempt_id !== aid) return;
+    if (c.attempt?.attempt_id !== aid) return;
     if (fb && fb.grade_status !== "pending") {
-      cur.fb = fb; cur.grade = fb.proposed;
-      drawQ(); drawHelp(); canGo();
+      c.fb = fb; c.grade = fb.proposed;
+      if (cur === c) { drawQ(); drawHelp(); canGo(); }
       return;
     }
     await new Promise(r => setTimeout(r, 400));
@@ -553,7 +553,7 @@ function drawHelp(){
   if (cur.wait) h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
   if (cur.err) h += `<p class="err" role="alert">${esc(cur.err)}</p>` +
     (cur.retry ? `<div class="row"><button type="button" class="act" id="retry">Try again</button></div>` : "");
-  if (cur.help.length && !cur.wait) h += `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?"></textarea>` +
+  if (cur.help.length && !cur.wait) h += `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?">${esc(cur.askDraft || "")}</textarea>` +
     `<div class="row"><button type="button" class="act" id="ask">Ask</button></div>`;
   if (!cur.wait && (q ? reasons.length : !cur.help.length)) h += cur.picking && q
     ? `<p class="kicker" style="margin-top:1rem">What's getting in the way?</p><div class="row">` +
@@ -564,7 +564,8 @@ function drawHelp(){
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
   on("dgt", () => { if (q) { cur.picking = true; drawHelp(); } else confuse({}, "Finding other ways to explain it"); });
   on("retry", () => cur.retry());
-  on("ask", () => { const t = $("askq").value.trim(); if (t) confuse({question: t}, "Answering your question"); });
+  on("ask", () => { const t = $("askq").value.trim(); if (t) { cur.askDraft = ""; confuse({question: t}, "Answering your question"); } });
+  if ($("askq")) $("askq").oninput = e => cur.askDraft = e.target.value;   // kept across redraws and Back
   $("help").querySelectorAll("[data-r]").forEach(b => b.onclick = () => confuse({reason: b.dataset.r},
     {unknown: "Explaining the answer", unclear: "Rewording the question", obvious: "Writing a case you could get wrong"}[b.dataset.r]));
   $("help").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {

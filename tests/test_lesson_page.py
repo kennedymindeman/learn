@@ -441,11 +441,13 @@ def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatc
         seen.append(card["id"])
         answered = conn.execute("SELECT count(*) FROM attempts").fetchone()[0]
         if state != "free" or answered < 2 or "looked" in seen:
-            if "looked" in seen and answered >= 4:
+            if "looked" in seen and answered >= 4:  # Finish works while looking back too
+                page.click("#back")
                 page.click("#finish")
                 return True
             return False
         seen.append("looked")
+        page.fill("#answer", "half typed")
         here, note = page.locator("#card").inner_text(), page.locator("#note").inner_text()
         logs = conn.execute("SELECT * FROM review_logs").fetchall()
         assert page.locator("#back").is_enabled() and page.locator("#finish").is_visible()
@@ -463,7 +465,8 @@ def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatc
             assert page.locator("#card").inner_text() == t
         page.click("#next")
         assert page.locator("#card").inner_text() == here
-        assert page.locator("#answer").is_editable()
+        assert page.locator("#answer").input_value() == "half typed"
+        page.fill("#answer", "")  # step_through answers it as usual
         assert page.locator("#note").inner_text() == note
         assert conn.execute("SELECT * FROM review_logs").fetchall() == logs
         return False
