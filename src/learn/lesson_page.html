@@ -123,6 +123,8 @@ const DATA = JSON.parse(document.getElementById("data").textContent);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// An <img> data URL: the browser runs no script inside an SVG shown this way.
+const figure = (svg, item) => svg ? `<img alt="Diagram for ${esc(item?.title || "this card")}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}">` : "";
 document.title = DATA.title || "Lesson";
 
 function md(s){             // ``` fences become code blocks, `x` inline code, blank lines paragraphs
@@ -281,9 +283,10 @@ function render(){
   $("title").textContent = sec.final ? "Check yourself" : (item?.title || "");
   $("meta").textContent = sec.final ? DATA.title : `${DATA.title} · Item ${sec.num} of ${nItems}`;
   const ex = sec.final ? null : item?.example;
-  const diagram = sec.final ? null : item?.diagram;
+  // A card's own diagram, else its item's; the final block shows only a card's own.
+  const diagram = s.diagram || (sec.final ? null : item?.diagram);
   $("main").classList.toggle("solo", !diagram);
-  $("fig").innerHTML = diagram ? `<img alt="Diagram for ${esc(item.title)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram)}">` : "";
+  $("fig").innerHTML = figure(diagram, item);
   $("figex").innerHTML = diagram && s.kind !== "setup" ? exampleCode(ex) : "";
   // Without a diagram the running example's code sits at the top of each of its item's cards.
   const exTop = !diagram && ex?.code && s.kind !== "setup" ? `<div class="ex">Running example${exampleCode(ex)}</div>` : "";
@@ -403,12 +406,13 @@ async function finish(){
 
 function draw(){
   closeFrom(0);
-  const s = cur.step, item = cur.data && ITEMS.get(cur.data.item_id), ex = item?.example, diagram = item?.diagram;
+  const s = cur.step, item = cur.data && ITEMS.get(cur.data.item_id), ex = item?.example;
+  const diagram = s.diagram;   // the session API picks it: the card's own, else its item's
   $("title").textContent = s.lesson_bar?.title || "Review";
   const left = s.review_minutes + s.lesson_minutes;
   $("meta").textContent = [item?.title, left && `about ${left} min left`].filter(Boolean).join(" · ");
   $("main").classList.toggle("solo", !diagram);
-  $("fig").innerHTML = diagram ? `<img alt="Diagram for ${esc(item.title)}" src="data:image/svg+xml;charset=utf-8,${encodeURIComponent(diagram)}">` : "";
+  $("fig").innerHTML = figure(diagram, item);
   $("figex").innerHTML = diagram && !cur.setup ? exampleCode(ex) : "";
   const exTop = !diagram && ex?.code && !cur.setup ? `<div class="ex">Running example${exampleCode(ex)}</div>` : "";
   $("card").innerHTML = exTop + (cur.setup ? setupHtml(ex, h => gloss(h, item)) : `<div id="q"></div><div id="help"></div>`);

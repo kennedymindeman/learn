@@ -363,6 +363,18 @@ def port_old_cards(srs_db: Path, dry_run: bool, conn=None) -> int:
     return len(cards)
 
 
+def attach_diagram(svg: Path, step: int | None, item: int | None, conn=None) -> int:
+    """Store a hand-drawn SVG on one lesson card (step) or on an item; returns the exit code."""
+    table, row_id = ("steps", step) if step is not None else ("items", item)
+    try:
+        store.set_diagram(conn or store.connect(), table, row_id, svg.read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError) as e:
+        print(f"learn attach-diagram: {e}", file=sys.stderr)
+        return 1
+    print(f"Diagram attached to {table[:-1]} {row_id}.")
+    return 0
+
+
 def check_backend(parser):
     """Refuse a mistyped LEARN_LLM up front, before any model call fails on it."""
     if (backend := os.environ.get("LEARN_LLM", "claude")) not in llm.BACKENDS:
@@ -410,7 +422,15 @@ def main(argv=None):
                        " unless --apply)")
     p.add_argument("plan", type=Path, help="a reviewed repair plan (JSON)")
     p.add_argument("--apply", action="store_true", help="back the DB up, then apply it")
+    p = sub.add_parser("attach-diagram", help="show a hand-drawn SVG beside one lesson card"
+                       " or every card of an item")
+    p.add_argument("svg", type=Path)
+    to = p.add_mutually_exclusive_group(required=True)
+    to.add_argument("--step", type=int, help="the card's step_id, from GET /lessons/{id}/page")
+    to.add_argument("--item", type=int, help="the item_id; a card's own diagram wins over it")
     args = parser.parse_args(argv)
+    if args.command == "attach-diagram":  # needs no model backend
+        sys.exit(attach_diagram(args.svg.expanduser(), args.step, args.item))
     check_backend(parser)
     if args.command == "lesson":
         if not args.target and args.continue_from is None:

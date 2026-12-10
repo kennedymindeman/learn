@@ -89,7 +89,8 @@ def lesson_page(conn, lesson_id):
                                 (lesson_id,)).fetchone()[0]
     if "items" not in out:  # a lesson from before items had a running example and glossary
         out["items"] = [{"item_id": r["id"], "title": r["title"], "kind": r["kind"]}
-                        for r in conn.execute("SELECT id, title, kind FROM items"
+                        | ({"diagram": r["diagram"]} if r["diagram"] else {})
+                        for r in conn.execute("SELECT id, title, kind, diagram FROM items"
                                               " WHERE lesson_id = ? ORDER BY idx", (lesson_id,))]
     out["steps"] = []
     for r in conn.execute("SELECT s.*, c.prompt, c.kind AS type, c.options, c.answer,"
@@ -100,6 +101,8 @@ def lesson_page(conn, lesson_id):
             continue
         step = {"step_id": r["id"], "item_id": r["item_id"], "final_block": bool(r["final_block"]),
                 "kind": r["kind"], "body": r["body"]}
+        if r["diagram"]:  # this card's own diagram, shown over its item's
+            step["diagram"] = r["diagram"]
         if r["kind"] == "question":
             step |= {k: r[k] for k in ("prompt", "type", "answer", "explanation",
                                        "source_url", "source_span")}

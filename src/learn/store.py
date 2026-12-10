@@ -1,13 +1,13 @@
 """SQLite storage for cards, lessons, sessions, attempts and reviews, scheduled with py-fsrs."""
 
-import json
 import contextlib
+import json
 import os
 import sqlite3
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
-
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fsrs import Card, Rating, Scheduler
@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS items (
     idx INTEGER NOT NULL,
     title TEXT NOT NULL,
     kind TEXT NOT NULL,
-    completed_at TEXT
+    completed_at TEXT,
+    diagram TEXT                            -- SVG shown beside the item's cards
 );
 CREATE TABLE IF NOT EXISTS pieces (       -- a lesson's essential pieces (its intrinsic load)
     lesson_id INTEGER NOT NULL REFERENCES lessons (id),
@@ -116,6 +117,7 @@ CREATE TABLE IF NOT EXISTS steps (
     card_id INTEGER REFERENCES cards (id),
     item_id INTEGER REFERENCES items (id),
     final_block INTEGER NOT NULL DEFAULT 0,
+    diagram TEXT,                           -- SVG for this card, over its item's
     retry INTEGER NOT NULL DEFAULT 0,
     queued_at_serial INTEGER,               -- retries wait until RETRY_GAP more steps served
     served_at TEXT,
@@ -274,6 +276,10 @@ INSERT OR IGNORE INTO settings VALUES ('budget_start', date('now'));
 """
 
 
+# Columns added after their table, as (table, column): connect() adds them to older databases.
+ADDED_COLUMNS = [("rewrite_flags", "reason"), ("items", "diagram"), ("steps", "diagram")]
+
+
 def db_path() -> Path:
     return Path(os.environ.get("LEARN_DB", "~/.local/share/learn/learn.db")).expanduser()
 
@@ -295,11 +301,12 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")  # Litestream backs the DB up from its WAL
         conn.executescript(SCHEMA)
-        if "reason" not in {r[1] for r in conn.execute("PRAGMA table_info(rewrite_flags)")}:
-            try:  # a database from before the column
-                conn.execute("ALTER TABLE rewrite_flags ADD COLUMN reason TEXT")
-            except sqlite3.OperationalError:  # another connection added it first
-                pass
+        for table, column in ADDED_COLUMNS:
+            if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                try:  # a database from before the column
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+                except sqlite3.OperationalError:  # another connection added it first
+                    pass
     except BaseException:
         conn.close()
         raise
@@ -308,6 +315,23 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def set_diagram(conn, table: str, row_id: int, svg: str) -> None:
+    """Attach an SVG diagram to a step (one card) or an item (all its cards)."""
+    if table not in ("steps", "items"):
+        raise ValueError(f"no diagrams on {table}")
+    try:
+        root = ElementTree.fromstring(svg)
+    except ElementTree.ParseError as e:
+        raise ValueError(f"not an SVG file: {e}") from None
+    if root.tag != "{http://www.w3.org/2000/svg}svg":  # browsers show nothing for any other
+        raise ValueError(f'not an SVG file: its root is <{root.tag}>, not <svg'
+                         f' xmlns="http://www.w3.org/2000/svg">')
+    with conn:
+        if not conn.execute(f"UPDATE {table} SET diagram = ? WHERE id = ?",
+                            (svg, row_id)).rowcount:
+            raise KeyError(f"no {table[:-1]} {row_id}")
 
 
 def set_timezone(conn, name: str) -> None:

@@ -34,6 +34,8 @@ On the page you type an answer (or pick an option) and press Check answer. The r
 
 Finish on the page, or Ctrl-C in the terminal, ends the session; whatever was left open is picked up next time. The command serves the page from a server of its own on 127.0.0.1 and a free port, stopped when the session ends; it never uses a running `learn serve`. That server answers only requests carrying a random token made for the session: the URL the command opens has it, and the page sends it with every request, so other web pages and other local programs can't use the server.
 
+A card shows its own diagram beside it when it has one, else its item's. To attach a hand-drawn SVG, run `learn attach-diagram FILE.svg --step STEP_ID` for one card or `--item ITEM_ID` for every card of an item; the ids are in `GET /lessons/{id}/page`'s JSON. Attaching again replaces the diagram. The final "Check yourself" block shows only a card's own diagram.
+
 ## Serving the API
 
 `learn serve` (port 8765 unless you pass `--port`) serves the JSON API on localhost with no auth. To reach it from a phone, put it behind a reverse proxy on a private network and pass that hostname with `--allow-host NAME`. Run it under launchd or systemd to keep it up.

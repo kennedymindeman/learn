@@ -7,9 +7,9 @@ The CLI and the HTTP API both drive sessions through these functions.
 
 import json
 import math
-from datetime import date, datetime, time, timedelta, timezone
 import statistics
 import threading
+from datetime import date, datetime, time, timedelta, timezone
 
 from fsrs import Card, Rating, Scheduler
 
@@ -588,6 +588,8 @@ def next_step(conn, sid: int) -> dict | None:
                 return None
     step = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
     out = {"session_id": sid, "step_id": step["id"], "kind": step["kind"]} | estimate(conn)
+    if diagram := step_diagram(conn, step):
+        out["diagram"] = diagram
     if step["kind"] == "guesses":  # a section break's guesses, beside their answers
         return out | {"guesses": json.loads(step["body"])}
     if step["kind"] != "question":
@@ -603,6 +605,26 @@ def next_step(conn, sid: int) -> dict | None:
     return out | q | {
         "lesson": step["lesson_id"] is not None, "final_block": bool(step["final_block"]),
         "retry": bool(step["retry"]), "guess": guess is not None or reading.is_guess(conn, step)}
+
+
+def step_diagram(conn, step) -> str | None:
+    """The SVG shown beside a served step: its own; for a card asked again (a retry or a
+    review), its lesson step's; else its item's, except in a lesson's final block."""
+    if step["diagram"]:
+        return step["diagram"]
+    item_id, final = step["item_id"], step["final_block"]
+    if step["card_id"]:  # a retry or review takes its lesson step's diagram and block
+        row = conn.execute("SELECT diagram, final_block FROM steps WHERE card_id = ? AND"
+                           " lesson_id IS NOT NULL ORDER BY diagram IS NULL, pos LIMIT 1",
+                           (step["card_id"],)).fetchone()
+        if row and row["diagram"]:
+            return row["diagram"]
+        final = final or (row and row["final_block"])
+        item_id = item_id or store.get_card(conn, step["card_id"])["item_id"]
+    if final or not item_id:
+        return None
+    row = conn.execute("SELECT diagram FROM items WHERE id = ?", (item_id,)).fetchone()
+    return row and row[0]
 
 
 def submit(conn, sid: int, step_id: int, answer: str, client: dict | None = None) -> dict:
@@ -910,7 +932,7 @@ def _view(conn, att) -> dict:
         guess = {"answer": None}
     log = att["review_log_id"] and conn.execute(
         "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
-    name = lambda r: r is not None and Rating(r).name.lower() or None  # noqa: E731
+    name = lambda r: r is not None and Rating(r).name.lower() or None
     return {
         "attempt_id": att["id"],
         "grade_status": att["grade_status"],

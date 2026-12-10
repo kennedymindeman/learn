@@ -196,6 +196,90 @@ def test_a_clicked_term_stays_pinned_until_clicked_away(lesson):
         browser.close()
 
 
+STEP_DIAGRAM = DIAGRAM.replace(">f<", ">step-only<")
+
+
+def test_a_card_shows_its_own_diagram_over_its_items(lesson, conn, tmp_path):
+    """Item 0 has a diagram on every card; one card of item 1, which has none, gets its own."""
+    base, lesson_id, data = lesson
+    items = [it["item_id"] for it in data["items"]]
+    first0, first1 = (next(s["step_id"] for s in data["steps"] if s["item_id"] == i
+                           and s["kind"] == "explain") for i in items[:2])
+    svg = tmp_path / "own.svg"
+    svg.write_text(STEP_DIAGRAM)
+    with pytest.raises(SystemExit) as done:
+        cli.main(["attach-diagram", str(svg), "--step", str(first0)])
+    assert done.value.code == 0
+    assert cli.attach_diagram(svg, first1, None, conn) == 0
+    figs = {}
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 1280, "height": 900})
+        page.goto(f"{base}/lessons/{lesson_id}/page")
+        while True:
+            img = page.locator("#fig img")
+            src = img.get_attribute("src") if img.count() else ""
+            figs.setdefault(page.locator("#meta").inner_text(), []).append(
+                "step-only" if "step-only" in src else "item" if src else None)
+            if page.locator(".reveal").count():
+                page.click(".reveal")
+            if page.locator(".opts button").count():
+                page.click(".opts button >> nth=0")
+            if page.locator("#next").is_disabled():
+                break
+            page.click("#next")
+        browser.close()
+    by_item = list(figs.values())
+    # Item 0: its own diagram on one card, the item's on the rest. Item 1: its own diagram
+    # on one card, none on the rest.
+    assert by_item[0].count("step-only") == 1 and by_item[0].count("item") == len(by_item[0]) - 1
+    assert by_item[1].count("step-only") == 1 and "item" not in by_item[1]
+
+
+def test_attach_diagram_stores_svg_on_a_step_or_an_item(conn, fake, tmp_path, capsys):
+    lesson_id = lessons.create(conn, "monkey patching")
+    item = conn.execute("SELECT id FROM items WHERE lesson_id = ? ORDER BY idx", (lesson_id,)
+                        ).fetchone()[0]
+    step = conn.execute("SELECT id FROM steps WHERE lesson_id = ? ORDER BY pos DESC",
+                        (lesson_id,)).fetchone()[0]
+    svg = tmp_path / "d.svg"
+    svg.write_text(DIAGRAM)
+    assert cli.attach_diagram(svg, None, item, conn) == 0
+    assert cli.attach_diagram(svg, step, None, conn) == 0
+    out = api.lesson_page(conn, lesson_id)
+    assert [it.get("diagram") for it in out["items"]][:2] == [DIAGRAM, None]
+    assert [s["step_id"] for s in out["steps"] if "diagram" in s] == [step]
+    assert next(s for s in out["steps"] if s["step_id"] == step)["diagram"] == DIAGRAM
+
+    bad = tmp_path / "bad.svg"
+    for text, error in [("<html><body/></html>", "root is <html>"), ("not xml", "not an SVG"),
+                        ("<svg><rect/></svg>", "root is <svg>"),  # no xmlns: never renders
+                        (DIAGRAM, "no step 9999")]:
+        bad.write_text(text)
+        capsys.readouterr()
+        assert cli.attach_diagram(bad, 9999, None, conn) == 1
+        assert error in capsys.readouterr().err
+    assert cli.attach_diagram(tmp_path / "missing.svg", None, item, conn) == 1
+
+
+def test_an_old_database_gains_the_diagram_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL,"
+                " idx INTEGER NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,"
+                " completed_at TEXT)")
+    old.execute("CREATE TABLE steps (id INTEGER PRIMARY KEY, lesson_id INTEGER,"
+                " session_id INTEGER, pos INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL)")
+    old.execute("INSERT INTO items VALUES (1, 1, 0, 'x', 'code', NULL)")
+    old.commit()
+    old.close()
+    conn = store.connect(path)
+    assert tuple(conn.execute("SELECT * FROM items").fetchone()) == (1, 1, 0, "x", "code",
+                                                                     None, None)
+    assert "diagram" in {r[1] for r in conn.execute("PRAGMA table_info(steps)")}
+
+
 # ---------- `learn lesson` and `learn review` run their session on the page ----------
 
 STATE = """() => {
@@ -282,6 +366,15 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     seen = set()
 
     def on_card(page, card, state):
+        if not seen:  # every free question gets its own diagram, shown again on its retry
+            for (step_id,) in conn.execute("SELECT s.id FROM steps s JOIN cards c ON c.id ="
+                                           " s.card_id WHERE s.lesson_id = 1 AND c.kind = 'free'"
+                                           " AND s.diagram IS NULL").fetchall():
+                store.set_diagram(conn, "steps", step_id, DIAGRAM)
+            seen.add("diagrams")
+        if card["retry"] and card["kind"] == "free":
+            assert page.locator("#fig img").count() == 1
+            seen.add("retry diagram")
         if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
             seen.add("guess")  # not graded: the right option, then on
             # `learn lesson` shows the first guess's why line too, not only the read-through (#49)
@@ -325,7 +418,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     url = in_browser(monkeypatch, ["lesson", "monkey patching"], (1280, 900),
                      lambda page: step_through(page, conn, on_card))
     assert "/lessons/1/page?session=" in url and stopped(url)
-    assert seen == {"guess", "explain", "wrong", "unknown"}
+    assert seen == {"diagrams", "retry diagram", "guess", "explain", "wrong", "unknown"}
     modes = [r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")]
     assert modes == ["explain", "deeper", "ask", "unclear", "unknown", "obvious"]
     assert conn.execute("SELECT count(*) FROM helped").fetchone()[0] == 1
