@@ -612,15 +612,16 @@ def step_diagram(conn, step) -> str | None:
     review), its lesson step's; else its item's, except in a lesson's final block."""
     if step["diagram"]:
         return step["diagram"]
-    item_id = step["item_id"]
-    if step["card_id"]:
-        row = conn.execute("SELECT diagram FROM steps WHERE card_id = ? AND lesson_id IS NOT"
-                           " NULL AND diagram IS NOT NULL ORDER BY pos LIMIT 1",
+    item_id, final = step["item_id"], step["final_block"]
+    if step["card_id"]:  # a retry or review takes its lesson step's diagram and block
+        row = conn.execute("SELECT diagram, final_block FROM steps WHERE card_id = ? AND"
+                           " lesson_id IS NOT NULL ORDER BY diagram IS NULL, pos LIMIT 1",
                            (step["card_id"],)).fetchone()
-        if row:
-            return row[0]
+        if row and row["diagram"]:
+            return row["diagram"]
+        final = final or (row and row["final_block"])
         item_id = item_id or store.get_card(conn, step["card_id"])["item_id"]
-    if step["final_block"] or not item_id:
+    if final or not item_id:
         return None
     row = conn.execute("SELECT diagram FROM items WHERE id = ?", (item_id,)).fetchone()
     return row and row[0]

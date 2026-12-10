@@ -1052,3 +1052,10 @@ def test_a_served_step_carries_its_cards_diagram_else_its_items(conn, fake):
     assert {d for item, final, d in others if item and not final} == {"item"}
     assert {d for item, final, d in others if final or not item} == {None}
     assert any(final for _, final, _ in others)
+    # A final-block card asked again (a retry has no final_block of its own) stays bare.
+    final = conn.execute("SELECT card_id, item_id FROM steps WHERE lesson_id = ? AND"
+                         " final_block = 1 AND id != ?", (lesson_id, miss["id"])).fetchone()
+    store.set_diagram(conn, "items", final["item_id"], SVG.format("item"))
+    retry = conn.execute("INSERT INTO steps (kind, card_id, item_id, retry) VALUES"
+                         " ('question', ?, ?, 1) RETURNING *", tuple(final)).fetchone()
+    assert session.step_diagram(conn, retry) is None
