@@ -113,6 +113,7 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   <nav class="steps">
     <button class="go" id="back">Back</button>
     <div class="dots" id="dots" aria-hidden="true"></div>
+    <button class="go" id="finish" hidden>Finish</button>
     <button class="go primary" id="next">Next</button>
   </nav></div>
 </main>
@@ -351,6 +352,8 @@ const REASONS = {unknown: "I don't know the answer", unclear: "The question is u
 const now = () => performance.now() / 1000;
 const setupDone = new Set();
 let sid = DATA.session, cur = null;   // cur: the card on screen and what has happened on it
+// The cards done; while looking back at hist[view], the open card and its note.
+let hist = [], live = null, view = null, liveNote = "";
 
 async function call(method, path, body){
   // Every POST carries JSON, even an empty one: the server refuses any other type.
@@ -372,7 +375,7 @@ function fail(e){ $("note").textContent = e.message || String(e); }
 
 async function advance(){
   if (cur?.setup) { cur.setup = false; return draw(); }   // the example first, then its step
-  $("next").disabled = true;
+  $("next").disabled = $("back").disabled = true;
   const prev = cur?.attempt && !cur.step.guess ? cur : null;
   try {
     if (prev) await post(`/attempts/${prev.attempt.attempt_id}/grade`, {
@@ -384,24 +387,44 @@ async function advance(){
       await post(`/sessions/${sid}/end`);
       return stop("Nothing more to do right now.");
     }
+    if (cur) hist.push(cur);   // Back shows it again, read-only
     cur = {step, data: BYSTEP.get(step.step_id), shown: now(), tried: new Set(), help: []};
     const item = cur.data && ITEMS.get(cur.data.item_id);
     if (item?.example?.setup && !setupDone.has(item.item_id)) { setupDone.add(item.item_id); cur.setup = true; }
     draw();
-  } catch (e) { fail(e); $("next").disabled = false; }
+  } catch (e) { fail(e); $("next").disabled = false; $("back").disabled = !hist.length; }
 }
 const told = fb => fb.graduated ? `Into your reviews; first review ${fb.next_review.slice(0, 10)}.`
   : fb.final === "again" ? "That one comes back later in this session."
   : fb.next_review ? `Next review ${fb.next_review.slice(0, 10)}.` : "";
 
+// Back steps through the cards already done in this session, read-only: their answers and
+// grades stay as they were. Next walks forward again, then returns to the open card.
+function look(k){   // k: an index into hist, or null for the open card
+  if (view === null) { live = cur; liveNote = $("note").textContent; }
+  view = k; cur = k === null ? live : hist[k];
+  draw();
+  if (k === null) {   // its grade, if it came while away, is drawn now; its poll kept running
+    $("note").textContent = liveNote;
+    return;
+  }
+  $("help").innerHTML = "";
+  $("card").querySelectorAll("button, textarea").forEach(b => b.disabled = true);
+  $("card").querySelectorAll(".grade .hint").forEach(e => e.remove());
+  $("note").textContent = "Looking back. Next returns to where you were.";
+  $("back").disabled = k === 0;
+  $("next").disabled = false;
+}
+
 async function finish(){
-  $("back").disabled = $("next").disabled = true;
+  if (view !== null) look(null);
+  $("back").disabled = $("next").disabled = $("finish").disabled = true;
   try {
     if (cur?.attempt && cur.grade && cur.grade !== cur.fb?.proposed)
       await post(`/attempts/${cur.attempt.attempt_id}/grade`, {grade: cur.grade});
     await post(`/sessions/${sid}/end`);   // what is left open is picked up next time
     stop("Session ended.");
-  } catch (e) { fail(e); $("back").disabled = false; }
+  } catch (e) { fail(e); $("finish").disabled = false; canGo(); }
 }
 
 function draw(){
@@ -421,7 +444,10 @@ function draw(){
   $("answer")?.focus();
 }
 function canGo(){
+  if (view !== null) return;   // look() set the buttons
   const fb = cur.fb;
+  // Not while a request for this card is out: its answer would land on the wrong card.
+  $("back").disabled = !hist.length || !!cur.busy || !!cur.wait;
   $("next").disabled = !(cur.setup || cur.step.kind !== "question" ||
     cur.attempt && (cur.step.guess || fb && fb.grade_status !== "pending" && cur.grade));
 }
@@ -472,7 +498,7 @@ function gradeHtml(){
 async function submit(text){
   if (!text.trim() || cur.busy) return;
   const step = cur.step;
-  cur.busy = true; $("q").querySelectorAll("button").forEach(b => b.disabled = true);
+  cur.busy = true; canGo(); $("q").querySelectorAll("button").forEach(b => b.disabled = true);
   if ($("answer")) $("answer").readOnly = true;
   try {
     let a;
@@ -492,13 +518,14 @@ function shown(a, text){   // the answer is in: show the reference, then wait fo
   $("note").textContent = "";
   if (!cur.step.guess) poll(a.attempt_id);
 }
-async function poll(aid){
-  while (cur?.attempt?.attempt_id === aid) {
+async function poll(aid){   // one loop per card: it keeps going while Back shows an earlier one
+  const c = cur;
+  while (c.attempt?.attempt_id === aid && (cur === c || live === c && view !== null)) {
     const fb = await get(`/attempts/${aid}`).catch(() => null);
-    if (cur?.attempt?.attempt_id !== aid) return;
+    if (c.attempt?.attempt_id !== aid) return;
     if (fb && fb.grade_status !== "pending") {
-      cur.fb = fb; cur.grade = fb.proposed;
-      drawQ(); drawHelp(); canGo();
+      c.fb = fb; c.grade = fb.proposed;
+      if (cur === c) { drawQ(); drawHelp(); canGo(); }
       return;
     }
     await new Promise(r => setTimeout(r, 400));
@@ -526,7 +553,7 @@ function drawHelp(){
   if (cur.wait) h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
   if (cur.err) h += `<p class="err" role="alert">${esc(cur.err)}</p>` +
     (cur.retry ? `<div class="row"><button type="button" class="act" id="retry">Try again</button></div>` : "");
-  if (cur.help.length && !cur.wait) h += `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?"></textarea>` +
+  if (cur.help.length && !cur.wait) h += `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?">${esc(cur.askDraft || "")}</textarea>` +
     `<div class="row"><button type="button" class="act" id="ask">Ask</button></div>`;
   if (!cur.wait && (q ? reasons.length : !cur.help.length)) h += cur.picking && q
     ? `<p class="kicker" style="margin-top:1rem">What's getting in the way?</p><div class="row">` +
@@ -537,7 +564,8 @@ function drawHelp(){
   const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
   on("dgt", () => { if (q) { cur.picking = true; drawHelp(); } else confuse({}, "Finding other ways to explain it"); });
   on("retry", () => cur.retry());
-  on("ask", () => { const t = $("askq").value.trim(); if (t) confuse({question: t}, "Answering your question"); });
+  on("ask", () => { const t = $("askq").value.trim(); if (t) { cur.askDraft = ""; confuse({question: t}, "Answering your question"); } });
+  if ($("askq")) $("askq").oninput = e => cur.askDraft = e.target.value;   // kept across redraws and Back
   $("help").querySelectorAll("[data-r]").forEach(b => b.onclick = () => confuse({reason: b.dataset.r},
     {unknown: "Explaining the answer", unclear: "Rewording the question", obvious: "Writing a case you could get wrong"}[b.dataset.r]));
   $("help").querySelectorAll("[data-act]").forEach(b => b.onclick = async () => {
@@ -555,7 +583,7 @@ function drawHelp(){
 async function confuse(body, wait){
   const step = cur.step;
   Object.assign(cur, {wait, err: null, retry: null, picking: false});
-  drawHelp();
+  drawHelp(); canGo();
   try {
     const out = await post(`/steps/${step.step_id}/confusing`, body);
     if (cur?.step !== step) return;
@@ -572,9 +600,11 @@ async function confuse(body, wait){
 }
 
 if (RUN) {
-  $("back").textContent = "Finish";
-  $("back").onclick = finish;
-  $("next").onclick = advance;
+  $("finish").hidden = false;
+  $("finish").onclick = finish;
+  $("back").disabled = true;
+  $("back").onclick = () => look((view ?? hist.length) - 1);
+  $("next").onclick = () => view === null ? advance() : look(view + 1 < hist.length ? view + 1 : null);
   advance();
 } else {
   const m = location.hash.match(/step=(\d+)/); i = m ? Math.min(+m[1], Math.max(steps.length - 1, 0)) : 0;
