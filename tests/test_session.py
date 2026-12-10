@@ -1020,3 +1020,35 @@ def test_concurrent_moves_from_a_reading_card_serve_one_card(conn, fake, monkeyp
         t.join()
     assert len(set(out)) == 1  # all three got the same next card; none was skipped
     assert session._serial(conn, sid) == 2
+
+
+SVG = '<svg xmlns="http://www.w3.org/2000/svg"><text>{}</text></svg>'
+
+
+def test_a_served_step_carries_its_cards_diagram_else_its_items(conn, fake):
+    """A card's own diagram on its first showing and its retry; its item's otherwise, but
+    not in the final block; nothing for an item without one."""
+    lesson_id = lessons.create(conn, "monkey patching")
+    miss = conn.execute("SELECT s.id, s.item_id FROM steps s JOIN cards c ON c.id = s.card_id"
+                        " WHERE s.lesson_id = ? AND c.prompt = ?", (lesson_id, MISS)).fetchone()
+    store.set_diagram(conn, "steps", miss["id"], SVG.format("own"))
+    store.set_diagram(conn, "items", miss["item_id"], SVG.format("item"))
+    names = {SVG.format("own"): "own", SVG.format("item"): "item", None: None}
+    sid, missed, seen = session.start(conn), False, []
+    while step := session.next_step(conn, sid):
+        row = conn.execute("SELECT * FROM steps WHERE id = ?", (step["step_id"],)).fetchone()
+        seen.append((row["card_id"] == conn.execute("SELECT card_id FROM steps WHERE id = ?",
+                                                    (miss["id"],)).fetchone()[0],
+                     row["item_id"] == miss["item_id"], bool(row["final_block"]),
+                     names.get(step.get("diagram"))))
+        if step["kind"] == "question":
+            card = store.get_card(conn, step["card_id"])
+            wrong = card["prompt"] == MISS and not missed
+            missed |= wrong
+            session.submit(conn, sid, step["step_id"], "wrong" if wrong else right(card))
+            session.drain()
+    assert [d for own, _, _, d in seen if own] == ["own", "own"]  # first showing and retry
+    others = [(item, final, d) for own, item, final, d in seen if not own]
+    assert {d for item, final, d in others if item and not final} == {"item"}
+    assert {d for item, final, d in others if final or not item} == {None}
+    assert any(final for _, final, _ in others)

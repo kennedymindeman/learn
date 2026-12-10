@@ -325,8 +325,9 @@ def set_diagram(conn, table: str, row_id: int, svg: str) -> None:
         root = ElementTree.fromstring(svg)
     except ElementTree.ParseError as e:
         raise ValueError(f"not an SVG file: {e}") from None
-    if root.tag.rpartition("}")[2] != "svg":
-        raise ValueError(f"not an SVG file: its root is <{root.tag}>")
+    if root.tag != "{http://www.w3.org/2000/svg}svg":  # browsers show nothing for any other
+        raise ValueError(f'not an SVG file: its root is <{root.tag}>, not <svg'
+                         f' xmlns="http://www.w3.org/2000/svg">')
     with conn:
         if not conn.execute(f"UPDATE {table} SET diagram = ? WHERE id = ?",
                             (svg, row_id)).rowcount:

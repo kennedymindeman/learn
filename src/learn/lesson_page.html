@@ -407,7 +407,7 @@ async function finish(){
 function draw(){
   closeFrom(0);
   const s = cur.step, item = cur.data && ITEMS.get(cur.data.item_id), ex = item?.example;
-  const diagram = cur.data?.diagram || item?.diagram;
+  const diagram = s.diagram;   // the session API picks it: the card's own, else its item's
   $("title").textContent = s.lesson_bar?.title || "Review";
   const left = s.review_minutes + s.lesson_minutes;
   $("meta").textContent = [item?.title, left && `about ${left} min left`].filter(Boolean).join(" · ");

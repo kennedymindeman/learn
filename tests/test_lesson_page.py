@@ -253,6 +253,7 @@ def test_attach_diagram_stores_svg_on_a_step_or_an_item(conn, fake, tmp_path, ca
 
     bad = tmp_path / "bad.svg"
     for text, error in [("<html><body/></html>", "root is <html>"), ("not xml", "not an SVG"),
+                        ("<svg><rect/></svg>", "root is <svg>"),  # no xmlns: never renders
                         (DIAGRAM, "no step 9999")]:
         bad.write_text(text)
         capsys.readouterr()
@@ -365,6 +366,15 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     seen = set()
 
     def on_card(page, card, state):
+        if not seen:  # every free question gets its own diagram, shown again on its retry
+            for (step_id,) in conn.execute("SELECT s.id FROM steps s JOIN cards c ON c.id ="
+                                           " s.card_id WHERE s.lesson_id = 1 AND c.kind = 'free'"
+                                           " AND s.diagram IS NULL").fetchall():
+                store.set_diagram(conn, "steps", step_id, DIAGRAM)
+            seen.add("diagrams")
+        if card["retry"] and card["kind"] == "free":
+            assert page.locator("#fig img").count() == 1
+            seen.add("retry diagram")
         if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
             seen.add("guess")  # not graded: the right option, then on
             # `learn lesson` shows the first guess's why line too, not only the read-through (#49)
@@ -408,7 +418,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     url = in_browser(monkeypatch, ["lesson", "monkey patching"], (1280, 900),
                      lambda page: step_through(page, conn, on_card))
     assert "/lessons/1/page?session=" in url and stopped(url)
-    assert seen == {"guess", "explain", "wrong", "unknown"}
+    assert seen == {"diagrams", "retry diagram", "guess", "explain", "wrong", "unknown"}
     modes = [r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")]
     assert modes == ["explain", "deeper", "ask", "unclear", "unknown", "obvious"]
     assert conn.execute("SELECT count(*) FROM helped").fetchone()[0] == 1
