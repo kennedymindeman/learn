@@ -113,6 +113,7 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   <nav class="steps">
     <button class="go" id="back">Back</button>
     <div class="dots" id="dots" aria-hidden="true"></div>
+    <button class="go" id="finish" hidden>Finish</button>
     <button class="go primary" id="next">Next</button>
   </nav></div>
 </main>
@@ -351,6 +352,8 @@ const REASONS = {unknown: "I don't know the answer", unclear: "The question is u
 const now = () => performance.now() / 1000;
 const setupDone = new Set();
 let sid = DATA.session, cur = null;   // cur: the card on screen and what has happened on it
+// The cards done; while looking back at hist[view], the open card and its note.
+let hist = [], live = null, view = null, liveNote = "";
 
 async function call(method, path, body){
   // Every POST carries JSON, even an empty one: the server refuses any other type.
@@ -372,7 +375,7 @@ function fail(e){ $("note").textContent = e.message || String(e); }
 
 async function advance(){
   if (cur?.setup) { cur.setup = false; return draw(); }   // the example first, then its step
-  $("next").disabled = true;
+  $("next").disabled = $("back").disabled = true;
   const prev = cur?.attempt && !cur.step.guess ? cur : null;
   try {
     if (prev) await post(`/attempts/${prev.attempt.attempt_id}/grade`, {
@@ -384,24 +387,45 @@ async function advance(){
       await post(`/sessions/${sid}/end`);
       return stop("Nothing more to do right now.");
     }
+    if (cur) hist.push(cur);   // Back shows it again, read-only
     cur = {step, data: BYSTEP.get(step.step_id), shown: now(), tried: new Set(), help: []};
     const item = cur.data && ITEMS.get(cur.data.item_id);
     if (item?.example?.setup && !setupDone.has(item.item_id)) { setupDone.add(item.item_id); cur.setup = true; }
     draw();
-  } catch (e) { fail(e); $("next").disabled = false; }
+  } catch (e) { fail(e); $("next").disabled = false; $("back").disabled = !hist.length; }
 }
 const told = fb => fb.graduated ? `Into your reviews; first review ${fb.next_review.slice(0, 10)}.`
   : fb.final === "again" ? "That one comes back later in this session."
   : fb.next_review ? `Next review ${fb.next_review.slice(0, 10)}.` : "";
 
+// Back steps through the cards already done in this session, read-only: their answers and
+// grades stay as they were. Next walks forward again, then returns to the open card.
+function look(k){   // k: an index into hist, or null for the open card
+  if (view === null) { live = cur; liveNote = $("note").textContent; }
+  view = k; cur = k === null ? live : hist[k];
+  draw();
+  if (k === null) {   // a grade that arrived while away is fetched again
+    $("note").textContent = liveNote;
+    if (cur.attempt && !cur.fb && !cur.step.guess) poll(cur.attempt.attempt_id);
+    return;
+  }
+  $("help").innerHTML = "";
+  $("card").querySelectorAll("button, textarea").forEach(b => b.disabled = true);
+  $("card").querySelectorAll(".grade .hint").forEach(e => e.remove());
+  $("note").textContent = "Looking back. Next returns to where you were.";
+  $("back").disabled = k === 0;
+  $("next").disabled = false;
+}
+
 async function finish(){
-  $("back").disabled = $("next").disabled = true;
+  if (view !== null) look(null);
+  $("back").disabled = $("next").disabled = $("finish").disabled = true;
   try {
     if (cur?.attempt && cur.grade && cur.grade !== cur.fb?.proposed)
       await post(`/attempts/${cur.attempt.attempt_id}/grade`, {grade: cur.grade});
     await post(`/sessions/${sid}/end`);   // what is left open is picked up next time
     stop("Session ended.");
-  } catch (e) { fail(e); $("back").disabled = false; }
+  } catch (e) { fail(e); $("finish").disabled = false; canGo(); }
 }
 
 function draw(){
@@ -421,7 +445,10 @@ function draw(){
   $("answer")?.focus();
 }
 function canGo(){
+  if (view !== null) return;   // look() set the buttons
   const fb = cur.fb;
+  // Not while a request for this card is out: its answer would land on the wrong card.
+  $("back").disabled = !hist.length || !!cur.busy || !!cur.wait;
   $("next").disabled = !(cur.setup || cur.step.kind !== "question" ||
     cur.attempt && (cur.step.guess || fb && fb.grade_status !== "pending" && cur.grade));
 }
@@ -472,7 +499,7 @@ function gradeHtml(){
 async function submit(text){
   if (!text.trim() || cur.busy) return;
   const step = cur.step;
-  cur.busy = true; $("q").querySelectorAll("button").forEach(b => b.disabled = true);
+  cur.busy = true; canGo(); $("q").querySelectorAll("button").forEach(b => b.disabled = true);
   if ($("answer")) $("answer").readOnly = true;
   try {
     let a;
@@ -555,7 +582,7 @@ function drawHelp(){
 async function confuse(body, wait){
   const step = cur.step;
   Object.assign(cur, {wait, err: null, retry: null, picking: false});
-  drawHelp();
+  drawHelp(); canGo();
   try {
     const out = await post(`/steps/${step.step_id}/confusing`, body);
     if (cur?.step !== step) return;
@@ -572,9 +599,11 @@ async function confuse(body, wait){
 }
 
 if (RUN) {
-  $("back").textContent = "Finish";
-  $("back").onclick = finish;
-  $("next").onclick = advance;
+  $("finish").hidden = false;
+  $("finish").onclick = finish;
+  $("back").disabled = true;
+  $("back").onclick = () => look((view ?? hist.length) - 1);
+  $("next").onclick = () => view === null ? advance() : look(view + 1 < hist.length ? view + 1 : null);
   advance();
 } else {
   const m = location.hash.match(/step=(\d+)/); i = m ? Math.min(+m[1], Math.max(steps.length - 1, 0)) : 0;

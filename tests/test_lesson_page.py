@@ -431,6 +431,49 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
 
 
+@pytest.mark.parametrize("size", [(1280, 900), (390, 844)])
+def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatch, size):
+    """Back in a session shows the cards already done, read-only; Next walks forward and
+    returns to the open card as it was; Finish ends the session from there."""
+    seen = []
+
+    def on_card(page, card, state):
+        seen.append(card["id"])
+        answered = conn.execute("SELECT count(*) FROM attempts").fetchone()[0]
+        if state != "free" or answered < 2 or "looked" in seen:
+            if "looked" in seen and answered >= 4:
+                page.click("#finish")
+                return True
+            return False
+        seen.append("looked")
+        here, note = page.locator("#card").inner_text(), page.locator("#note").inner_text()
+        logs = conn.execute("SELECT * FROM review_logs").fetchall()
+        assert page.locator("#back").is_enabled() and page.locator("#finish").is_visible()
+        texts = []
+        while page.locator("#back").is_enabled():
+            page.click("#back")
+            texts.append(page.locator("#card").inner_text())
+            assert "Looking back" in page.locator("#note").inner_text()
+            assert page.locator("#card button:enabled, #card textarea:enabled").count() == 0
+            assert page.locator("#help").inner_text() == ""
+        assert len(texts) >= 3 and len(set(texts)) == len(texts) and here not in texts
+        assert any("Your answer" in t for t in texts)  # an answered question, as answered
+        for t in reversed(texts[:-1]):  # Next walks forward through them again
+            page.click("#next")
+            assert page.locator("#card").inner_text() == t
+        page.click("#next")
+        assert page.locator("#card").inner_text() == here
+        assert page.locator("#answer").is_editable()
+        assert page.locator("#note").inner_text() == note
+        assert conn.execute("SELECT * FROM review_logs").fetchall() == logs
+        return False
+
+    url = in_browser(monkeypatch, ["lesson", "monkey patching"], size,
+                     lambda page: step_through(page, conn, on_card))
+    assert "looked" in seen and stopped(url)
+    assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
+
+
 def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     t0 = store.now() - timedelta(days=3)
     for prompt in ("Why does a patched module attribute reach every caller?",
