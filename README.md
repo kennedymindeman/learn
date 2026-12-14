@@ -67,6 +67,18 @@ Source: Claude Code session 2026-11-04.
 1. ...
 ```
 
+## Shared glossary
+
+Terms you and the learner settle on go in one deck-wide glossary: `GET /glossary`, `POST /glossary` with `term` and `definition` (plus optional `aliases`, a list of other spellings, and `example`), and `POST /glossary/{id}` to change any of those fields. A card in a browser session (`learn review`, `learn lesson`) whose lesson item has no glossary of its own shows each shared term it mentions as a hover tooltip. Before the answer shows, a term stays plain text, in the question and inside other tooltips, when the term or an alias appears in the answer, or when its definition and example contain the answer or at least half of the answer's words of four letters or more. Once the answer shows, every term gets its tooltip.
+
+## MCP server (for agents)
+
+`learn mcp` runs a stdio MCP server over the API at `LEARN_URL` (default `http://127.0.0.1:8096`). Its tools read concepts (`list_concepts`), cards (`search_cards`, `get_card`) and the glossary (`list_glossary`), and write through the same endpoints as above (`add_card`, `edit_card`, `add_term`, `edit_term`). Register it with Claude Code:
+
+```sh
+claude mcp add --scope user learn -- uv run --project ~/learn learn mcp
+```
+
 ## Auditing and repairing cards
 
 `learn audit-cards` checks every card, book cards included, against nine criteria: one concept, every required idea asked for, one clear answer, a non-trivial why, answerable without the source's wording (no "guess" prompts, no notes about the chat or lesson a card came from), correct, not trivial for an experienced software engineer, no duplicate in the deck, and no card that gives another's answer away (pairs the app already orders are fine: a book line's cards linked in the reveals graph, and a book preview, which is always asked before its section's other cards). "Not trivial" applies to software topics only; cards on physics, units, history, words or a book probe what the learner didn't know. A model judges each card, a second pass reads the whole deck for duplicates and giveaways, and deterministic checks back both up. The atomicity patterns (a possible two-part question or unasked idea unit) are hints the model weighs; they show under the table but never fail a card on their own. Correctness is a model judgment; the audit runs no code. It also has a model with no lesson or source answer each question cold; a miss is flagged for review, not failed, and is ignored for cards about the learner's own setup. It prints a table of the failed and flagged cards (`--json FILE` saves every result, `--ids 1,2` audits a few, `--no-cold` skips the cold screen) and exits 1 if any card failed.

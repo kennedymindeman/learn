@@ -512,3 +512,45 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     assert logs == {first: (Rating.Good, Rating.Easy), second: (Rating.Again, Rating.Again)}
     assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?"
                         " AND done_at IS NOT NULL", (second,)).fetchone()[0] == 1
+
+
+def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Why does a closure see the loop's last value, by Conway's law?",
+                         "It looks the variable up when called", "src", idea_units=["u"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
+                        origin="lesson")
+    # Shares most of the answer's longer words: it would give the answer away.
+    late = store.save_term(conn, term="Late binding", definition="Looks a variable up once"
+                           " called.")
+    store.save_term(conn, term="Closure", definition="A function bundled with what it captured;"
+                    f" see late binding, and [[g{late}|this]].")
+    store.save_term(conn, term="Loop", definition="Code that repeats.")
+    store.save_term(conn, term="Conway's law", definition="Systems mirror the teams that build"
+                    " them.")
+    seen = []
+
+    def on_card(page, card, state):
+        if state != "free" or seen:
+            return False
+
+        def look():  # the question's terms, and the terms inside closure's tip
+            page.mouse.move(0, 0)
+            page.hover("#q .term >> text=closure")
+            seen.append((page.locator("#q .term").all_inner_texts(),
+                         page.locator(".tip").inner_text(),
+                         page.locator(".tip .term").all_inner_texts()))
+
+        look()
+        page.fill("#answer", "the right answer: it looks it up late")
+        page.click("#submit")
+        page.wait_for_selector(".after .answer")
+        look()
+        page.click("#next")
+        return True
+
+    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    (q, tip, in_tip), (_, _, in_tip_after) = seen
+    assert q == ["closure", "loop", "Conway's law"]
+    # The answer's term stays plain until it shows, named or linked.
+    assert "late binding" in tip and in_tip == []
+    assert in_tip_after == ["late binding", "this"]
