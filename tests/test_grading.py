@@ -308,9 +308,13 @@ def test_a_follow_up_is_asked_only_for_a_close_answer_and_a_listed_missing_unit(
     c = card(conn)
     marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": False}]
     close = {"proposed": Rating.Hard, "idea_units": marks, "other_reading": None}
+    asked = []
+    monkeypatch.setattr(llm, "ask", lambda p: asked.append(p) or (
+        {"unit": "Y", "question": "Y?"}, "m"))
     for g in ({**close, "proposed": Rating.Again}, {**close, "other_reading": "r"},
               {**close, "idea_units": [marks[0]]}, {**close, "idea_units": None}):
         assert grading.probe(c, "X only", g) is None
+    assert asked == []  # decided before any model call
     for reply in ({"unit": "X", "question": "q?"}, {"unit": "Y", "question": " "},
                   {"unit": None, "question": None}, ["Y"]):
         monkeypatch.setattr(llm, "ask", lambda p, r=reply: (r, "m"))

@@ -821,38 +821,56 @@ def _probe_job(path, aid):
     conn = None
     try:
         conn = store.connect(path)
-        att = _attempt(conn, aid)
-        card = reading.shown(conn, store.get_card(conn, att["card_id"]))
-        p = json.loads(att["probe"])
         try:
-            result = "right" if grading.check_probe(card, p, att["probe_answer"]) else "wrong"
-        except Exception:  # noqa: BLE001 -- not his fault: the grade stands
-            result = "failed"
-        with _lock, conn:
-            att = _attempt(conn, aid)
-            if att["probe_result"] is not None:  # a duplicate check finished first
-                return
-            updates = {"probe_result": result}
-            if result == "right":
-                marks, proposed, reason = grading.probed(
-                    json.loads(card["idea_units"]), json.loads(att["idea_units"]), p["unit"])
-                updates |= {"idea_units": json.dumps(marks), "proposed": int(proposed),
-                            "reason": reason}
-                if att["overridden_at"] is None:
-                    updates["final"] = int(proposed)
-            else:
-                updates["reason"] = f"{att['reason']} " + (
-                    f'Your follow-up didn\'t show "{p["unit"]}", so it stays missing.'
-                    if result == "wrong" else "(The follow-up couldn't be checked; the grade"
-                    " stands.)")
-            conn.execute(f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
-                         " WHERE id = ?", (*updates.values(), aid))
+            _check_probe(conn, aid)
+        except Exception:  # noqa: BLE001 -- say a locked write: close it as failed, so the
+            # card isn't stuck on "checking" until a restart; the grade stands
+            _record_probe(conn, aid, "failed")
         _try_settle(conn, aid)
-    finally:  # left unchecked, recover() checks it again
+    except Exception:  # noqa: BLE001, S110 -- still open: recover() checks it again
+        pass
+    finally:
         with _lock:
             _probing.discard(aid)
         if conn is not None:
             conn.close()
+
+
+def _check_probe(conn, aid):
+    att = _attempt(conn, aid)
+    card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+    try:
+        result = "right" if grading.check_probe(card, json.loads(att["probe"]),
+                                                att["probe_answer"]) else "wrong"
+    except Exception:  # noqa: BLE001 -- not his fault: the grade stands
+        result = "failed"
+    _record_probe(conn, aid, result, card)
+
+
+def _record_probe(conn, aid, result, card=None):
+    """Store the check's result, once: a right reply counts the unit (the grade becomes
+    what the marks earn unless he overrode it); wrong or failed leaves the grade."""
+    with _lock, conn:
+        att = _attempt(conn, aid)
+        if att["probe_result"] is not None:  # a duplicate check finished first
+            return
+        p = json.loads(att["probe"])
+        updates = {"probe_result": result}
+        if result == "right":
+            card = card or reading.shown(conn, store.get_card(conn, att["card_id"]))
+            marks, proposed, reason = grading.probed(
+                json.loads(card["idea_units"]), json.loads(att["idea_units"]), p["unit"])
+            updates |= {"idea_units": json.dumps(marks), "proposed": int(proposed),
+                        "reason": reason}
+            if att["overridden_at"] is None:
+                updates["final"] = int(proposed)
+        else:
+            updates["reason"] = f"{att['reason']} " + (
+                f'Your follow-up didn\'t show "{p["unit"]}", so it stays missing.'
+                if result == "wrong" else "(The follow-up couldn't be checked; the grade"
+                " stands.)")
+        conn.execute(f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
+                     " WHERE id = ?", (*updates.values(), aid))
 
 
 def _attempt(conn, aid):
@@ -1009,7 +1027,11 @@ def _set_grade(conn, aid, grade, client):
     rescheduled = None
     if grade is not None:
         rating = GRADES[grade.lower()]
-        if att["final"] is None or rating != Rating(att["final"]):
+        if (att["final"] is not None and rating == Rating(att["final"])
+                and att["probe"] and att["probe_result"] is None):
+            # Picking the grade it has while a follow-up is open: keep it over the check.
+            updates["overridden_at"] = store.now().isoformat()
+        elif att["final"] is None or rating != Rating(att["final"]):
             updates |= {"final": int(rating), "overridden_at": store.now().isoformat()}
             log = att["review_log_id"] and conn.execute(
                 "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()

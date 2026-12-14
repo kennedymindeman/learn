@@ -1213,6 +1213,34 @@ def test_a_follow_up_that_cant_be_checked_leaves_the_grade(conn, fake, monkeypat
         session.answer_probe(conn, aid, " ")
 
 
+def test_a_check_whose_write_fails_closes_as_failed_not_stuck(conn, fake, monkeypatch):
+    """#64 review: a locked write must not leave the card on "checking" until a restart."""
+    sid, aid, _ = close_answer(conn)
+    real, calls = session._record_probe, []
+
+    def locked_once(conn, aid, result, card=None):
+        calls.append(result)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(conn, aid, result, card)
+    monkeypatch.setattr(session, "_record_probe", locked_once)
+    session.answer_probe(conn, aid, "right")
+    session.drain()
+    assert calls == ["right", "failed"]
+    fb = session.feedback(conn, aid)
+    assert fb["probe"]["status"] == "failed" and fb["final"] == "hard"
+    assert session.next_step(conn, sid) is None and session.feedback(conn, aid)["applied"]
+
+
+def test_picking_the_current_grade_during_a_follow_up_keeps_it(conn, fake):
+    _, aid, _ = close_answer(conn)
+    session.set_grade(conn, aid, "hard")
+    session.answer_probe(conn, aid, "right")
+    session.drain()
+    fb = session.feedback(conn, aid)
+    assert fb["probe"]["status"] == "right" and fb["final"] == "hard"
+
+
 def test_a_new_card_with_a_right_follow_up_graduates(conn, fake):
     """A follow-up comes only without a second reading, so a card not yet scheduled that
     it lifts is a plain pass: it graduates, with no same-session retry."""

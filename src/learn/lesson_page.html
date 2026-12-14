@@ -566,6 +566,7 @@ async function answerProbe(text){
   const c = cur, aid = c.attempt.attempt_id;
   if (!text.trim() || c.busy) return;
   c.busy = true; drawQ(); canGo();
+  $("note").textContent = "";   // an earlier send's error no longer applies
   let err = null;
   try { await post(`/attempts/${aid}/probe`, {answer: text}); } catch (e) { err = e; }
   c.busy = false;
