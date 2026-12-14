@@ -7,9 +7,12 @@ from fsrs import Rating
 
 from learn import llm
 
-PROMPT_VERSION = "grade-v4"
+PROMPT_VERSION = "grade-v5"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
+# What a model writes when it means there is no second reading.
+NO_READING = {"", "null", "none", "nil", "n/a", "na", "no", "not applicable", "no other reading",
+              "no second reading", "no other reasonable reading"}
 
 RULES = """Rules:
 - An answer about a different concept fails, even if what it says is true. A vague or
@@ -71,7 +74,23 @@ the same); a different number, outcome or value does.
 Question: {prompt}
 Reference answer: {answer}
 Answer given: {given}
-Reply with only a JSON object: {{"same": true or false, "reason": "one line"}}"""
+Second reading: when it is not the same but is right under another reasonable reading of
+the question's wording, give that reading in other_reading: name the words that can be read
+two ways (which approach, which code, which version) and what the answer took them to mean.
+The wording must really allow that reading. An answer wrong under every reading has none: null.
+Reply with only a JSON object: {{"same": true or false, "reason": "one line",
+  "other_reading": null or "..."}}"""
+
+WRONG_PICK = """A multiple-choice answer picked an option other than the intended one.
+Question: {prompt}
+Options: {options}
+Intended option: {answer}
+Option picked: {given}
+Is the picked option right under another reasonable reading of the question's wording? If so,
+give that reading in other_reading: name the words that can be read two ways (which approach,
+which code, which version) and what the pick took them to mean. The wording must really allow
+that reading. A pick wrong under every reading has none: null.
+Reply with only a JSON object: {{"other_reading": null or "..."}}"""
 
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""
@@ -106,6 +125,20 @@ def _marks(r1, units) -> list:
     return marks
 
 
+def _reading(r) -> str:
+    """The second reading in a grader's reply, on one line; "" when there is none, which a
+    placeholder such as "null" or "N/A" means too."""
+    other = r.get("other_reading") if isinstance(r, dict) else None
+    other = " ".join(other.split()) if isinstance(other, str) else ""
+    return "" if _norm(other).strip("()-") in NO_READING else other
+
+
+def _another(other, reason) -> dict:
+    """A miss that is right under `other`, another reading of the question: Hard."""
+    return {"proposed": Rating.Hard, "other_reading": other,
+            "reason": f"Right under another reading: {other} {reason}".strip()}
+
+
 def _exact(card, given) -> dict:
     if _norm(given) == _norm(card["answer"]):
         return {"proposed": Rating.Good, "reason": "Exact match."}
@@ -116,8 +149,28 @@ def _exact(card, given) -> dict:
             raise TypeError("the grader's same is not true or false")
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return {"proposed": None, "reason": f"(no proposal: {e})"}
+    reason, other = str(r.get("reason", "")), not r["same"] and _reading(r)
+    if other:
+        return {"model": model} | _another(other, reason)
     return {"model": model, "proposed": Rating.Good if r["same"] else Rating.Again,
-            "reason": str(r.get("reason", ""))}
+            "reason": reason}
+
+
+def _mc(card, given) -> dict:
+    """A correct choice is weaker evidence than recall, so it never counts as Good. Only a
+    wrong pick asks the model, for a second reading; without one, or if the model fails,
+    it stays Again."""
+    if given == card["answer"]:
+        return {"proposed": Rating.Hard, "reason": "Correct choice."}
+    out = {"proposed": Rating.Again, "reason": "Not the right option."}
+    try:
+        r, model = llm.ask(WRONG_PICK.format(
+            prompt=card["prompt"], options="; ".join(json.loads(card["options"] or "[]")),
+            answer=card["answer"], given=given))
+    except Exception:  # noqa: BLE001 -- the rule grade stands without the model
+        return out
+    other = _reading(r)
+    return {"model": model} | _another(other, out["reason"]) if other else out
 
 
 def grade(card, given: str) -> dict:
@@ -134,10 +187,7 @@ def grade(card, given: str) -> dict:
     if not given:
         return out | {"proposed": Rating.Again, "reason": "No answer given."}
     if card["kind"] == "mc":
-        # A correct choice is weaker evidence than recall, so it never counts as Good.
-        ok = given == card["answer"]
-        return out | {"proposed": Rating.Hard if ok else Rating.Again,
-                      "reason": "Correct choice." if ok else "Not the right option."}
+        return out | _mc(card, given)
     if card["kind"] == "exact":
         return out | _exact(card, given)
     units = json.loads(card["idea_units"])
@@ -151,14 +201,14 @@ def grade(card, given: str) -> dict:
         # model concluded. A near miss is Hard, so a roughly right answer isn't shown as
         # wrong. An unknown verdict is a KeyError: no proposal.
         complete = all(m["present"] for m in marks) and len(marks) >= len(units)
+        verdict = str(r1["verdict"]).strip().lower()
         missed = {"pass": None if complete else Rating.Hard, "close": Rating.Hard,
-                  "fail": Rating.Again}[str(r1["verdict"]).strip().lower()]
+                  "fail": Rating.Again}[verdict]
         reason = r1.get("note", "")
-        other = r1.get("other_reading")
-        other = other.strip() if isinstance(other, str) else ""
-        if missed and other:
+        # A pass, even one lowered to Hard for a missing unit, has no second reading.
+        if other := verdict != "pass" and _reading(r1):
             out["other_reading"], missed = other, Rating.Hard
-            reason = f"Right under another reading: {other} {reason}".strip()
+            reason = _another(other, reason)["reason"]
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
     if missed:

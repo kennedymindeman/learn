@@ -211,6 +211,11 @@ class FakeLLM:
         if prompt.startswith("A learner was asked a follow-up"):
             return {"knows": "right" in re.search(r"^His reply: (.*)$", prompt, re.MULTILINE)[1],
                     "reason": "checked"}
+        if prompt.startswith("Does this answer mean the same value"):  # only exact matches
+            return {"same": False, "reason": "a different value",
+                    "other_reading": self.other_reading}
+        if prompt.startswith("A multiple-choice answer picked"):
+            return {"other_reading": self.other_reading}
         if prompt.startswith("Check one review card"):  # agrees with every mechanical flag
             flags = prompt.split("Mechanical flags")[1]
             return {"two_part": "two-part" in flags,

@@ -747,11 +747,11 @@ def _grade_job(path, aid):
             # stands if it goes unanswered (answer_probe).
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
-                " final = coalesce(final, ?), reason = ?, grader_model = ?,"
+                " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
                 " prompt_version = ?, probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
-                ("done" if proposed else "failed", json.dumps(g["idea_units"]),
-                 proposed, proposed, g["reason"], g["model"], g["prompt_version"],
+                ("done" if proposed else "failed", json.dumps(g["idea_units"]), proposed,
+                 proposed, g["reason"], g.get("other_reading"), g["model"], g["prompt_version"],
                  probe and json.dumps(probe), aid)).rowcount
             if first and g.get("other_reading"):  # it reads two ways: flagged to rewrite
                 lessons.flag_for_rewrite(conn, att["session_id"], None, att["card_id"],
@@ -858,7 +858,7 @@ def _try_settle(conn, aid):
     """Apply the final grade once he has moved on and a grade exists.
 
     A card not yet in FSRS graduates on a pass (one Good review, Hard for a multiple-choice
-    pick). A card in FSRS gets an FSRS review on its first attempt, not on retries.
+    pick), but not on one right only under another reading. A card in FSRS gets an FSRS review on its first attempt, not on retries.
     A miss queues a retry. The claim and every effect commit together or not at all.
     """
     with _lock, conn:
@@ -883,7 +883,10 @@ def _apply(conn, aid):
     card = store.get_card(conn, att["card_id"])
     final = Rating(att["final"])
     proposed = Rating(att["proposed"]) if att["proposed"] else None
-    passed = final != Rating.Again
+    # Right only under another reading of its question is Hard, the question's fault, but a
+    # card not yet learned isn't learned from it: it is asked again, not graduated.
+    passed = final != Rating.Again and not (
+        card["fsrs_card"] is None and att["other_reading"] and final == Rating.Hard)
     log_id = retry_id = None
     # Re-applying an old attempt's grade must not review a card a later attempt already did.
     later = conn.execute("SELECT 1 FROM review_logs WHERE card_id = ? AND attempt_id > ?",
