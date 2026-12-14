@@ -657,20 +657,36 @@ def save_term(conn, term_id: int | None = None, **fields) -> int:
         return term_id
 
 
+# Words that say nothing about an answer, left out when comparing an answer's words.
+FILLER = {
+    "about", "after", "also", "been", "before", "being", "because", "both", "cannot", "could",
+    "does", "doing", "done", "each", "even", "every", "from", "have", "having", "here", "into",
+    "just", "like", "made", "make", "many", "more", "most", "much", "must", "need", "only",
+    "other", "over", "same", "should", "some", "such", "than", "that", "their", "them", "then",
+    "there", "these", "they", "this", "those", "through", "under", "until", "upon", "very",
+    "what", "when", "where", "which", "while", "will", "with", "within", "without", "would",
+    "your",
+}
+
+
 def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9_]{4,}", text.lower()))
+    return set(re.findall(r"[a-z0-9_]{4,}", text.lower())) - FILLER
+
+
+def _has(text: str, phrase: str) -> bool:
+    """`phrase` is in `text` as whole words; a trailing s or es also counts."""
+    return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", text))
 
 
 def spoilers(conn, answer: str) -> list[str]:
     """Keys of glossary terms whose tooltip would give `answer` away before it shows: the
     term or an alias is in the answer, or the definition and example hold the whole
-    answer or at least half of its longer words."""
-    low, words, out = answer.lower().strip(), _words(answer), []
+    answer, or at least two and more than half of its meaningful longer words."""
+    low, words, out = answer.lower().strip(" \t\n.,;:!?`*'\""), _words(answer), []
     for g in glossary(conn):
         told = f"{g['definition']} {g['example']}".lower()
-        named = any(re.search(rf"(?<!\w){re.escape(n.lower())}(?!\w)", low)
-                    for n in [g["term"], *g["aliases"]] if n.strip())
-        if (named or low and low in told
-                or words and 2 * len(words & _words(told)) >= len(words)):
+        shared = len(words & _words(told))
+        if (any(_has(low, n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
+                or low and _has(told, low) or shared >= 2 and 2 * shared > len(words)):
             out.append(g["key"])
     return out

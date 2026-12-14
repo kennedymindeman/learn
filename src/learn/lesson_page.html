@@ -140,9 +140,11 @@ function md(s){             // ``` fences become code blocks, `x` inline code, b
 // flash card, takes its tooltips from it (session pages only; others send none).
 const ITEMS = new Map([...DATA.items, {item_id: 0, glossary: DATA.glossary || []}].map(it => {
   const byKey = new Map((it.glossary || []).map(g => [g.key, g]));
-  const alias = [...byKey.values()].flatMap(g => [g.term, ...(g.aliases || [])].filter(Boolean).map(w => [w.toLowerCase(), g.key]))
+  // Matched against escaped HTML, so a term like "Conway's law" is escaped too. Not after
+  // & or #, so a term like "amp" or "39" never matches inside an entity.
+  const alias = [...byKey.values()].flatMap(g => [g.term, ...(g.aliases || [])].filter(w => w?.trim()).map(w => [esc(w).toLowerCase(), g.key]))
     .sort((x, y) => y[0].length - x[0].length);
-  const re = alias.length ? new RegExp("(?<!\\w)(" + alias.map(a => reEsc(a[0])).join("|") + ")(?!\\w)", "gi") : null;
+  const re = alias.length ? new RegExp("(?<![\\w&#])(" + alias.map(a => reEsc(a[0])).join("|") + ")(?!\\w)", "gi") : null;
   return [it.item_id, Object.assign(it, {byKey, alias, re})];
 }));
 // HIDE: shared terms that would give the open card's answer away. They stay plain text,
@@ -154,8 +156,8 @@ function gloss(html, item, skip){   // [[key|words]] links, then each other term
   if (!item) return html;
   const seen = new Set([...(skip ? [skip] : []), ...(item.item_id === 0 ? HIDE : [])]);
   html = html.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, k, w) => {
-    const g = item.byKey.get(k);
-    return g ? termSpan(item, k, w || esc(g.term.toLowerCase())) : (w || k);
+    const g = item.byKey.get(k), words = w || (g ? esc(g.term.toLowerCase()) : k);
+    return g && !(item.item_id === 0 && HIDE.has(k)) ? termSpan(item, k, words) : words;
   });
   html = html.replace(/<code>([^<]+)<\/code>/g, (all, txt) => {    // a code span that is exactly a term, like `shape`
     const a = item.alias.find(a => a[0] === txt.toLowerCase());
@@ -164,9 +166,7 @@ function gloss(html, item, skip){   // [[key|words]] links, then each other term
   });
   if (!item.re) return html;
   let skipDepth = 0;
-  // Entities are split out too, so a term like "amp" never matches inside "&amp;".
-  return html.split(/(<[^>]+>|&#?\w+;)/).map(part => {
-    if (part.startsWith("&")) return part;
+  return html.split(/(<[^>]+>)/).map(part => {
     if (part.startsWith("<")) {
       if (/^<(code|span|a)\b/i.test(part)) skipDepth++;
       if (/^<\/(code|span|a)>/i.test(part)) skipDepth--;
@@ -460,7 +460,7 @@ function canGo(){
 
 function drawQ(){
   const s = cur.step, item = glossOf(cur.data && ITEMS.get(cur.data.item_id)), g = h => gloss(h, item), a = cur.attempt;
-  HIDE = new Set(a ? [] : s.spoilers || []);
+  HIDE = new Set(a && !a.held ? [] : s.spoilers || []);   // a held answer is not shown yet
   let h;
   if (s.kind !== "question") {
     const kick = {example: "Worked example", synthesis: "Putting it together"}[s.kind];

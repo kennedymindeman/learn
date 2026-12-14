@@ -515,15 +515,18 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
 
 
 def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monkeypatch):
-    cid = store.add_card(conn, "Why does a closure see the loop's last value?",
+    cid = store.add_card(conn, "Why does a closure see the loop's last value, by Conway's law?",
                          "It looks the variable up when called", "src", idea_units=["u"])
     store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
                         origin="lesson")
+    # Shares most of the answer's longer words: it would give the answer away.
+    late = store.save_term(conn, term="Late binding", definition="Looks a variable up once"
+                           " called.")
     store.save_term(conn, term="Closure", definition="A function bundled with what it captured;"
-                    " see late binding.")
-    # Shares half the answer's longer words: it would give the answer away.
-    store.save_term(conn, term="Late binding", definition="Finding a name when called.")
+                    f" see late binding, and [[g{late}|this]].")
     store.save_term(conn, term="Loop", definition="Code that repeats.")
+    store.save_term(conn, term="Conway's law", definition="Systems mirror the teams that build"
+                    " them.")
     seen = []
 
     def on_card(page, card, state):
@@ -547,6 +550,7 @@ def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monke
 
     in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
     (q, tip, in_tip), (_, _, in_tip_after) = seen
-    assert q == ["closure", "loop"]
-    assert "late binding" in tip and in_tip == []  # the answer's term: plain until it shows
-    assert in_tip_after == ["late binding"]
+    assert q == ["closure", "loop", "Conway's law"]
+    # The answer's term stays plain until it shows, named or linked.
+    assert "late binding" in tip and in_tip == []
+    assert in_tip_after == ["late binding", "this"]

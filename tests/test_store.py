@@ -433,6 +433,19 @@ def test_spoilers_hide_terms_that_give_the_answer_away(conn):
     assert hidden("It keeps the variables of its scope") == {closure}  # most of its words
     assert hidden("A list of numbers") == set()
     assert hidden("disclosure") == set()  # whole words only
+    mutex = store.save_term(conn, term="Mutex", definition="A lock one thread can hold; not"
+                            " reentrant.")
+    callback = store.save_term(conn, term="Callback", definition="A function you pass that"
+                               " gets called later.")
+    thread = store.save_term(conn, term="Thread", definition="An independent path of execution"
+                             " within a process.")
+    assert hidden("No") == set()  # "no" inside "not" doesn't count
+    udp = store.save_term(conn, term="Connectionless protocol", definition="Like UDP: sends"
+                          " datagrams with no handshake.")
+    assert hidden("UDP.") == hidden("`udp`") == hidden("**UDP**") == {udp}
+    assert hidden("Process isolation") == set()  # one shared word is not enough
+    assert hidden("An independent path of execution") == {thread}
+    assert hidden("Mutexes and callbacks") == {mutex, callback}  # plurals name the term
     store.save_term(conn, decorator, definition="Wraps a function.", aliases=["wrapper"])
     assert [g["aliases"] for g in store.glossary(conn) if g["id"] == decorator] == [["wrapper"]]
     with pytest.raises(KeyError):

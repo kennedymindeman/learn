@@ -200,9 +200,9 @@ CARD_FIELDS = ("prompt", "answer", "source", "kind", "options", "explanation", "
 def get_cards(conn, body):
     """Cards whose question or answer holds ?q= (all without it), newest first, at most
     ?limit= (default 50)."""
-    q, limit = f"%{body.get('q', '')}%", int(body.get("limit", 50))
-    rows = conn.execute("SELECT * FROM cards WHERE prompt LIKE ? OR answer LIKE ?"
-                        " ORDER BY id DESC LIMIT ?", (q, q, limit))
+    q, limit = body.get("q", "").lower(), int(body.get("limit", 50))
+    rows = conn.execute("SELECT * FROM cards WHERE instr(lower(prompt), ?) OR"
+                        " instr(lower(answer), ?) ORDER BY id DESC LIMIT ?", (q, q, limit))
     return 200, {"cards": [_card(r) for r in rows]}
 
 
@@ -253,10 +253,13 @@ def _save_term(conn, term_id, body, new):
         raise ValueError("term and definition are required")
     for f, v in body.items():
         if f == "aliases":
-            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-                raise ValueError("aliases must be a list of strings")
+            if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+                raise ValueError("aliases must be a list of non-empty strings")
+            body[f] = [x.strip() for x in v]
         elif not isinstance(v, str) or f != "example" and not v.strip():
             raise ValueError(f"{f} must be a{' non-empty' * (f != 'example')} string")
+        else:
+            body[f] = v.strip()
     try:
         return store.save_term(conn, term_id, **body)
     except sqlite3.IntegrityError:

@@ -1311,6 +1311,8 @@ def test_glossary_terms_are_added_edited_and_listed(call):
     assert call("POST", "/glossary", {"term": "closure", "definition": "x"})[0] == 409
     assert call("POST", "/glossary", {"term": "Closure"})[0] == 400  # no definition
     assert call("POST", f"/glossary/{tid}", {"aliases": "closures"})[0] == 400
+    assert call("POST", f"/glossary/{tid}", {"aliases": [" "]})[0] == 400
+    assert call("POST", "/glossary", {"term": " closure ", "definition": "x"})[0] == 409
     assert call("POST", f"/glossary/{tid}", {"color": "red"})[0] == 400
     assert call("POST", f"/glossary/{tid + 1}", {"definition": "x"})[0] == 404
     assert call("POST", f"/glossary/{tid}", {"aliases": ["closures"], "example": "f()"}) == (
@@ -1326,6 +1328,7 @@ def test_cards_and_concepts_are_readable(call, conn):
     status, out = call("GET", "/cards?q=closure")
     assert status == 200 and [c["card_id"] for c in out["cards"]] == [a]
     assert [c["card_id"] for c in call("GET", "/cards?limit=1")[1]["cards"]] == [b]
+    assert call("GET", "/cards?q=x_y")[1]["cards"] == []  # no LIKE wildcards
     assert call("GET", f"/cards/{a}")[1]["answer"] == "Its scope's variables"
     assert call("GET", f"/cards/{b + 1}")[0] == 404
     conn.execute("INSERT INTO concepts VALUES ('Closures', 'known', 'x'), ('Monads', 'learnable', 'x')")
