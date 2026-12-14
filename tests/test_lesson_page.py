@@ -299,9 +299,10 @@ def open_card(conn):
                         " IS NOT NULL ORDER BY s.served_at DESC, s.id DESC").fetchone()
 
 
-def in_browser(monkeypatch, argv, size, drive):
+def in_browser(monkeypatch, argv, size, drive, expected=()):
     """Run `learn <argv>` as the terminal would, and drive the page it opens in Chromium.
-    Returns the URL, once the command has returned."""
+    Returns the URL, once the command has returned. `expected`: console errors the test
+    causes on purpose, say a request it drops."""
     opened, done, errors = queue.Queue(), [], []
     monkeypatch.setattr(webbrowser, "open", opened.put)
     command = threading.Thread(target=lambda: done.append(cli.main(argv)), daemon=True)
@@ -316,7 +317,7 @@ def in_browser(monkeypatch, argv, size, drive):
         drive(page)
         browser.close()
     command.join(30)
-    assert done == [None] and errors == []
+    assert done == [None] and [e for e in errors if e not in expected] == []
     return url
 
 
@@ -512,6 +513,67 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     assert logs == {first: (Rating.Good, Rating.Easy), second: (Rating.Again, Rating.Again)}
     assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?"
                         " AND done_at IS NOT NULL", (second,)).fetchone()[0] == 1
+
+
+def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatch):
+    """#61: a close answer that seems to imply a missing idea asks one follow-up before
+    its grade shows. Answered right, the idea counts (Good); answered wrong, it stays
+    missing (Hard), even when the follow-up's reply is lost and the page reads the
+    attempt back."""
+    t0 = store.now() - timedelta(days=3)
+    for prompt in ("Why does a type -> item ID -> setting folder tree fight you?",
+                   "Why does a patched module attribute reach every caller?"):
+        cid = store.add_card(conn, prompt, f"Answer to: {prompt}", "src",
+                             idea_units=["the tree fixes one grouping order", "regrouping"])
+        store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
+    first, second = [r[0] for r in conn.execute("SELECT id FROM cards ORDER BY id")]
+    # Named in the first card's answer: its tooltip waits for the reference, follow-up included.
+    store.save_term(conn, term="Folder tree", definition="Directories nested by key.")
+    seen = []
+
+    def lose_the_reply(route):  # the server gets the request; the page never gets its answer
+        route.fetch()
+        route.abort()
+
+    def on_card(page, card, state):
+        if state != "free":
+            return False
+        seen.append(card["id"])
+        page.fill("#answer", "close: walk each directory and regroup it")
+        page.click("#submit")
+        page.wait_for_selector("text=One quick follow-up first")
+        assert page.locator("#q").inner_text().count(fake.probe) == 1
+        assert page.locator(".grades").count() == 0 and page.locator("#next").is_disabled()
+        # The reference states the idea asked about: it waits until the follow-up is answered.
+        assert page.locator("#q .after").count() == 0 and "Answer to:" not in page.content()
+        if len(seen) == 1:
+            assert page.locator("#q .term").count() == 0
+            page.fill("#probeans", "right: easy, it already groups by type")
+            page.click("#probesend")
+            page.wait_for_selector("text=Graded good.")
+            assert page.locator("#q .term").first.inner_text() == "folder tree"
+            assert page.locator(".units li.miss").count() == 0
+        else:
+            page.route("**/probe", lose_the_reply)
+            page.fill("#probeans", "hard")
+            page.click("#probesend")
+            page.wait_for_selector("text=Graded hard.")
+            assert page.locator(".units li.miss").inner_text() == "the tree fixes one grouping order"
+            assert page.locator("#note").inner_text() == ""  # it landed: no error shown
+        assert "Follow-up:" in page.locator("#q .said").inner_text()
+        assert page.locator("#probeans").count() == 0  # one follow-up per card
+        page.click("#next")
+        return True
+
+    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card),
+               expected={"Failed to load resource: net::ERR_FAILED"})
+    assert seen == [first, second]
+    logs = {r["card_id"]: r["rating"] for r in conn.execute(
+        "SELECT * FROM review_logs WHERE origin = 'review'")}
+    assert logs == {first: Rating.Good, second: Rating.Hard}
+    assert [r[0] for r in conn.execute("SELECT probe_result FROM attempts ORDER BY id")] == [
+        "right", "wrong"]
+
 
 
 def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monkeypatch):

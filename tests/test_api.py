@@ -574,6 +574,30 @@ def test_a_grade_that_fails_after_moving_on_waits_for_him(call, conn, monkeypatc
     assert call("POST", f"/sessions/{sid}/next")[1]["card_id"] == cid  # its retry
 
 
+def test_a_follow_up_over_http(call, conn, fake):
+    """#61: a close answer's follow-up is in GET /attempts/{id}; POST .../probe answers it
+    once (202), and anything after is refused with 409 while GET says where it stands."""
+    cid = store.add_card(conn, "Why?", "X and Y.", "s", idea_units=["X", "Y"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10),
+                        origin="lesson")
+    sid = call("POST", "/sessions")[1]["session_id"]
+    step = call("POST", f"/sessions/{sid}/next")[1]
+    aid = call("POST", f"/sessions/{sid}/attempts", {"step_id": step["step_id"],
+                                                     "answer": "close, Y only"})[1]["attempt_id"]
+    fb = graded(call, aid)
+    assert fb["final"] == "hard" and fb["probe"]["status"] == "open"
+    assert call("POST", f"/attempts/{aid}/probe", {"answer": ""})[0] == 400
+    assert call("POST", f"/attempts/{aid}/probe", {})[0] == 400
+    assert call("POST", "/attempts/999/probe", {"answer": "x"})[0] == 404
+    status, out = call("POST", f"/attempts/{aid}/probe", {"answer": "right, X"})
+    assert status == 202 and out["probe"]["answer"] == "right, X"
+    status, out = call("POST", f"/attempts/{aid}/probe", {"answer": "right, X"})  # a resend
+    assert status == 409 and "already has an answer" in out["error"]
+    session.drain()
+    fb = call("GET", f"/attempts/{aid}")[1]
+    assert fb["probe"]["status"] == "right" and fb["final"] == "good"
+
+
 def test_a_lesson_request_token_dedupes_a_retry(call, conn):
     body = {"target": "monkey patching", "request_id": "6f1c"}
     status, out = call("POST", "/lessons", body)

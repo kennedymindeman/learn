@@ -164,6 +164,9 @@ class FakeLLM:
         self.rewrites = []  # rewordings for successive calls, in order; then the default
         self.unasked = []  # units the atomicity check calls unasked, beyond the mechanical flags
         self.other_reading = None  # a failed answer's second reading, from stage one
+        # A close answer (one containing "close") implies its first missing unit: the
+        # follow-up asked, or None for no unit implied. A reply containing "right" knows it.
+        self.probe = "Is peak value per item type easy or hard in that tree?"
         self.prompts, self.search = [], []
 
     def __call__(self, prompt, search=False):
@@ -192,10 +195,22 @@ class FakeLLM:
             given = re.search(r"^Answer given: (.*)$", prompt, re.MULTILINE)[1]
             units = re.findall(r"^- (.*)$", prompt.split("Required idea units:")[1], re.MULTILINE)
             ok = "right" in given
+            if "close" in given:  # the first unit missing, the rest there
+                return {"idea_units": [{"unit": u, "present": k > 0} for k, u in enumerate(units)],
+                        "verdict": "close", "note": "Right idea, but it misses one.",
+                        "other_reading": None}
             return {"idea_units": [{"unit": u, "present": ok} for u in units],
                     "verdict": "pass" if ok else "fail",
                     "note": "ok" if ok else "missing the mechanism",
                     "other_reading": None if ok else self.other_reading}
+        if prompt.startswith("A free-recall answer was graded close"):
+            missing = re.findall(r"^- (.*)$", prompt.split("Missing idea units:")[1],
+                                 re.MULTILINE)
+            return {"unit": missing[0], "question": self.probe, "expects": "easy"} \
+                if self.probe else {"unit": None, "question": None}
+        if prompt.startswith("A learner was asked a follow-up"):
+            return {"knows": "right" in re.search(r"^His reply: (.*)$", prompt, re.MULTILINE)[1],
+                    "reason": "checked"}
         if prompt.startswith("Does this answer mean the same value"):  # only exact matches
             return {"same": False, "reason": "a different value",
                     "other_reading": self.other_reading}

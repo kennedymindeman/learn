@@ -442,6 +442,15 @@ def get_attempt(conn, body, aid):
     return 200, session.feedback(conn, int(aid))
 
 
+@route("POST", r"/attempts/(\d+)/probe")
+def post_probe(conn, body, aid):
+    """{"answer": text}: his reply to the attempt's follow-up question ("probe" in GET
+    /attempts/{id}), once. 202: being checked; poll GET /attempts/{id} until the probe's
+    status is no longer "checking". 409 once it is answered or closed: GET it to see where
+    it stands. A probe left unanswered closes when he moves on, and the grade stands."""
+    return 202, session.answer_probe(conn, int(aid), body.get("answer"))
+
+
 @route("POST", r"/attempts/(\d+)/grade")
 def post_grade(conn, body, aid):
     return 200, session.set_grade(conn, int(aid), body.get("grade"), body.get("client"))

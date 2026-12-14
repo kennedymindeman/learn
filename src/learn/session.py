@@ -113,6 +113,9 @@ def recover(conn, stale_after: timedelta = STALE_AFTER) -> None:
             "SELECT id FROM attempts WHERE grade_tries < ? AND (grade_status = 'pending'"
             " OR grade_status = 'failed' AND final IS NULL)", (MAX_GRADE_TRIES,)).fetchall():
         _spawn_grade(conn, aid)
+    for (aid,) in conn.execute("SELECT id FROM attempts WHERE probe_answer IS NOT NULL"
+                               " AND probe_result IS NULL").fetchall():  # a check lost
+        _spawn_probe(conn, aid)
     # Out of tries and not being graded here: hand it to him rather than hide the card.
     with _lock, conn:
         for (aid,) in conn.execute("SELECT id FROM attempts WHERE grade_status = 'pending'"
@@ -741,19 +744,23 @@ def _grade_job(path, aid):
     try:
         conn = store.connect(path)
         att = _attempt(conn, aid)
-        g = grading.grade(reading.shown(conn, store.get_card(conn, att["card_id"])),
-                          att["answer"])
+        card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+        g = grading.grade(card, att["answer"])
         proposed = g["proposed"] and int(g["proposed"])
+        probe = grading.probe(card, att["answer"], g)
         with conn:
             # The first proposal stands: a late duplicate run doesn't replace it. An
-            # override that arrived first wins over the proposal as the final grade.
+            # override that arrived first wins over the proposal as the final grade, and
+            # then a follow-up is moot. With a follow-up, the proposal is the grade that
+            # stands if it goes unanswered (answer_probe).
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
                 " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
-                " prompt_version = ? WHERE id = ? AND proposed IS NULL",
+                " prompt_version = ?, probe = CASE WHEN final IS NULL THEN ? END"
+                " WHERE id = ? AND proposed IS NULL",
                 ("done" if proposed else "failed", json.dumps(g["idea_units"]), proposed,
                  proposed, g["reason"], g.get("other_reading"), g["model"], g["prompt_version"],
-                 aid)).rowcount
+                 probe and json.dumps(probe), aid)).rowcount
             if first and g.get("other_reading"):  # it reads two ways: flagged to rewrite
                 lessons.flag_for_rewrite(conn, att["session_id"], None, att["card_id"],
                                          grading.SECOND_READING + g["other_reading"])
@@ -769,6 +776,101 @@ def _grade_job(path, aid):
             _inflight.discard(aid)
         if conn is not None:
             conn.close()
+
+
+_probing: set[int] = set()  # attempts whose follow-up reply this process is checking
+
+
+def answer_probe(conn, aid: int, answer: str) -> dict:
+    """His reply to the attempt's follow-up question, checked in the background like a
+    grade: poll feedback() until the follow-up's status is no longer "checking".
+
+    One reply per follow-up. A follow-up is open until he answers it or moves on; moved on
+    unanswered, the grade proposed with the unit missing stands (_apply), so a client that
+    never answers one still gets a final grade. A reply to a closed or answered follow-up
+    is refused (LookupError), and the client reads where it stands from feedback().
+    """
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("an answer is required")
+    with _lock, conn:
+        att = _attempt(conn, aid)
+        if not conn.execute("UPDATE attempts SET probe_answer = ? WHERE id = ? AND probe IS NOT"
+                            " NULL AND probe_answer IS NULL AND probe_result IS NULL AND"
+                            " moved_on_at IS NULL", (answer.strip(), aid)).rowcount:
+            raise LookupError("this answer has no follow-up question" if att["probe"] is None
+                              else "the follow-up already has an answer" if att["probe_answer"]
+                              else "the follow-up closed when you moved on; the grade stands")
+    _spawn_probe(conn, aid)
+    return feedback(conn, aid)
+
+
+def _spawn_probe(conn, aid):
+    with _lock:
+        if aid in _probing:
+            return
+        _probing.add(aid)
+    job = threading.Thread(target=_probe_job, args=(store.db_path_of(conn), aid), daemon=True)
+    _jobs.append(job)
+    job.start()
+
+
+def _probe_job(path, aid):
+    """A right reply counts the unit: the grade becomes what the marks then earn, unless
+    he already overrode it. A wrong one leaves it missing. A failed check leaves the grade
+    as it was. Then the grade can apply."""
+    conn = None
+    try:
+        conn = store.connect(path)
+        try:
+            _check_probe(conn, aid)
+        except Exception:  # noqa: BLE001 -- say a locked write: close it as failed, so the
+            # card isn't stuck on "checking" until a restart; the grade stands
+            _record_probe(conn, aid, "failed")
+        _try_settle(conn, aid)
+    except Exception:  # noqa: BLE001, S110 -- still open: recover() checks it again
+        pass
+    finally:
+        with _lock:
+            _probing.discard(aid)
+        if conn is not None:
+            conn.close()
+
+
+def _check_probe(conn, aid):
+    att = _attempt(conn, aid)
+    card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+    try:
+        result = "right" if grading.check_probe(card, json.loads(att["probe"]),
+                                                att["probe_answer"]) else "wrong"
+    except Exception:  # noqa: BLE001 -- not his fault: the grade stands
+        result = "failed"
+    _record_probe(conn, aid, result, card)
+
+
+def _record_probe(conn, aid, result, card=None):
+    """Store the check's result, once: a right reply counts the unit (the grade becomes
+    what the marks earn unless he overrode it); wrong or failed leaves the grade."""
+    with _lock, conn:
+        att = _attempt(conn, aid)
+        if att["probe_result"] is not None:  # a duplicate check finished first
+            return
+        p = json.loads(att["probe"])
+        updates = {"probe_result": result}
+        if result == "right":
+            card = card or reading.shown(conn, store.get_card(conn, att["card_id"]))
+            marks, proposed, reason = grading.probed(
+                json.loads(card["idea_units"]), json.loads(att["idea_units"]), p["unit"])
+            updates |= {"idea_units": json.dumps(marks), "proposed": int(proposed),
+                        "reason": reason}
+            if att["overridden_at"] is None:
+                updates["final"] = int(proposed)
+        else:
+            updates["reason"] = f"{att['reason']} " + (
+                f'Your follow-up didn\'t show "{p["unit"]}", so it stays missing.'
+                if result == "wrong" else "(The follow-up couldn't be checked; the grade"
+                " stands.)")
+        conn.execute(f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
+                     " WHERE id = ?", (*updates.values(), aid))
 
 
 def _attempt(conn, aid):
@@ -790,12 +892,17 @@ def _try_settle(conn, aid):
 
 
 def _apply(conn, aid):
-    """Part of the caller's transaction."""
+    """Part of the caller's transaction. Not while a follow-up reply is being checked: its
+    result may change the grade (_probe_job applies it after)."""
     claimed = conn.execute("UPDATE attempts SET settled = 1 WHERE id = ? AND settled = 0"
-                           " AND moved_on_at IS NOT NULL AND final IS NOT NULL",
+                           " AND moved_on_at IS NOT NULL AND final IS NOT NULL AND"
+                           " (probe_answer IS NULL OR probe_result IS NOT NULL)",
                            (aid,)).rowcount
     if not claimed:
         return
+    # Moved on with a follow-up unanswered: it closes, and the grade stands.
+    conn.execute("UPDATE attempts SET probe_result = 'skipped' WHERE id = ? AND probe IS NOT"
+                 " NULL AND probe_answer IS NULL AND probe_result IS NULL", (aid,))
     att = _attempt(conn, aid)
     at = datetime.fromisoformat(att["received_at"])
     step = conn.execute("SELECT * FROM steps WHERE id = ?", (att["step_id"],)).fetchone()
@@ -920,7 +1027,11 @@ def _set_grade(conn, aid, grade, client):
     rescheduled = None
     if grade is not None:
         rating = GRADES[grade.lower()]
-        if att["final"] is None or rating != Rating(att["final"]):
+        if (att["final"] is not None and rating == Rating(att["final"])
+                and att["probe"] and att["probe_result"] is None):
+            # Picking the grade it has while a follow-up is open: keep it over the check.
+            updates["overridden_at"] = store.now().isoformat()
+        elif att["final"] is None or rating != Rating(att["final"]):
             updates |= {"final": int(rating), "overridden_at": store.now().isoformat()}
             log = att["review_log_id"] and conn.execute(
                 "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
@@ -963,6 +1074,11 @@ def _view(conn, att) -> dict:
         "explanation": "" if guess else card["explanation"],
         "graduated": bool(log and log["origin"] == "lesson"),
         "next_review": log and json.loads(card["fsrs_card"])["due"],
+        # A follow-up question on a close answer (answer_probe). Status: open (waiting for
+        # his reply), checking, right, wrong, failed (couldn't check), skipped (moved on).
+        "probe": att["probe"] and {
+            "question": json.loads(att["probe"])["question"], "answer": att["probe_answer"],
+            "status": att["probe_result"] or ("checking" if att["probe_answer"] else "open")},
     }
 
 

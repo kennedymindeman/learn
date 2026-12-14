@@ -95,7 +95,7 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .units li::before{display:inline-block;width:5.5rem;color:var(--muted);font-size:.85rem}
 .units li.has::before{content:"Has"}
 .units li.miss::before{content:"Missing"}
-.hint,.waiting{font-size:.85rem;color:var(--muted);margin:.5rem 0 0}
+.hint,.waiting,.said{font-size:.85rem;color:var(--muted);margin:.5rem 0 0}
 .err{color:var(--warn);margin:.8rem 0 0}
 #help:not(:empty){margin-top:1rem;padding-top:.6rem;border-top:1px solid var(--line)}
 .told{margin-top:.8rem;padding:.9rem 1rem;background:var(--raised);border-radius:12px}
@@ -455,12 +455,15 @@ function canGo(){
   // Not while a request for this card is out: its answer would land on the wrong card.
   $("back").disabled = !hist.length || !!cur.busy || !!cur.wait;
   $("next").disabled = !(cur.setup || cur.step.kind !== "question" ||
-    cur.attempt && (cur.step.guess || fb && fb.grade_status !== "pending" && cur.grade));
+    cur.attempt && (cur.step.guess || fb && fb.grade_status !== "pending" && !probing(fb) && cur.grade));
 }
 
 function drawQ(){
   const s = cur.step, item = glossOf(cur.data && ITEMS.get(cur.data.item_id)), g = h => gloss(h, item), a = cur.attempt;
-  HIDE = new Set(a && !a.held ? [] : s.spoilers || []);   // a held answer is not shown yet
+  // A free answer's reference waits for its grade and any follow-up; a held one, for its
+  // section. Spoiling terms stay plain until the reference shows.
+  const waiting = s.type === "free" && (!cur.fb || cur.fb.grade_status === "pending" || probing(cur.fb));
+  HIDE = new Set(a && !a.held && !waiting ? [] : s.spoilers || []);
   let h;
   if (s.kind !== "question") {
     const kick = {example: "Worked example", synthesis: "Putting it together"}[s.kind];
@@ -477,6 +480,8 @@ function drawQ(){
       `<div class="row"><button type="button" class="act primary" id="submit">Check answer</button><span class="hint">Ctrl+Enter</span></div>`;
     else h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
     if (a && s.guess) h += `<div class="after"><strong>${cur.answer === a.reference ? "Yes." : esc(a.reference) + "."}</strong> The next cards say why.</div>`;
+    // A free answer's reference waits for its grade: a follow-up may ask about an idea it states.
+    else if (a && waiting) h += gradeHtml();
     else if (a) h += `<div class="after"><div class="answer">${md(a.reference)}</div>${a.explanation ? g(md(a.explanation)) : ""}` +
       `${cur.data ? sourceLine(cur.data) : ""}</div>` + gradeHtml();
   }
@@ -490,14 +495,29 @@ function drawQ(){
     $("submit").onclick = () => submit(box.value);
   }
   $("q").querySelectorAll(".grades button").forEach(b => b.onclick = () => { cur.grade = b.dataset.g; drawQ(); canGo(); });
+  const pbox = $("probeans");
+  if (pbox) {
+    pbox.oninput = () => { cur.probeDraft = pbox.value; $("probesend").disabled = !pbox.value.trim(); };
+    pbox.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("probesend").click(); };
+    $("probesend").disabled = !pbox.value.trim();
+    $("probesend").onclick = () => answerProbe(pbox.value);
+    pbox.focus();
+  }
   document.querySelectorAll("#card code").forEach(c => { if (c.textContent.length > 26) c.classList.add("wrap"); });
 }
 function gradeHtml(){
   const fb = cur.fb;
   if (!fb || fb.grade_status === "pending") return `<p class="waiting">Grading your answer…</p>`;
+  // A close answer that seems to imply a missing idea: one follow-up before the grade shows.
+  if (fb.probe?.status === "checking" || fb.probe?.status === "open" && cur.busy)
+    return `<p class="waiting">Checking your follow-up…</p>`;
+  if (fb.probe?.status === "open") return `<div class="grade"><p class="kicker">One quick follow-up first</p>${md(fb.probe.question)}` +
+    `<textarea id="probeans" rows="2" aria-label="Your follow-up answer" placeholder="A few words">${esc(cur.probeDraft || "")}</textarea>` +
+    `<div class="row"><button type="button" class="act primary" id="probesend">Answer</button><span class="hint">Ctrl+Enter</span></div></div>`;
   const units = (fb.idea_units || []).map(u => `<li class="${u.present ? "has" : "miss"}">${esc(u.unit)}</li>`).join("");
   return `<div class="grade"><p><strong>${fb.needs_grade ? "Couldn't grade it. Pick a grade to go on." : `Graded ${esc(fb.proposed)}.`}</strong> ${esc(fb.note || "")}</p>` +
     (units ? `<ul class="units">${units}</ul>` : "") +
+    (fb.probe?.answer ? `<p class="said">Follow-up: ${esc(fb.probe.question)} You said: ${esc(fb.probe.answer)}</p>` : "") +
     `<div class="row grades" role="group" aria-label="Grade">` + GRADES.map(g => `<button type="button" class="act" data-g="${g}" aria-pressed="${cur.grade === g}">${g[0].toUpperCase() + g.slice(1)}</button>`).join("") +
     `</div><p class="hint">Wrong grade? Pick another. Next keeps the one marked.</p></div>`;
 }
@@ -531,19 +551,34 @@ async function poll(aid){   // one loop per card: it keeps going while Back show
     const fb = await get(`/attempts/${aid}`).catch(() => null);
     if (c.attempt?.attempt_id !== aid) return;
     if (fb && fb.grade_status !== "pending") {
+      const changed = fb.probe?.status !== c.fb?.probe?.status || !c.fb;
       c.fb = fb; c.grade = fb.proposed;
-      if (cur === c) { drawQ(); drawHelp(); canGo(); }
-      return;
+      if (cur === c && changed) { drawQ(); drawHelp(); canGo(); }
+      if (fb.probe?.status !== "checking") return;
     }
     await new Promise(r => setTimeout(r, 400));
   }
+}
+const probing = fb => fb?.probe?.status === "open" || fb?.probe?.status === "checking";
+// The follow-up's reply. Sent once: whether the server took it, refused it, or the reply was
+// lost, the page then reads the attempt back from the server, which alone says where it stands.
+async function answerProbe(text){
+  const c = cur, aid = c.attempt.attempt_id;
+  if (!text.trim() || c.busy) return;
+  c.busy = true; drawQ(); canGo();
+  $("note").textContent = "";   // an earlier send's error no longer applies
+  let err = null;
+  try { await post(`/attempts/${aid}/probe`, {answer: text}); } catch (e) { err = e; }
+  c.busy = false;
+  await poll(aid);
+  if (cur === c && c.fb?.probe?.status === "open") { drawQ(); canGo(); if (err) fail(err); }   // it never landed
 }
 
 // "I don't get this": an explanation card is told other ways; a question asks why first.
 function drawHelp(){
   const s = cur.step, q = s.kind === "question";
   if (q ? s.guess : s.kind !== "explain") { $("help").innerHTML = ""; return; }
-  const graded = cur.fb && cur.fb.final;   // once answered, help waits for the grade
+  const graded = cur.fb && cur.fb.final && !probing(cur.fb);   // once answered, help waits for the grade
   const reasons = q ? Object.keys(REASONS).filter(r => !cur.tried.has(r) &&
     (r === "unknown" ? !cur.attempt : r === "obvious" ? graded : !cur.attempt || graded)) : [];
   let h = cur.help.map((it, k) => {
