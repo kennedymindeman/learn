@@ -1211,3 +1211,23 @@ def test_a_follow_up_that_cant_be_checked_leaves_the_grade(conn, fake, monkeypat
     assert "couldn't be checked" in fb["note"]
     with pytest.raises(ValueError):
         session.answer_probe(conn, aid, " ")
+
+
+def test_a_new_card_with_a_right_follow_up_graduates(conn, fake):
+    """A follow-up comes only without a second reading, so a card not yet scheduled that
+    it lifts is a plain pass: it graduates, with no same-session retry."""
+    lessons.create(conn, "t")
+    sid = session.start(conn)
+    step = first_question(conn, sid)
+    cid = step["card_id"]
+    assert store.get_card(conn, cid)["kind"] == "free"
+    aid = session.submit(conn, sid, step["step_id"], CLOSE)["attempt_id"]
+    session.drain()
+    assert session.feedback(conn, aid)["probe"]["status"] == "open"
+    session.answer_probe(conn, aid, "right: easy, it groups by type")
+    session.drain()
+    session.next_step(conn, sid)
+    fb = session.feedback(conn, aid)
+    assert fb["probe"]["status"] == "right" and fb["applied"] and fb["graduated"]
+    att = conn.execute("SELECT * FROM attempts WHERE id = ?", (aid,)).fetchone()
+    assert att["other_reading"] is None and att["retry_step_id"] is None
