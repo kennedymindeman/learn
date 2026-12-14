@@ -745,7 +745,7 @@ def _grade_job(path, aid):
                 " prompt_version = ? WHERE id = ? AND proposed IS NULL",
                 ("done" if proposed else "failed", json.dumps(g["idea_units"]),
                  proposed, proposed, g["reason"], g["model"], g["prompt_version"], aid)).rowcount
-            if first and g["other_reading"]:  # the question reads two ways: flagged to rewrite
+            if first and g.get("other_reading"):  # it reads two ways: flagged to rewrite
                 lessons.flag_for_rewrite(conn, att["session_id"], None, att["card_id"],
                                          grading.SECOND_READING + g["other_reading"])
         _try_settle(conn, aid)
