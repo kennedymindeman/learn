@@ -9,7 +9,7 @@ import json
 import math
 import statistics
 import threading
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 
 from fsrs import Card, Rating, Scheduler
 
@@ -249,7 +249,7 @@ def _day_start(conn, day: date) -> str:
     zone = store._zone(conn)
     start = datetime.combine(day, time(streak.DAY_STARTS), zone) if zone else \
         datetime.combine(day, time(streak.DAY_STARTS)).astimezone()
-    return start.astimezone(timezone.utc).isoformat()
+    return start.astimezone(UTC).isoformat()
 
 
 def forecast(conn, new_cards: int = 0) -> dict:
@@ -597,15 +597,23 @@ def next_step(conn, sid: int) -> dict | None:
         return out | {"guesses": json.loads(step["body"])}
     if step["kind"] != "question":
         return out | {"body": step["body"]}
-    q = _question(reading.shown(conn, store.get_card(conn, step["card_id"])))
+    return out | _served_question(conn, sid, step)
+
+
+def _served_question(conn, sid, step) -> dict:
+    """A served question step's fields beyond the step's own."""
+    card = reading.shown(conn, store.get_card(conn, step["card_id"]))
+    q = _question(card)
     if title := reading.book_title(conn, step["card_id"]):  # a cold review needs its context
         q["book"] = title
     if guess := _guess(step):  # its card's question, as a pick among the guess options
         q |= {"type": "mc", "options": guess["options"]}
+    # Shared glossary terms whose tooltip would give the answer away: hidden until it shows.
+    q["spoilers"] = store.spoilers(conn, guess["answer"] if guess else card["answer"])
     if role := reading.section_of(conn, sid) and reading.role(conn, step["card_id"]):
         # A section break's part, and whether its answer waits until its section is passed.
         q |= {"role": role, "held": reading.held(conn, step)}
-    return out | q | {
+    return q | {
         "lesson": step["lesson_id"] is not None, "final_block": bool(step["final_block"]),
         "retry": bool(step["retry"]), "guess": guess is not None or reading.is_guess(conn, step)}
 

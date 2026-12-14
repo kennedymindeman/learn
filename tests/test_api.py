@@ -724,7 +724,7 @@ def test_a_rewording_that_fails_its_checks_is_written_again_once(call, conn, fak
     step = first_question(call)
     path = f"/steps/{step['step_id']}/confusing"
     card = store.get_card(conn, step["card_id"])
-    reworded = lambda: [p for p in fake.prompts if p.startswith("Reword")]  # noqa: E731
+    reworded = lambda: [p for p in fake.prompts if p.startswith("Reword")]
     # Two questions in one, then a plain one: the second is shown.
     fake.rewrites = ["Which function runs, and why does it run?", "Which function do later calls run?"]
     assert call("POST", path, {"reason": "unclear"})[1]["sections"][0]["text"] == (
@@ -748,7 +748,7 @@ def test_a_rewording_that_fails_its_checks_is_written_again_once(call, conn, fak
 def test_a_contrast_card_loses_units_it_doesnt_ask_for_or_is_written_again(call, conn, fake):
     step = first_question(call)
     path = f"/steps/{step['step_id']}/confusing"
-    contrasts = lambda: [p for p in fake.prompts if p.startswith("Write a contrast")]  # noqa: E731
+    contrasts = lambda: [p for p in fake.prompts if p.startswith("Write a contrast")]
     # "I don't know the answer" reaches the model only once his miss is recorded.
     with pytest.raises(LookupError):
         lessons.confused(conn, step["step_id"], reason="unknown")
@@ -1326,6 +1326,56 @@ def test_get_session_tells_a_missing_session_from_an_ended_one(call):
     # Its own error, unlike any other 404, say an unknown route.
     assert call("GET", f"/sessions/{sid + 1}") == (404, {"error": "no such session"})
     assert call("GET", "/nowhere") == (404, {"error": "not found"})
+
+
+def test_glossary_terms_are_added_edited_and_listed(call):
+    status, out = call("POST", "/glossary", {"term": "Closure", "definition": "Keeps its scope."})
+    assert status == 201
+    tid = out["term_id"]
+    assert call("POST", "/glossary", {"term": "closure", "definition": "x"})[0] == 409
+    assert call("POST", "/glossary", {"term": "Closure"})[0] == 400  # no definition
+    assert call("POST", f"/glossary/{tid}", {"aliases": "closures"})[0] == 400
+    assert call("POST", f"/glossary/{tid}", {"aliases": [" "]})[0] == 400
+    assert call("POST", "/glossary", {"term": " closure ", "definition": "x"})[0] == 409
+    assert call("POST", f"/glossary/{tid}", {"color": "red"})[0] == 400
+    assert call("POST", f"/glossary/{tid + 1}", {"definition": "x"})[0] == 404
+    assert call("POST", f"/glossary/{tid}", {"aliases": ["closures"], "example": "f()"}) == (
+        200, {"term_id": tid})
+    assert call("GET", "/glossary") == (200, {"terms": [
+        {"key": f"g{tid}", "id": tid, "term": "Closure", "aliases": ["closures"],
+         "definition": "Keeps its scope.", "example": "f()"}]})
+
+
+def test_cards_and_concepts_are_readable(call, conn):
+    a = store.add_card(conn, "What does a closure keep?", "Its scope's variables", "src")
+    b = store.add_card(conn, "What is a decorator?", "A function wrapper", "src")
+    status, out = call("GET", "/cards?q=closure")
+    assert status == 200 and [c["card_id"] for c in out["cards"]] == [a]
+    assert [c["card_id"] for c in call("GET", "/cards?limit=1")[1]["cards"]] == [b]
+    assert call("GET", "/cards?q=x_y")[1]["cards"] == []  # no LIKE wildcards
+    c = store.add_card(conn, "Who founded Über?", "x", "src")
+    assert [r["card_id"] for r in call("GET", "/cards?q=%C3%9Cber")[1]["cards"]] == [c]
+    assert call("GET", f"/cards/{a}")[1]["answer"] == "Its scope's variables"
+    assert call("GET", f"/cards/{c + 1}")[0] == 404
+    conn.execute("INSERT INTO concepts VALUES ('Closures', 'known', 'x'), ('Monads', 'learnable', 'x')")
+    conn.commit()
+    assert call("GET", "/concepts?state=known") == (200, {"concepts": [
+        {"name": "Closures", "state": "known"}]})
+    assert len(call("GET", "/concepts")[1]["concepts"]) == 2
+
+
+def test_a_served_question_names_its_spoiling_terms(call, conn):
+    t0 = store.now() - timedelta(days=3)
+    cid = store.add_card(conn, "What does a closure keep?", "The variables of its scope", "src")
+    store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
+    keep = call("POST", "/glossary", {"term": "Closure", "definition": "A function bundled"
+                                      " with what it captured."})[1]["term_id"]
+    spoil = call("POST", "/glossary", {"term": "Scope", "definition": "Where a name is"
+                                       " visible."})[1]["term_id"]
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    step = call("POST", f"/sessions/{sid}/next")[1]
+    assert step["card_id"] == cid and step["spoilers"] == [f"g{spoil}"]
+    assert f"g{keep}" not in step["spoilers"]
 
 
 def test_version_is_pyprojects(call):

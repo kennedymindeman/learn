@@ -527,6 +527,8 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
                              idea_units=["the tree fixes one grouping order", "regrouping"])
         store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
     first, second = [r[0] for r in conn.execute("SELECT id FROM cards ORDER BY id")]
+    # Named in the first card's answer: its tooltip waits for the reference, follow-up included.
+    store.save_term(conn, term="Folder tree", definition="Directories nested by key.")
     seen = []
 
     def lose_the_reply(route):  # the server gets the request; the page never gets its answer
@@ -545,9 +547,11 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         # The reference states the idea asked about: it waits until the follow-up is answered.
         assert page.locator("#q .after").count() == 0 and "Answer to:" not in page.content()
         if len(seen) == 1:
+            assert page.locator("#q .term").count() == 0
             page.fill("#probeans", "right: easy, it already groups by type")
             page.click("#probesend")
             page.wait_for_selector("text=Graded good.")
+            assert page.locator("#q .term").first.inner_text() == "folder tree"
             assert page.locator(".units li.miss").count() == 0
         else:
             page.route("**/probe", lose_the_reply)
@@ -569,3 +573,46 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
     assert logs == {first: Rating.Good, second: Rating.Hard}
     assert [r[0] for r in conn.execute("SELECT probe_result FROM attempts ORDER BY id")] == [
         "right", "wrong"]
+
+
+
+def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Why does a closure see the loop's last value, by Conway's law?",
+                         "It looks the variable up when called", "src", idea_units=["u"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
+                        origin="lesson")
+    # Shares most of the answer's longer words: it would give the answer away.
+    late = store.save_term(conn, term="Late binding", definition="Looks a variable up once"
+                           " called.")
+    store.save_term(conn, term="Closure", definition="A function bundled with what it captured;"
+                    f" see late binding, and [[g{late}|this]].")
+    store.save_term(conn, term="Loop", definition="Code that repeats.")
+    store.save_term(conn, term="Conway's law", definition="Systems mirror the teams that build"
+                    " them.")
+    seen = []
+
+    def on_card(page, card, state):
+        if state != "free" or seen:
+            return False
+
+        def look():  # the question's terms, and the terms inside closure's tip
+            page.mouse.move(0, 0)
+            page.hover("#q .term >> text=closure")
+            seen.append((page.locator("#q .term").all_inner_texts(),
+                         page.locator(".tip").inner_text(),
+                         page.locator(".tip .term").all_inner_texts()))
+
+        look()
+        page.fill("#answer", "the right answer: it looks it up late")
+        page.click("#submit")
+        page.wait_for_selector(".after .answer")
+        look()
+        page.click("#next")
+        return True
+
+    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    (q, tip, in_tip), (_, _, in_tip_after) = seen
+    assert q == ["closure", "loop", "Conway's law"]
+    # The answer's term stays plain until it shows, named or linked.
+    assert "late binding" in tip and in_tip == []
+    assert in_tip_after == ["late binding", "this"]

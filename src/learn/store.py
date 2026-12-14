@@ -3,9 +3,10 @@
 import contextlib
 import json
 import os
+import re
 import sqlite3
 from collections import Counter
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -278,6 +279,14 @@ CREATE TABLE IF NOT EXISTS lookups (        -- a word he looked up while reading
     card_id INTEGER REFERENCES cards (id),  -- the vocab card, once he accepts it
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS glossary (       -- deck-wide terms; flash cards tooltip them
+    id INTEGER PRIMARY KEY,
+    term TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    aliases TEXT NOT NULL DEFAULT '[]',     -- JSON list of other spellings
+    definition TEXT NOT NULL,
+    example TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 -- The first day the review-time budget (session.budget) learns from; earlier days don't count.
 INSERT OR IGNORE INTO settings VALUES ('budget_start', date('now'));
 """
@@ -323,7 +332,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
 
 
 def now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def set_diagram(conn, table: str, row_id: int, svg: str) -> None:
@@ -528,7 +537,7 @@ def midnight(conn, at: datetime | None = None) -> str:
     day = local_day(at or now(), conn)
     start = datetime.combine(day, datetime.min.time(), zone) if zone else \
         datetime.combine(day, datetime.min.time()).astimezone()
-    return start.astimezone(timezone.utc).isoformat()
+    return start.astimezone(UTC).isoformat()
 
 
 def import_concepts(conn, srs_db: Path) -> int:
@@ -598,7 +607,7 @@ def port_old_cards(conn, srs_db: Path, dry_run: bool = False,
     for d, c in zip(slots, late):  # late is in due order, so the oldest get the earliest days
         day = datetime.combine(d, time(streak.DAY_STARTS))
         day = day.replace(tzinfo=zone) if zone else day.astimezone()
-        c["original_due"], c["due"] = c["due"], day.astimezone(timezone.utc).isoformat()
+        c["original_due"], c["due"] = c["due"], day.astimezone(UTC).isoformat()
         c["fsrs_card"] = json.dumps(json.loads(c["fsrs_card"]) | {"due": c["due"]})
     if not dry_run:
         with conn:
@@ -624,3 +633,76 @@ def known_concepts(conn, state: str = "known") -> list[str]:
     """The names of his concepts in `state` (known, learnable or unprobed)."""
     return [r[0] for r in conn.execute("SELECT name FROM concepts WHERE state = ?"
                                        " ORDER BY name", (state,))]
+
+
+GLOSSARY_FIELDS = ("term", "aliases", "definition", "example")
+
+
+def glossary(conn) -> list[dict]:
+    """The shared glossary in the lesson page's entry shape, {key, term, aliases,
+    definition, example}, keyed "g<id>" so keys never clash with an item's own."""
+    return [{"key": f"g{r['id']}", "id": r["id"], "term": r["term"],
+             "aliases": json.loads(r["aliases"]), "definition": r["definition"],
+             "example": r["example"]}
+            for r in conn.execute("SELECT * FROM glossary ORDER BY term")]
+
+
+def save_term(conn, term_id: int | None = None, **fields) -> int:
+    """Add a glossary term (term_id None) or change the fields given; returns its id."""
+    if "aliases" in fields:
+        fields["aliases"] = json.dumps(fields["aliases"])
+    with conn:
+        if term_id is None:
+            return conn.execute("INSERT INTO glossary (term, aliases, definition, example,"
+                                " updated_at) VALUES (?, ?, ?, ?, ?)",
+                                (fields["term"], fields.get("aliases", "[]"),
+                                 fields["definition"], fields.get("example", ""),
+                                 now().isoformat())).lastrowid
+        sets = "".join(f"{k} = ?, " for k in fields)
+        cur = conn.execute(f"UPDATE glossary SET {sets}updated_at = ? WHERE id = ?",
+                           (*fields.values(), now().isoformat(), term_id))
+        if not cur.rowcount:
+            raise KeyError(term_id)
+        return term_id
+
+
+# Words that say nothing about an answer, left out when comparing an answer's words.
+FILLER = {
+    "about", "after", "also", "been", "before", "being", "because", "both", "cannot", "could",
+    "does", "doing", "done", "each", "even", "every", "from", "have", "having", "here", "into",
+    "just", "like", "made", "make", "many", "more", "most", "much", "must", "need", "only",
+    "other", "over", "same", "should", "some", "such", "than", "that", "their", "them", "then",
+    "there", "these", "they", "this", "those", "through", "under", "until", "upon", "very",
+    "what", "when", "where", "which", "while", "will", "with", "within", "without", "would",
+    "your",
+}
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9_]{4,}", text.lower())) - FILLER
+
+
+def _has(text: str, phrase: str) -> bool:
+    """`phrase` is in `text` as whole words; a trailing s or es also counts."""
+    return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", text))
+
+
+def spoilers(conn, answer: str) -> list[str]:
+    """Keys of glossary terms whose tooltip would give `answer` away before it shows: the
+    term or an alias is in the answer, or the definition and example hold the whole
+    answer, or at least two and more than half of its meaningful longer words."""
+    low = answer.lower().strip(" \t\n.,;:!?`*'\"")
+    whole = {s for s in (low, low.strip("()[]{} ")) if s}  # "map()" also as "map"
+    words, terms, out = _words(answer), glossary(conn), []
+    names = {g["key"]: g["term"] for g in terms}
+    for g in terms:
+        told = f"{g['definition']} {g['example']}".lower()
+        # A [[key]] link shows its term's name, a [[key|words]] link its words.
+        told = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]",
+                      lambda m: (m[2] or names.get(m[1], m[1])).lower(), told)
+        shared = len(words & _words(told))
+        if (any(_has(low, n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
+                or any(_has(told, s) for s in whole)
+                or shared >= 2 and 2 * shared > len(words)):
+            out.append(g["key"])
+    return out

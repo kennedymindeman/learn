@@ -428,9 +428,14 @@ def main(argv=None):
     to = p.add_mutually_exclusive_group(required=True)
     to.add_argument("--step", type=int, help="the card's step_id, from GET /lessons/{id}/page")
     to.add_argument("--item", type=int, help="the item_id; a card's own diagram wins over it")
+    sub.add_parser("mcp", help="run the MCP server (stdio) over the API at LEARN_URL")
     args = parser.parse_args(argv)
     if args.command == "attach-diagram":  # needs no model backend
         sys.exit(attach_diagram(args.svg.expanduser(), args.step, args.item))
+    if args.command == "mcp":  # talks to the API, which has the model backend
+        from learn.mcp_server import server
+        server.run()
+        return
     check_backend(parser)
     if args.command == "lesson":
         if not args.target and args.continue_from is None:
