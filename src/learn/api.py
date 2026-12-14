@@ -200,9 +200,11 @@ CARD_FIELDS = ("prompt", "answer", "source", "kind", "options", "explanation", "
 def get_cards(conn, body):
     """Cards whose question or answer holds ?q= (all without it), newest first, at most
     ?limit= (default 50)."""
-    q, limit = body.get("q", "").lower(), int(body.get("limit", 50))
-    rows = conn.execute("SELECT * FROM cards WHERE instr(lower(prompt), ?) OR"
-                        " instr(lower(answer), ?) ORDER BY id DESC LIMIT ?", (q, q, limit))
+    # Literal: % and _ in the query are escaped, not wildcards.
+    q = "%" + re.sub(r"([\\%_])", r"\\\1", body.get("q", "")) + "%"
+    limit = int(body.get("limit", 50))
+    rows = conn.execute("SELECT * FROM cards WHERE prompt LIKE ? ESCAPE '\\' OR answer LIKE ?"
+                        " ESCAPE '\\' ORDER BY id DESC LIMIT ?", (q, q, limit))
     return 200, {"cards": [_card(r) for r in rows]}
 
 

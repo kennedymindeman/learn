@@ -1329,8 +1329,10 @@ def test_cards_and_concepts_are_readable(call, conn):
     assert status == 200 and [c["card_id"] for c in out["cards"]] == [a]
     assert [c["card_id"] for c in call("GET", "/cards?limit=1")[1]["cards"]] == [b]
     assert call("GET", "/cards?q=x_y")[1]["cards"] == []  # no LIKE wildcards
+    c = store.add_card(conn, "Who founded Über?", "x", "src")
+    assert [r["card_id"] for r in call("GET", "/cards?q=%C3%9Cber")[1]["cards"]] == [c]
     assert call("GET", f"/cards/{a}")[1]["answer"] == "Its scope's variables"
-    assert call("GET", f"/cards/{b + 1}")[0] == 404
+    assert call("GET", f"/cards/{c + 1}")[0] == 404
     conn.execute("INSERT INTO concepts VALUES ('Closures', 'known', 'x'), ('Monads', 'learnable', 'x')")
     conn.commit()
     assert call("GET", "/concepts?state=known") == (200, {"concepts": [

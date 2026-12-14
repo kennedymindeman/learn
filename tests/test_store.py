@@ -442,7 +442,9 @@ def test_spoilers_hide_terms_that_give_the_answer_away(conn):
     assert hidden("No") == set()  # "no" inside "not" doesn't count
     udp = store.save_term(conn, term="Connectionless protocol", definition="Like UDP: sends"
                           " datagrams with no handshake.")
-    assert hidden("UDP.") == hidden("`udp`") == hidden("**UDP**") == {udp}
+    assert hidden("UDP.") == hidden("`udp`") == hidden("**UDP**") == hidden("(UDP)") == {udp}
+    linker = store.save_term(conn, term="Fixed scheduling", definition=f"See [[g{mutex}]].")
+    assert linker in hidden("Mutex")  # a [[key]] link shows the linked term's name
     assert hidden("Process isolation") == set()  # one shared word is not enough
     assert hidden("An independent path of execution") == {thread}
     assert hidden("Mutexes and callbacks") == {mutex, callback}  # plurals name the term

@@ -682,11 +682,18 @@ def spoilers(conn, answer: str) -> list[str]:
     """Keys of glossary terms whose tooltip would give `answer` away before it shows: the
     term or an alias is in the answer, or the definition and example hold the whole
     answer, or at least two and more than half of its meaningful longer words."""
-    low, words, out = answer.lower().strip(" \t\n.,;:!?`*'\""), _words(answer), []
-    for g in glossary(conn):
+    low = answer.lower().strip(" \t\n.,;:!?`*'\"")
+    whole = {s for s in (low, low.strip("()[]{} ")) if s}  # "map()" also as "map"
+    words, terms, out = _words(answer), glossary(conn), []
+    names = {g["key"]: g["term"] for g in terms}
+    for g in terms:
         told = f"{g['definition']} {g['example']}".lower()
+        # A [[key]] link shows its term's name, a [[key|words]] link its words.
+        told = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]",
+                      lambda m: (m[2] or names.get(m[1], m[1])).lower(), told)
         shared = len(words & _words(told))
         if (any(_has(low, n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
-                or low and _has(told, low) or shared >= 2 and 2 * shared > len(words)):
+                or any(_has(told, s) for s in whole)
+                or shared >= 2 and 2 * shared > len(words)):
             out.append(g["key"])
     return out
