@@ -739,11 +739,15 @@ def _grade_job(path, aid):
         with conn:
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade.
-            conn.execute("UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
-                         " final = coalesce(final, ?), reason = ?, grader_model = ?,"
-                         " prompt_version = ? WHERE id = ? AND proposed IS NULL",
-                         ("done" if proposed else "failed", json.dumps(g["idea_units"]),
-                          proposed, proposed, g["reason"], g["model"], g["prompt_version"], aid))
+            first = conn.execute(
+                "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
+                " final = coalesce(final, ?), reason = ?, grader_model = ?,"
+                " prompt_version = ? WHERE id = ? AND proposed IS NULL",
+                ("done" if proposed else "failed", json.dumps(g["idea_units"]),
+                 proposed, proposed, g["reason"], g["model"], g["prompt_version"], aid)).rowcount
+            if first and g["other_reading"]:  # the question reads two ways: flagged to rewrite
+                lessons.flag_for_rewrite(conn, att["session_id"], None, att["card_id"],
+                                         grading.SECOND_READING + g["other_reading"])
         _try_settle(conn, aid)
     except Exception as e:  # never leave an attempt pending: ask for a manual grade
         if conn is None:  # no database to mark it in; still pending, so recover() redoes it

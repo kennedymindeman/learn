@@ -15,7 +15,7 @@ import urllib.parse
 
 from fsrs import Card, Rating
 
-from learn import checks, llm, reading, store
+from learn import checks, grading, llm, reading, store
 
 PROMPT_VERSION = "lesson-v3"
 
@@ -194,11 +194,16 @@ Reply with only a JSON object: {{"why": "...", "background": null or
 
 CONFUSED_UNCLEAR = """Reword this practice question once. The learner, an experienced software
 engineer, said "The question is unclear".
-{context}
+{context}{readings}
 
-Reword it as one question that asks one thing, reads plainly and can mean only one thing,
-asking for exactly the same answer, at most 40 words. {guard}
-Reply with only a JSON object: {{"rewrite": "..."}}"""
+First find what in it can be read more than one way: a word or phrase that could point at
+more than one thing (which approach, which code, which version, which step). Reword it so it
+names the intended one outright and can mean only one thing: not "the code" but which code,
+not "this approach" but which approach. Don't just say the same words another way. It is one
+question that asks one thing, reads plainly and asks for exactly the same answer, at most 40
+words. {guard}
+Reply with only a JSON object: {{"ambiguous": "what could be read more than one way",
+  "rewrite": "..."}}"""
 
 CONFUSED_OBVIOUS = """Write a contrast case for this practice question. The learner, an
 experienced software engineer, said "This is obvious to me".
@@ -1121,12 +1126,21 @@ def _flag(conn, step, reason=None) -> int:
     card, an explanation card's by step (see rewrite_flags). "The question is unclear" marks
     it with that reason."""
     ref = (None, step["card_id"]) if step["kind"] == "question" else (step["id"], None)
+    return flag_for_rewrite(conn, step["session_id"], *ref,
+                            reason if reason == "unclear" else None)
+
+
+def flag_for_rewrite(conn, session_id, step_id, card_id, reason=None) -> int:
+    """The card's rewrite flag in a session, made if missing, marked with `reason` if
+    given. "unclear", the vaguest reason, marks only a flag without one: it never hides a
+    second reading the grader found or a two-part card. Returns its id."""
     conn.execute("INSERT OR IGNORE INTO rewrite_flags (session_id, step_id, card_id, created_at)"
-                 " VALUES (?,?,?,?)", (step["session_id"], *ref, store.now().isoformat()))
+                 " VALUES (?,?,?,?)", (session_id, step_id, card_id, store.now().isoformat()))
     flag = conn.execute("SELECT id FROM rewrite_flags WHERE session_id IS ? AND step_id IS ?"
-                        " AND card_id IS ?", (step["session_id"], *ref)).fetchone()[0]
-    if reason == "unclear":
-        conn.execute("UPDATE rewrite_flags SET reason = ? WHERE id = ?", (reason, flag))
+                        " AND card_id IS ?", (session_id, step_id, card_id)).fetchone()[0]
+    if reason:
+        conn.execute("UPDATE rewrite_flags SET reason = ? WHERE id = ?"
+                     + (" AND reason IS NULL" if reason == "unclear" else ""), (reason, flag))
     return flag
 
 
@@ -1216,7 +1230,14 @@ def confused(conn, step_id: int, deeper: str | None = None, question: str | None
         titles = {"answer": question}
     else:
         prompt, titles = CONFUSED[reason or mode]
-        prompt = prompt.format(context=context, guard=guard, anchor=ANCHOR)
+        # A reading the grader found his answers right under: the rewording rules it out.
+        # A held guess's question gets none: the grader wrote it knowing the answer.
+        readings = "" if reason != "unclear" or reading.held(conn, step) else "".join(
+            f"\nRead another way, an answer was right: {r[len(grading.SECOND_READING):]}"
+            for (r,) in conn.execute(
+                "SELECT DISTINCT reason FROM rewrite_flags WHERE card_id = ? AND reason LIKE ?"
+                " ORDER BY reason", (step["card_id"], grading.SECOND_READING + "%")))
+        prompt = prompt.format(context=context, guard=guard, anchor=ANCHOR, readings=readings)
     with conn:
         log = conn.execute(
             "INSERT INTO confusions (flag_id, step_id, attempt_id, mode, asked, created_at)"

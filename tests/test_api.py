@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fsrs import Rating
 
-from learn import api, lessons, llm, session, speech, store, streak
+from learn import api, grading, lessons, llm, session, speech, store, streak
 
 
 @pytest.fixture
@@ -1308,3 +1308,41 @@ def test_version_is_pyprojects(call):
     with open(Path(__file__).parents[1] / "pyproject.toml", "rb") as f:
         want = tomllib.load(f)["project"]["version"]
     assert call("GET", "/version") == (200, {"version": want})
+
+
+def test_an_answer_right_under_a_second_reading_flags_its_card_and_the_rewording_names_it(
+        call, conn, fake):
+    """Issue 58: a question that reads two ways grades the other reading's answer Hard and
+    flags the card with that reading; "Asked another way" is told to name what was
+    ambiguous and to rule that reading out."""
+    step = first_question(call)
+    sid, path = step["session_id"], f"/steps/{step['step_id']}/confusing"
+    reading = '"later calls" can mean calls made through a name bound before the rebinding.'
+    fake.other_reading = reading
+    aid = call("POST", f"/sessions/{sid}/attempts", {
+        "step_id": step["step_id"], "answer": "they still run the old one", "client": {}})[1][
+        "attempt_id"]
+    graded(call, aid)
+    proposed, reason = conn.execute("SELECT proposed, reason FROM attempts WHERE id = ?",
+                                    (aid,)).fetchone()
+    assert proposed == Rating.Hard and reason.startswith(f"Right under another reading: {reading}")
+    flag = (sid, None, step["card_id"], grading.SECOND_READING + reading)
+    assert [tuple(f) for f in conn.execute(
+        "SELECT session_id, step_id, card_id, reason FROM rewrite_flags")] == [flag]
+    # He says it's unclear: the rewording names the intended referent and rules out the
+    # reading his answer took; the flag keeps the reading, which says more than "unclear".
+    out = call("POST", path, {"reason": "unclear"})[1]
+    assert out["sections"][0]["title"] == "Asked another way"
+    reword = next(p for p in reversed(fake.prompts) if p.startswith("Reword"))
+    assert f"Read another way, an answer was right: {reading}" in reword
+    assert "names the intended one outright" in reword
+    assert "(which approach, which code, which version, which step)" in reword
+    assert [tuple(f) for f in conn.execute(
+        "SELECT session_id, step_id, card_id, reason FROM rewrite_flags")] == [flag]
+
+
+def test_a_rewording_with_no_second_reading_still_names_what_was_ambiguous(call, fake):
+    step = first_question(call)
+    call("POST", f"/steps/{step['step_id']}/confusing", {"reason": "unclear"})
+    reword = next(p for p in reversed(fake.prompts) if p.startswith("Reword"))
+    assert "names the intended one outright" in reword and "Read another way" not in reword

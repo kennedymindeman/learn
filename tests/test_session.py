@@ -258,7 +258,7 @@ def test_attempt_logs_signals_and_grades(conn, fake):
     assert (a["device"], a["input_mode"], a["edits"], a["hints"], a["confidence"]) == (
         "iPhone14,7", "dictation", 2, 0, 3)
     assert a["received_at"] and a["card_version"] == 1 and a["answer_len"] == 14
-    assert a["proposed"] == a["final"] == Rating.Good and a["prompt_version"] == "grade-v3"
+    assert a["proposed"] == a["final"] == Rating.Good and a["prompt_version"] == grading.PROMPT_VERSION
     assert a["overridden_at"] is None
 
 
