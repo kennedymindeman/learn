@@ -3,6 +3,7 @@
 import hmac
 import json
 import re
+import sqlite3
 import threading
 import traceback
 import urllib.parse
@@ -121,14 +122,16 @@ def get_lesson_page(conn, body, lesson_id):
 def run_lesson_page(conn, body, lesson_id):
     """The lesson page running session ?session=id: answers, grades and "I don't get
     this", through the session endpoints below."""
-    return _page(lesson_page(conn, int(lesson_id)) | {"session": int(body["session"])})
+    return _page(lesson_page(conn, int(lesson_id)) | {"session": int(body["session"]),
+                                                      "glossary": store.glossary(conn)})
 
 
 @route("GET", "/review/page", table=SESSION_ROUTES)
 def run_review_page(conn, body):
     """The lesson page running session ?session=id, which has no lesson of its own: due
     reviews, then unfinished lesson cards."""
-    return _page({"title": "Review", "items": [], "steps": [], "session": int(body["session"])})
+    return _page({"title": "Review", "items": [], "steps": [], "session": int(body["session"]),
+                  "glossary": store.glossary(conn)})
 
 
 def _page(data):
@@ -188,6 +191,76 @@ def post_card_edit(conn, body, card_id):
             raise ValueError("a multiple-choice card's answer must be one of its options")
     reset = store.edit_card(conn, int(card_id), **body)
     return 200, {"card_id": card["id"], "version": card["version"] + 1, "reset": reset}
+
+
+CARD_FIELDS = ("prompt", "answer", "source", "kind", "options", "explanation", "due")
+
+
+@route("GET", "/cards")
+def get_cards(conn, body):
+    """Cards whose question or answer holds ?q= (all without it), newest first, at most
+    ?limit= (default 50)."""
+    q, limit = f"%{body.get('q', '')}%", int(body.get("limit", 50))
+    rows = conn.execute("SELECT * FROM cards WHERE prompt LIKE ? OR answer LIKE ?"
+                        " ORDER BY id DESC LIMIT ?", (q, q, limit))
+    return 200, {"cards": [_card(r) for r in rows]}
+
+
+@route("GET", r"/cards/(\d+)")
+def get_one_card(conn, body, card_id):
+    card = store.get_card(conn, int(card_id))
+    if card is None:
+        raise KeyError(card_id)
+    return 200, _card(card)
+
+
+def _card(r):
+    return {"card_id": r["id"], **{k: r[k] for k in CARD_FIELDS},
+            "options": json.loads(r["options"] or "null")}
+
+
+@route("GET", "/concepts")
+def get_concepts(conn, body):
+    """His concepts and their state (known, learnable or unprobed); ?state= picks one."""
+    rows = conn.execute("SELECT name, state FROM concepts WHERE ? IN ('', state) ORDER BY name",
+                        (body.get("state", ""),))
+    return 200, {"concepts": [dict(r) for r in rows]}
+
+
+@route("GET", "/glossary")
+def get_glossary(conn, body):
+    """The shared glossary flash cards take their tooltips from."""
+    return 200, {"terms": store.glossary(conn)}
+
+
+@route("POST", "/glossary")
+def post_term(conn, body):
+    """Add a term: {term, definition, aliases?, example?}."""
+    return 201, {"term_id": _save_term(conn, None, body, new=True)}
+
+
+@route("POST", r"/glossary/(\d+)")
+def post_term_edit(conn, body, term_id):
+    """Change any of a term's term, aliases, definition and example."""
+    return 200, {"term_id": _save_term(conn, int(term_id), body, new=False)}
+
+
+def _save_term(conn, term_id, body, new):
+    body = {k: v for k, v in body.items() if k != "timezone"}
+    if not body or set(body) - set(store.GLOSSARY_FIELDS):
+        raise ValueError(f"send one or more of {', '.join(store.GLOSSARY_FIELDS)}")
+    if new and not {"term", "definition"} <= set(body):
+        raise ValueError("term and definition are required")
+    for f, v in body.items():
+        if f == "aliases":
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise ValueError("aliases must be a list of strings")
+        elif not isinstance(v, str) or f != "example" and not v.strip():
+            raise ValueError(f"{f} must be a{' non-empty' * (f != 'example')} string")
+    try:
+        return store.save_term(conn, term_id, **body)
+    except sqlite3.IntegrityError:
+        raise LookupError("a term with this name already exists") from None
 
 
 @route("POST", r"/steps/(\d+)/confusing")

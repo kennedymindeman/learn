@@ -1,11 +1,10 @@
 import json
-
-import pytest
 import sqlite3
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import pytest
 from fsrs import Card, Rating, State
 
 from learn import store, streak
@@ -150,10 +149,10 @@ def old_app_db(path):
         clarification TEXT NOT NULL DEFAULT '');
         CREATE TABLE reviews (id INTEGER PRIMARY KEY, card_id INTEGER NOT NULL, ts TEXT NOT NULL,
         rating INTEGER NOT NULL, answer_text TEXT NOT NULL DEFAULT '', latency_ms INTEGER);""")
-    state = Card(due=datetime(2026, 10, 1, tzinfo=timezone.utc))
+    state = Card(due=datetime(2026, 10, 1, tzinfo=UTC))
     state, _ = store.scheduler.review_card(state, Rating.Good, datetime(2026, 9, 1,
-                                                                        tzinfo=timezone.utc))
-    fresh = Card(due=datetime(2026, 9, 27, tzinfo=timezone.utc))  # Learning, never reviewed
+                                                                        tzinfo=UTC))
+    fresh = Card(due=datetime(2026, 9, 27, tzinfo=UTC))  # Learning, never reviewed
     rows = [("Due?", "yes", "lesson: X", "2026-10-01T00:00:00+00:00", None, "why", state),
             ("Retired?", "yes", "x", "2026-10-01T00:00:00+00:00", "2026-10-02", "", state),
             ("Later?", "yes", "x", "2027-01-01T00:00:00+00:00", None, "", state),
@@ -185,7 +184,7 @@ def port_logs(conn, prompt):
                         " WHERE c.prompt = ?", (prompt,)).fetchall()
 
 
-AT = datetime(2026, 11, 4, 15, tzinfo=timezone.utc)  # 09:00 in Chicago: review day Nov 4
+AT = datetime(2026, 11, 4, 15, tzinfo=UTC)  # 09:00 in Chicago: review day Nov 4
 TODAY_4AM = "2026-11-04T10:00:00+00:00"  # 04:00 Chicago, when review day Nov 4 starts
 
 
@@ -253,7 +252,7 @@ def test_port_brings_reviewed_cards_due_later_with_their_due(tmp_path, conn):
     assert ported(conn, "Next month?")["due"] == "2026-12-01T00:00:00+00:00"
     assert ported(conn, "Later?")["due"] == "2027-01-01T00:00:00+00:00"
     assert ported(conn, "Retired?") is None
-    due = [r["prompt"] for r in store.due_cards(conn, datetime(2026, 12, 2, tzinfo=timezone.utc))]
+    due = [r["prompt"] for r in store.due_cards(conn, datetime(2026, 12, 2, tzinfo=UTC))]
     assert "Next month?" in due and "Later?" not in due
 
 
@@ -261,7 +260,7 @@ def overdue_db(path, n):
     """old_app_db plus `n` reviewed cards long overdue, inserted newest-due first."""
     state = old_app_db(path)
     src = sqlite3.connect(path)
-    dues = [(datetime(2026, 8, 1, tzinfo=timezone.utc) + timedelta(hours=7 * i)).isoformat()
+    dues = [(datetime(2026, 8, 1, tzinfo=UTC) + timedelta(hours=7 * i)).isoformat()
             for i in range(n)]
     src.executemany("INSERT INTO cards (prompt, reference, source, created_at, fsrs_state, due)"
                     " VALUES (?, 'a', 'x', '2026-07-01', ?, ?)",
@@ -415,3 +414,26 @@ def test_asked_changed_compares_values_not_the_fields_sent(conn):
         conn.execute("INSERT INTO card_versions VALUES (?, 6, ?, 0, 'x')",
                      (cid, json.dumps({"prompt": "What is X?"})))
     assert store.asked_changed(conn, cid, 5)
+
+
+def test_spoilers_hide_terms_that_give_the_answer_away(conn):
+    closure = store.save_term(conn, term="Closure", aliases=["closures"],
+                              definition="A function that keeps the variables of the scope"
+                                         " it was made in.")
+    decorator = store.save_term(conn, term="Decorator",
+                                definition="A callable that takes a function and returns one.")
+    late = store.save_term(conn, term="Late binding",
+                           definition="Names are looked up when the code runs.")
+
+    def hidden(answer):
+        return {int(k[1:]) for k in store.spoilers(conn, answer)}
+
+    assert hidden("Closures") == {closure}  # the term itself, by an alias
+    assert hidden("when the code runs") == {late}  # the whole answer is in the definition
+    assert hidden("It keeps the variables of its scope") == {closure}  # most of its words
+    assert hidden("A list of numbers") == set()
+    assert hidden("disclosure") == set()  # whole words only
+    store.save_term(conn, decorator, definition="Wraps a function.", aliases=["wrapper"])
+    assert [g["aliases"] for g in store.glossary(conn) if g["id"] == decorator] == [["wrapper"]]
+    with pytest.raises(KeyError):
+        store.save_term(conn, 999, definition="x")
