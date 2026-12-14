@@ -1,6 +1,7 @@
 import json
 import re
 
+import pytest
 from conftest import FakeLLM
 from fsrs import Rating
 
@@ -295,3 +296,27 @@ def test_the_grader_is_asked_for_a_second_reading(conn, fake):
     assert "right under another reasonable reading" in fake.prompts[0]
     assert "(which approach, which code, which version)" in fake.prompts[0]
     assert '"other_reading": null or' in fake.prompts[0]
+
+
+def test_a_follow_up_is_asked_only_for_a_close_answer_and_a_listed_missing_unit(
+        conn, monkeypatch):
+    """#61: a fail, a pass or a second reading gets none, and makes no model call (conftest
+    fails any). A follow-up naming a unit that isn't missing, a blank question or a
+    model failure: none, and the grade stands."""
+    c = card(conn)
+    marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": False}]
+    close = {"proposed": Rating.Hard, "idea_units": marks, "other_reading": None}
+    for g in ({**close, "proposed": Rating.Again}, {**close, "other_reading": "r"},
+              {**close, "idea_units": [marks[0]]}, {**close, "idea_units": None}):
+        assert grading.probe(c, "X only", g) is None
+    for reply in ({"unit": "X", "question": "q?"}, {"unit": "Y", "question": " "},
+                  {"unit": None, "question": None}, ["Y"]):
+        monkeypatch.setattr(llm, "ask", lambda p, r=reply: (r, "m"))
+        assert grading.probe(c, "X only", close) is None, reply
+    monkeypatch.setattr(llm, "ask", lambda p: ({"unit": " y.", "question": " Y or not? ",
+                                                "expects": "Y"}, "m"))
+    assert grading.probe(c, "X only", close) == {
+        "unit": "Y", "question": "Y or not?", "expects": "Y", "prompt_version": "probe-v1"}
+    monkeypatch.setattr(llm, "ask", lambda p: ({"knows": "yes"}, "m"))
+    with pytest.raises(TypeError):
+        grading.check_probe(c, {"unit": "Y", "question": "q", "expects": "Y"}, "Y")

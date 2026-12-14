@@ -172,3 +172,82 @@ def grade(card, given: str) -> dict:
     except Exception:  # noqa: BLE001 -- a pass stays Good without stage two
         proposed = Rating.Good
     return out | {"proposed": proposed, "reason": reason}
+
+
+PROBE_VERSION = "probe-v1"
+
+PROBE = """A free-recall answer was graded close: it leaves out these required idea units.
+Question: {prompt}
+Reference answer: {answer}
+Answer given: {given}
+Missing idea units:
+{units}
+
+Does the answer seem to imply one of them: it follows from what the answer says, but the
+answer doesn't state it, so one answer can't tell implied from absent? If so, write one short
+follow-up question that tests only that unit, answerable in a few words, that neither states
+nor hints at the unit. Example: Q "Why does a type -> item ID -> setting folder tree fight you
+when you want peak value for every item at one setting?" A "You walk each directory, collect
+the data at the bottom, and regroup it." Missing unit "the tree fixes one grouping order".
+Follow-up: "Is peak value per item type easy or hard in that tree?" expects "easy: the tree
+already groups by type". A unit the answer says nothing toward is not implied: null.
+Reply with only a JSON object: {{"unit": "the missing unit, as listed" or null,
+  "question": "..." or null, "expects": "what a reply that knows the unit says"}}"""
+
+PROBE_CHECK = """A learner was asked a follow-up question to see whether he knows one idea unit
+his answer left out. Does his reply show he knows it? Judge meaning, not wording: a short or
+plain reply that gets it right counts. A wrong, hedged or blank reply ("maybe", "I don't
+know") doesn't.
+Card question: {prompt}
+Reference answer: {answer}
+Idea unit: {unit}
+Follow-up question: {question}
+A reply that knows it says: {expects}
+His reply: {reply}
+Reply with only a JSON object: {{"knows": true or false, "reason": "one line"}}"""
+
+
+def probe(card, given: str, g: dict) -> dict | None:
+    """One follow-up question for a close answer that seems to imply a missing unit:
+    {unit, question, expects, prompt_version}. None for any other grade (a fail, a pass, a
+    second reading), when no missing unit seems implied, or when the model fails: the grade
+    then stands as it is."""
+    missing = [m["unit"] for m in g.get("idea_units") or [] if not m["present"]]
+    if g["proposed"] != Rating.Hard or g.get("other_reading") or not missing:
+        return None
+    try:
+        r, _ = llm.ask(PROBE.format(prompt=card["prompt"], answer=card["answer"], given=given,
+                                    units="\n".join(f"- {u}" for u in missing)))
+        unit = next((u for u in missing if isinstance(r.get("unit"), str)
+                     and _norm(r["unit"]) == _norm(u)), None)
+        question = r.get("question")
+        if unit is None or not isinstance(question, str) or not question.strip():
+            return None
+        return {"unit": unit, "question": question.strip(),
+                "expects": str(r.get("expects") or ""), "prompt_version": PROBE_VERSION}
+    except Exception:  # noqa: BLE001 -- no follow-up: the grade stands
+        return None
+
+
+def check_probe(card, p: dict, reply: str) -> bool:
+    """Whether his reply to the follow-up `p` shows he knows its unit. Raises when the
+    model fails or answers out of shape."""
+    r, _ = llm.ask(PROBE_CHECK.format(prompt=card["prompt"], answer=card["answer"],
+                                      unit=p["unit"], question=p["question"],
+                                      expects=p["expects"], reply=reply.strip()))
+    if not isinstance(r.get("knows"), bool):
+        raise TypeError("the follow-up check's knows is not true or false")
+    return r["knows"]
+
+
+def probed(units, marks, unit: str) -> tuple[list, Rating, str]:
+    """A right follow-up: `unit` counts. The marks with it present, the grade they earn
+    (every required unit present: Good, a pass's default; else still Hard), and the note
+    that says so."""
+    marks = [m | {"present": True} if m["unit"] == unit else m for m in marks]
+    got, of = _credit(units, marks)
+    if got == of:
+        return marks, Rating.Good, f'Your follow-up showed "{unit}", so every idea is there.'
+    left = "; ".join(m["unit"] for m in marks if not m["present"])
+    return marks, Rating.Hard, (f'Your follow-up showed "{unit}", so it counts. {got} of {of}'
+                                f" ideas; still missing: {left}.")

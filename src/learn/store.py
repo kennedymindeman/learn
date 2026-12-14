@@ -146,7 +146,11 @@ CREATE TABLE IF NOT EXISTS attempts (
     grader_model TEXT, prompt_version TEXT, overridden_at TEXT,
     moved_on_at TEXT,                       -- the grade applies once he has moved on
     -- Effects of applying the grade, so an override can undo them.
-    review_log_id INTEGER, retry_step_id INTEGER, settled INTEGER NOT NULL DEFAULT 0
+    review_log_id INTEGER, retry_step_id INTEGER, settled INTEGER NOT NULL DEFAULT 0,
+    -- A follow-up on a close answer that seems to imply a missing unit (session.answer_probe).
+    probe TEXT,                             -- JSON {unit, question, expects, prompt_version}
+    probe_answer TEXT,                      -- his reply, set once
+    probe_result TEXT                       -- right | wrong | failed | skipped (left unanswered)
 );
 CREATE TABLE IF NOT EXISTS rewrite_flags (  -- cards flagged for rewrite: "I don't get
     id INTEGER PRIMARY KEY,                   -- this", one flag per card per session
@@ -277,7 +281,8 @@ INSERT OR IGNORE INTO settings VALUES ('budget_start', date('now'));
 
 
 # Columns added after their table, as (table, column): connect() adds them to older databases.
-ADDED_COLUMNS = [("rewrite_flags", "reason"), ("items", "diagram"), ("steps", "diagram")]
+ADDED_COLUMNS = [("rewrite_flags", "reason"), ("items", "diagram"), ("steps", "diagram"),
+                 ("attempts", "probe"), ("attempts", "probe_answer"), ("attempts", "probe_result")]
 
 
 def db_path() -> Path:
