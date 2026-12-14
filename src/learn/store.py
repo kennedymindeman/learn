@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     grade_tries INTEGER NOT NULL DEFAULT 0,
     idea_units TEXT,                        -- JSON: grader's present/absent marks
     proposed INTEGER, final INTEGER, reason TEXT,
+    other_reading TEXT,                     -- the reading it was right under (grading.grade)
     grader_model TEXT, prompt_version TEXT, overridden_at TEXT,
     moved_on_at TEXT,                       -- the grade applies once he has moved on
     -- Effects of applying the grade, so an override can undo them.
@@ -156,7 +157,9 @@ CREATE TABLE IF NOT EXISTS rewrite_flags (  -- cards flagged for rewrite: "I don
     step_id INTEGER REFERENCES steps (id),  -- an explanation card
     card_id INTEGER REFERENCES cards (id),  -- a question card
     created_at TEXT NOT NULL,
-    reason TEXT                             -- unclear: he said the question is unclear
+    reason TEXT                             -- its marks, one per line: unclear (he said the
+                                            -- question is unclear, alone), two-part, or
+                                            -- second reading: ... (lessons.flag_for_rewrite)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS rewrite_flags_step ON rewrite_flags (session_id, step_id);
 CREATE UNIQUE INDEX IF NOT EXISTS rewrite_flags_card ON rewrite_flags (session_id, card_id);
@@ -277,7 +280,8 @@ INSERT OR IGNORE INTO settings VALUES ('budget_start', date('now'));
 
 
 # Columns added after their table, as (table, column): connect() adds them to older databases.
-ADDED_COLUMNS = [("rewrite_flags", "reason"), ("items", "diagram"), ("steps", "diagram")]
+ADDED_COLUMNS = [("rewrite_flags", "reason"), ("items", "diagram"), ("steps", "diagram"),
+                 ("attempts", "other_reading")]
 
 
 def db_path() -> Path:

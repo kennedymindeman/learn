@@ -1132,16 +1132,29 @@ def _flag(conn, step, reason=None) -> int:
 
 def flag_for_rewrite(conn, session_id, step_id, card_id, reason=None) -> int:
     """The card's rewrite flag in a session, made if missing, marked with `reason` if
-    given. "unclear", the vaguest reason, marks only a flag without one: it never hides a
-    second reading the grader found or a two-part card. Returns its id."""
+    given (_mark). Returns its id."""
     conn.execute("INSERT OR IGNORE INTO rewrite_flags (session_id, step_id, card_id, created_at)"
                  " VALUES (?,?,?,?)", (session_id, step_id, card_id, store.now().isoformat()))
     flag = conn.execute("SELECT id FROM rewrite_flags WHERE session_id IS ? AND step_id IS ?"
                         " AND card_id IS ?", (session_id, step_id, card_id)).fetchone()[0]
     if reason:
-        conn.execute("UPDATE rewrite_flags SET reason = ? WHERE id = ?"
-                     + (" AND reason IS NULL" if reason == "unclear" else ""), (reason, flag))
+        _mark(conn, flag, reason)
     return flag
+
+
+def _mark(conn, flag, reason) -> None:
+    """Add `reason` to a flag's marks, one per line, in one statement. "unclear", the
+    vaguest, marks only a flag without one and gives way to any other; the rest are kept
+    together, so a second reading or a two-part mark is never lost."""
+    if reason == "unclear":
+        conn.execute("UPDATE rewrite_flags SET reason = ? WHERE id = ? AND reason IS NULL",
+                     (reason, flag))
+        return
+    conn.execute("UPDATE rewrite_flags SET reason = CASE"
+                 " WHEN reason IS NULL OR reason = 'unclear' THEN :r"
+                 " WHEN instr(char(10) || reason || char(10), char(10) || :r || char(10))"
+                 " THEN reason ELSE reason || char(10) || :r END WHERE id = :f",
+                 {"r": reason, "f": flag})
 
 
 def _offer(card) -> dict | None:
@@ -1233,10 +1246,11 @@ def confused(conn, step_id: int, deeper: str | None = None, question: str | None
         # A reading the grader found his answers right under: the rewording rules it out.
         # A held guess's question gets none: the grader wrote it knowing the answer.
         readings = "" if reason != "unclear" or reading.held(conn, step) else "".join(
-            f"\nRead another way, an answer was right: {r[len(grading.SECOND_READING):]}"
-            for (r,) in conn.execute(
-                "SELECT DISTINCT reason FROM rewrite_flags WHERE card_id = ? AND reason LIKE ?"
-                " ORDER BY reason", (step["card_id"], grading.SECOND_READING + "%")))
+            f"\nRead another way, an answer was right: {m[len(grading.SECOND_READING):]}"
+            for m in sorted({m for (r,) in conn.execute(
+                "SELECT reason FROM rewrite_flags WHERE card_id = ? AND reason LIKE ?",
+                (step["card_id"], "%" + grading.SECOND_READING + "%"))
+                for m in r.split("\n") if m.startswith(grading.SECOND_READING)}))
         prompt = prompt.format(context=context, guard=guard, anchor=ANCHOR, readings=readings)
     with conn:
         log = conn.execute(
@@ -1280,7 +1294,7 @@ def confused(conn, step_id: int, deeper: str | None = None, question: str | None
             raise LookupError(failed)
         sections = [split[0] | {"note": SPLIT_NOTE}]
         with conn:
-            conn.execute("UPDATE rewrite_flags SET reason = ? WHERE id = ?", (TWO_PART, flag))
+            _mark(conn, flag, TWO_PART)
     if not sections:
         raise RuntimeError("the model gave no explanation")
     if answer and reason != "unclear":  # the backstop to NO_GIVEAWAY; a rewording has _plain
