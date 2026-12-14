@@ -7,7 +7,12 @@ from fsrs import Rating
 
 from learn import llm
 
-PROMPT_VERSION = "grade-v3"
+PROMPT_VERSION = "grade-v5"
+# A rewrite flag's reason when an answer was right under another reading of its question.
+SECOND_READING = "second reading: "
+# What a model writes when it means there is no second reading.
+NO_READING = {"", "null", "none", "nil", "n/a", "na", "no", "not applicable", "no other reading",
+              "no second reading", "no other reasonable reading"}
 
 RULES = """Rules:
 - An answer about a different concept fails, even if what it says is true. A vague or
@@ -45,10 +50,15 @@ fail: a wrong claim about the idea, an answer about a different concept, a blank
 Unsure between pass and close: close. Unsure between close and fail: close.
 For close, the note starts with what the answer got right, then names the missing idea in
 one sentence.
+Second reading: when the answer doesn't pass but is right under another reasonable reading
+of the question's wording, give that reading in other_reading: name the words that can be
+read two ways (which approach, which code, which version) and what the answer took them to
+mean. The wording must really allow that reading. An answer wrong under every reading, or
+about a different concept, has none: null.
 Reply with only a JSON object:
 {{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
   "note": "one or two sentences for the learner: what was right and what was missing, what
-  was wrong, or why it passed"}}"""
+  was wrong, or why it passed", "other_reading": null or "..."}}"""
 
 STAGE2 = """This answer already passed. Rate it Hard, Good, or Easy.
 Good is the default and should be most answers. Hard: correct but hesitant, partly
@@ -64,7 +74,23 @@ the same); a different number, outcome or value does.
 Question: {prompt}
 Reference answer: {answer}
 Answer given: {given}
-Reply with only a JSON object: {{"same": true or false, "reason": "one line"}}"""
+Second reading: when it is not the same but is right under another reasonable reading of
+the question's wording, give that reading in other_reading: name the words that can be read
+two ways (which approach, which code, which version) and what the answer took them to mean.
+The wording must really allow that reading. An answer wrong under every reading has none: null.
+Reply with only a JSON object: {{"same": true or false, "reason": "one line",
+  "other_reading": null or "..."}}"""
+
+WRONG_PICK = """A multiple-choice answer picked an option other than the intended one.
+Question: {prompt}
+Options: {options}
+Intended option: {answer}
+Option picked: {given}
+Is the picked option right under another reasonable reading of the question's wording? If so,
+give that reading in other_reading: name the words that can be read two ways (which approach,
+which code, which version) and what the pick took them to mean. The wording must really allow
+that reading. A pick wrong under every reading has none: null.
+Reply with only a JSON object: {{"other_reading": null or "..."}}"""
 
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""
@@ -85,56 +111,105 @@ def _credit(units, marks) -> tuple[int, int]:
     return sum(m["present"] for m in mine), len(units) or len(marks)
 
 
+def _marks(r1, units) -> list:
+    """Stage one's idea-unit marks. A malformed mark means the grader can't be trusted
+    here: he grades it himself."""
+    marks = r1["idea_units"]
+    if not isinstance(marks, list):
+        raise TypeError("the grader's idea_units is not a list")
+    if not all(isinstance(m, dict) and isinstance(m.get("unit"), str)
+               and isinstance(m.get("present"), bool) for m in marks):
+        raise ValueError("the grader returned a malformed idea-unit mark")
+    if units and not marks:
+        raise ValueError("the grader marked no idea unit")
+    return marks
+
+
+def _reading(r) -> str:
+    """The second reading in a grader's reply, on one line; "" when there is none, which a
+    placeholder such as "null" or "N/A" means too."""
+    other = r.get("other_reading") if isinstance(r, dict) else None
+    other = " ".join(other.split()) if isinstance(other, str) else ""
+    return "" if _norm(other).strip("()-") in NO_READING else other
+
+
+def _another(other, reason) -> dict:
+    """A miss that is right under `other`, another reading of the question: Hard."""
+    return {"proposed": Rating.Hard, "other_reading": other,
+            "reason": f"Right under another reading: {other} {reason}".strip()}
+
+
+def _exact(card, given) -> dict:
+    if _norm(given) == _norm(card["answer"]):
+        return {"proposed": Rating.Good, "reason": "Exact match."}
+    try:
+        r, model = llm.ask(SAME_VALUE.format(prompt=card["prompt"], answer=card["answer"],
+                                             given=given))
+        if not isinstance(r["same"], bool):
+            raise TypeError("the grader's same is not true or false")
+    except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
+        return {"proposed": None, "reason": f"(no proposal: {e})"}
+    reason, other = str(r.get("reason", "")), not r["same"] and _reading(r)
+    if other:
+        return {"model": model} | _another(other, reason)
+    return {"model": model, "proposed": Rating.Good if r["same"] else Rating.Again,
+            "reason": reason}
+
+
+def _mc(card, given) -> dict:
+    """A correct choice is weaker evidence than recall, so it never counts as Good. Only a
+    wrong pick asks the model, for a second reading; without one, or if the model fails,
+    it stays Again."""
+    if given == card["answer"]:
+        return {"proposed": Rating.Hard, "reason": "Correct choice."}
+    out = {"proposed": Rating.Again, "reason": "Not the right option."}
+    try:
+        r, model = llm.ask(WRONG_PICK.format(
+            prompt=card["prompt"], options="; ".join(json.loads(card["options"] or "[]")),
+            answer=card["answer"], given=given))
+    except Exception:  # noqa: BLE001 -- the rule grade stands without the model
+        return out
+    other = _reading(r)
+    return {"model": model} | _another(other, out["reason"]) if other else out
+
+
 def grade(card, given: str) -> dict:
     """Propose a grade for an answer to `card` (a cards row).
 
-    Returns {proposed: Rating|None, reason, idea_units, model, prompt_version}.
-    `proposed` is None when the grader failed, so a person must grade.
+    Returns {proposed: Rating|None, reason, idea_units, model, prompt_version,
+    other_reading}. `proposed` is None when the grader failed, so a person must grade.
+    `other_reading` is set when the answer misses but is right under another reasonable
+    reading of the question: the question's fault, so Hard, not Again.
     """
-    out = {"idea_units": None, "model": "rule", "prompt_version": PROMPT_VERSION}
+    out = {"idea_units": None, "model": "rule", "prompt_version": PROMPT_VERSION,
+           "other_reading": None}
     given = given.strip()
     if not given:
         return out | {"proposed": Rating.Again, "reason": "No answer given."}
     if card["kind"] == "mc":
-        # A correct choice is weaker evidence than recall, so it never counts as Good.
-        ok = given == card["answer"]
-        return out | {"proposed": Rating.Hard if ok else Rating.Again,
-                      "reason": "Correct choice." if ok else "Not the right option."}
+        return out | _mc(card, given)
     if card["kind"] == "exact":
-        if _norm(given) == _norm(card["answer"]):
-            return out | {"proposed": Rating.Good, "reason": "Exact match."}
-        try:
-            r, model = llm.ask(SAME_VALUE.format(prompt=card["prompt"], answer=card["answer"],
-                                                 given=given))
-            if not isinstance(r["same"], bool):
-                raise TypeError("the grader's same is not true or false")
-        except Exception as e:  # a failed proposal should not end the session
-            return out | {"proposed": None, "reason": f"(no proposal: {e})"}
-        return out | {"model": model, "proposed": Rating.Good if r["same"] else Rating.Again,
-                      "reason": str(r.get("reason", ""))}
+        return out | _exact(card, given)
     units = json.loads(card["idea_units"])
     try:
         r1, model = llm.ask(STAGE1.format(rules=RULES, prompt=card["prompt"], answer=card["answer"],
                                    units="\n".join(f"- {u}" for u in units) or NO_UNITS,
                                    given=given))
-        if not isinstance(r1["idea_units"], list):
-            raise TypeError("the grader's idea_units is not a list")
-        marks = r1["idea_units"]
-        # A malformed mark means the grader can't be trusted here: he grades it himself.
-        if not all(isinstance(m, dict) and isinstance(m.get("unit"), str)
-                   and isinstance(m.get("present"), bool) for m in marks):
-            raise ValueError("the grader returned a malformed idea-unit mark")
-        if units and not marks:
-            raise ValueError("the grader marked no idea unit")
+        marks = _marks(r1, units)
         out |= {"idea_units": marks, "model": model}
         # Required means required: a pass with an absent unit is only close, whatever the
         # model concluded. A near miss is Hard, so a roughly right answer isn't shown as
         # wrong. An unknown verdict is a KeyError: no proposal.
         complete = all(m["present"] for m in marks) and len(marks) >= len(units)
+        verdict = str(r1["verdict"]).strip().lower()
         missed = {"pass": None if complete else Rating.Hard, "close": Rating.Hard,
-                  "fail": Rating.Again}[str(r1["verdict"]).strip().lower()]
+                  "fail": Rating.Again}[verdict]
         reason = r1.get("note", "")
-    except Exception as e:  # a failed proposal should not end the session
+        # A pass, even one lowered to Hard for a missing unit, has no second reading.
+        if other := verdict != "pass" and _reading(r1):
+            out["other_reading"], missed = other, Rating.Hard
+            reason = _another(other, reason)["reason"]
+    except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
     if missed:
         got, of = _credit(units, marks)
@@ -144,6 +219,6 @@ def grade(card, given: str) -> dict:
     try:
         r2, _ = llm.ask(STAGE2.format(prompt=card["prompt"], answer=card["answer"], given=given))
         proposed = STAGE2_GRADES.get(str(r2.get("grade", "")).strip().lower(), Rating.Good)
-    except Exception:
+    except Exception:  # noqa: BLE001 -- a pass stays Good without stage two
         proposed = Rating.Good
     return out | {"proposed": proposed, "reason": reason}

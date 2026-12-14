@@ -163,6 +163,7 @@ class FakeLLM:
         self.contrasts = []  # contrast cards for successive calls, in order; then `contrast`
         self.rewrites = []  # rewordings for successive calls, in order; then the default
         self.unasked = []  # units the atomicity check calls unasked, beyond the mechanical flags
+        self.other_reading = None  # a failed answer's second reading, from stage one
         self.prompts, self.search = [], []
 
     def __call__(self, prompt, search=False):
@@ -193,7 +194,13 @@ class FakeLLM:
             ok = "right" in given
             return {"idea_units": [{"unit": u, "present": ok} for u in units],
                     "verdict": "pass" if ok else "fail",
-                    "note": "ok" if ok else "missing the mechanism"}
+                    "note": "ok" if ok else "missing the mechanism",
+                    "other_reading": None if ok else self.other_reading}
+        if prompt.startswith("Does this answer mean the same value"):  # only exact matches
+            return {"same": False, "reason": "a different value",
+                    "other_reading": self.other_reading}
+        if prompt.startswith("A multiple-choice answer picked"):
+            return {"other_reading": self.other_reading}
         if prompt.startswith("Check one review card"):  # agrees with every mechanical flag
             flags = prompt.split("Mechanical flags")[1]
             return {"two_part": "two-part" in flags,

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fsrs import Rating
 
-from learn import api, lessons, llm, session, speech, store, streak
+from learn import api, grading, lessons, llm, session, speech, store, streak
 
 
 @pytest.fixture
@@ -1358,3 +1358,124 @@ def test_version_is_pyprojects(call):
     with open(Path(__file__).parents[1] / "pyproject.toml", "rb") as f:
         want = tomllib.load(f)["project"]["version"]
     assert call("GET", "/version") == (200, {"version": want})
+
+
+def test_an_answer_right_under_a_second_reading_flags_its_card_and_the_rewording_names_it(
+        call, conn, fake):
+    """Issue 58: a question that reads two ways grades the other reading's answer Hard and
+    flags the card with that reading; "Asked another way" is told to name what was
+    ambiguous and to rule that reading out."""
+    step = first_question(call)
+    sid, path = step["session_id"], f"/steps/{step['step_id']}/confusing"
+    reading = '"later calls" can mean calls made through a name bound before the rebinding.'
+    fake.other_reading = reading
+    aid = call("POST", f"/sessions/{sid}/attempts", {
+        "step_id": step["step_id"], "answer": "they still run the old one", "client": {}})[1][
+        "attempt_id"]
+    graded(call, aid)
+    proposed, reason = conn.execute("SELECT proposed, reason FROM attempts WHERE id = ?",
+                                    (aid,)).fetchone()
+    assert proposed == Rating.Hard and reason.startswith(f"Right under another reading: {reading}")
+    flag = (sid, None, step["card_id"], grading.SECOND_READING + reading)
+    assert [tuple(f) for f in conn.execute(
+        "SELECT session_id, step_id, card_id, reason FROM rewrite_flags")] == [flag]
+    # He says it's unclear: the rewording names the intended referent and rules out the
+    # reading his answer took; the flag keeps the reading, which says more than "unclear".
+    out = call("POST", path, {"reason": "unclear"})[1]
+    assert out["sections"][0]["title"] == "Asked another way"
+    reword = next(p for p in reversed(fake.prompts) if p.startswith("Reword"))
+    assert f"Read another way, an answer was right: {reading}" in reword
+    assert "names the intended one outright" in reword
+    assert "(which approach, which code, which version, which step)" in reword
+    assert [tuple(f) for f in conn.execute(
+        "SELECT session_id, step_id, card_id, reason FROM rewrite_flags")] == [flag]
+
+
+def test_a_rewording_with_no_second_reading_still_names_what_was_ambiguous(call, fake):
+    step = first_question(call)
+    call("POST", f"/steps/{step['step_id']}/confusing", {"reason": "unclear"})
+    reword = next(p for p in reversed(fake.prompts) if p.startswith("Reword"))
+    assert "names the intended one outright" in reword and "Read another way" not in reword
+
+
+DEF = "What does a def statement create, and when does its body run?"
+DEF_READING = '"when" can mean when def runs; the answer took it that way.'
+TWO_PART_REWORDS = ["Put plainly: what does def make, and when does its body run?",
+                    "What object does def create, and when does its body run?"]
+
+
+def answer(call, sid, step, text):
+    return graded(call, call("POST", f"/sessions/{sid}/attempts", {
+        "step_id": step, "answer": text, "client": {}})[1]["attempt_id"])
+
+
+def flag_marks(conn):
+    return [r.split("\n") for (r,) in conn.execute("SELECT reason FROM rewrite_flags")]
+
+
+def last_reword(fake):
+    return next(p for p in reversed(fake.prompts) if p.startswith("Reword"))
+
+
+def test_a_later_two_part_tap_keeps_a_recorded_reading(call, conn, fake):
+    """PR 63 review: an "unclear" tap that finds the card two-part adds that mark; the
+    reading stays on the flag, and later rewordings still rule it out."""
+    _, sid, step = served_review(conn, DEF, "A function object bound to the name; when"
+                                 " the function is called.")
+    fake.other_reading = DEF_READING
+    answer(call, sid, step, "an object, at definition time")
+    fake.rewrites = list(TWO_PART_REWORDS)
+    out = call("POST", f"/steps/{step}/confusing", {"reason": "unclear"})[1]
+    assert out["sections"][0]["note"] == lessons.SPLIT_NOTE
+    assert flag_marks(conn) == [[grading.SECOND_READING + DEF_READING, "two-part"]]
+    call("POST", f"/steps/{step}/confusing", {"reason": "unclear"})
+    assert f"Read another way, an answer was right: {DEF_READING}" in last_reword(fake)
+    assert flag_marks(conn) == [[grading.SECOND_READING + DEF_READING, "two-part"]]
+
+
+def test_a_second_reading_keeps_an_earlier_two_part_mark(call, conn, fake):
+    _, sid, step = served_review(conn, DEF, "A function object bound to the name; when"
+                                 " the function is called.")
+    fake.rewrites = list(TWO_PART_REWORDS)
+    call("POST", f"/steps/{step}/confusing", {"reason": "unclear"})
+    assert flag_marks(conn) == [["two-part"]]
+    fake.other_reading = DEF_READING
+    answer(call, sid, step, "an object, at definition time")
+    assert flag_marks(conn) == [["two-part", grading.SECOND_READING + DEF_READING]]
+
+
+def test_a_retrys_second_reading_keeps_the_first(call, conn, fake):
+    """He regrades a reading's Hard to Again; the retry's answer is right under another
+    reading still. The session's one flag keeps both, and a rewording rules out both."""
+    cid, sid, step = served_review(conn, "Which function do later calls run after rebinding?",
+                                   "The new one, looked up by name.")
+    fake.other_reading = "reading A"
+    aid = answer(call, sid, step, "the old one")["attempt_id"]
+    call("POST", f"/attempts/{aid}/grade", {"grade": "again"})
+    fake.other_reading = "reading B"
+    while (nxt := call("POST", f"/sessions/{sid}/next")[1]).get("card_id") != cid:
+        assert nxt.get("kind") == "question", nxt  # only other cards come before the retry
+        answer(call, sid, nxt["step_id"], "x")
+    answer(call, sid, nxt["step_id"], "the old one")
+    assert flag_marks(conn) == [[grading.SECOND_READING + "reading A",
+                                 grading.SECOND_READING + "reading B"]]
+    call("POST", f"/steps/{nxt['step_id']}/confusing", {"reason": "unclear"})
+    assert ("Read another way, an answer was right: reading A\n"
+            "Read another way, an answer was right: reading B") in last_reword(fake)
+
+
+def test_a_new_card_right_only_under_another_reading_is_asked_again(call, conn, fake):
+    """A lesson card not yet scheduled: Hard, the question's fault, but no graduation on
+    it; a retry comes in the same session, as for a miss."""
+    step = first_question(call)
+    sid, cid = step["session_id"], step["card_id"]
+    fake.other_reading = '"later calls" can mean calls through a name bound before.'
+    aid = answer(call, sid, step["step_id"], "they still run the old one")["attempt_id"]
+    call("POST", f"/sessions/{sid}/next")  # moves on: the grade applies
+    session.drain()
+    att = conn.execute("SELECT * FROM attempts WHERE id = ?", (aid,)).fetchone()
+    assert (att["proposed"], att["final"], att["settled"]) == (Rating.Hard, Rating.Hard, 1)
+    assert att["review_log_id"] is None and att["retry_step_id"] is not None
+    assert conn.execute("SELECT count(*) FROM review_logs WHERE card_id = ?",
+                        (cid,)).fetchone()[0] == 0
+    assert store.get_card(conn, cid)["fsrs_card"] is None

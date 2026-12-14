@@ -102,7 +102,7 @@ def test_close_is_hard_and_skips_stage_two(conn, monkeypatch):
     g = grading.grade(card(conn), "X only")
     assert g["proposed"] == Rating.Hard and g["idea_units"] == marks and g["model"] == "m"
     assert g["reason"] == "1 of 2 ideas. Right about X; Y is missing."
-    assert g["prompt_version"] == "grade-v3"
+    assert g["prompt_version"] == grading.PROMPT_VERSION
 
 
 def test_fail_is_again_whatever_the_marks(conn, monkeypatch):
@@ -146,7 +146,9 @@ def test_rule_graded_kinds_need_no_model(conn):
     mc = store.get_card(conn, store.add_card(conn, "M", "a", "s", kind="mc",
                                              options=["a", "b", "c"]))
     assert grading.grade(mc, "a")["proposed"] == Rating.Hard  # correct choice is not Good
-    assert grading.grade(mc, "b")["proposed"] == Rating.Again
+    # A wrong pick asks for a second reading; when the model fails, the rule grade stands.
+    g = grading.grade(mc, "b")
+    assert (g["proposed"], g["model"], g["other_reading"]) == (Rating.Again, "rule", None)
     assert json.loads(mc["options"]) == ["a", "b", "c"]
 
 
@@ -243,3 +245,113 @@ def test_a_present_mark_for_an_unrequired_idea_earns_no_credit(conn, monkeypatch
         {"idea_units": marks, "verdict": "fail", "note": "missing A and B"}, "m"))
     g = grading.grade(c, "C")
     assert g["proposed"] == Rating.Again and g["reason"] == "missing A and B"
+
+
+EXTRACTION = ("A new study groups items differently. If the extraction code follows the proposed"
+              " approach, does it need rewriting?")
+READING = ('"the extraction code" can mean the current folder-walking code, which does need'
+           ' rewriting; the answer took it that way.')
+EXTRACTION_UNITS = ["no rewrite: grouping is data in the one table"]
+
+
+def test_an_answer_right_under_a_second_reading_is_hard_not_again(conn, monkeypatch):
+    """Issue 58: the learner answered from the current method, which the question's
+    wording allows; that is the question's fault, so Hard, with the reading named."""
+    c = store.get_card(conn, store.add_card(
+        conn, EXTRACTION, "No: a new grouping is a new column value, not new code.", "s",
+        idea_units=EXTRACTION_UNITS))
+    marks = [{"unit": EXTRACTION_UNITS[0], "present": False}]
+
+    def stage1(other, verdict="fail"):
+        return lambda p: ({"idea_units": marks, "verdict": verdict, "note": "Expected no.",
+                           "other_reading": other}, "m")
+    monkeypatch.setattr(llm, "ask", stage1(f" {READING} "))
+    g = grading.grade(c, "Yes, the queries change.")
+    assert g["proposed"] == Rating.Hard and g["other_reading"] == READING
+    assert g["reason"] == f"Right under another reading: {READING} Expected no."
+    assert g["prompt_version"] == grading.PROMPT_VERSION
+    # Wrong under every reading: still Again, with no reading.
+    for none in (None, "", "  ", 3):
+        monkeypatch.setattr(llm, "ask", stage1(none))
+        g = grading.grade(c, "Yes, the queries change.")
+        assert g["proposed"] == Rating.Again and g["other_reading"] is None, none
+    # A close answer stays Hard and gets the reading too.
+    monkeypatch.setattr(llm, "ask", stage1(READING, "close"))
+    assert grading.grade(c, "Probably.")["other_reading"] == READING
+
+
+def test_a_pass_ignores_a_second_reading(conn, monkeypatch):
+    def ask(p):
+        if p.startswith("This answer already passed"):
+            return {"grade": "good", "reason": "fine"}, "m"
+        return {"idea_units": [{"unit": "X", "present": True}, {"unit": "Y", "present": True}],
+                "verdict": "pass", "note": "Both.", "other_reading": READING}, "m"
+    monkeypatch.setattr(llm, "ask", ask)
+    g = grading.grade(card(conn), "X and Y")
+    assert g["proposed"] == Rating.Good and g["other_reading"] is None
+    assert g["reason"] == "Both."
+
+
+def test_the_grader_is_asked_for_a_second_reading(conn, fake):
+    grading.grade(card(conn), "no idea really")
+    assert "right under another reasonable reading" in fake.prompts[0]
+    assert "(which approach, which code, which version)" in fake.prompts[0]
+    assert '"other_reading": null or' in fake.prompts[0]
+
+
+def test_an_exact_card_right_under_a_second_reading_is_hard_not_again(conn, fake):
+    """PR 63 review: the issue's own yes/no check is the short answer the lesson writer
+    makes an exact card, so the same-value check asks for a second reading too."""
+    c = store.get_card(conn, store.add_card(conn, EXTRACTION, "No", "s", kind="exact"))
+    fake.other_reading = READING
+    g = grading.grade(c, "Yes")
+    assert (g["proposed"], g["other_reading"]) == (Rating.Hard, READING)
+    assert g["reason"] == f"Right under another reading: {READING} a different value"
+    assert "right under another reasonable reading" in fake.prompts[0]
+    assert '"other_reading": null or' in fake.prompts[0]
+    fake.other_reading = None  # wrong under every reading: Again
+    g = grading.grade(c, "Yes")
+    assert (g["proposed"], g["other_reading"]) == (Rating.Again, None)
+
+
+def test_a_wrong_pick_right_under_a_second_reading_is_hard_not_again(conn, fake):
+    """Only a wrong pick asks the model, once; a right pick stays rule-graded."""
+    c = store.get_card(conn, store.add_card(conn, EXTRACTION, "No", "s", kind="mc",
+                                            options=["Yes", "No", "Only the queries"]))
+    fake.other_reading = READING
+    assert grading.grade(c, "No")["proposed"] == Rating.Hard and fake.prompts == []
+    g = grading.grade(c, "Yes")
+    assert (g["proposed"], g["other_reading"]) == (Rating.Hard, READING)
+    assert g["reason"] == f"Right under another reading: {READING} Not the right option."
+    assert len(fake.prompts) == 1 and "Option picked: Yes" in fake.prompts[0]
+    assert "Options: Yes; No; Only the queries" in fake.prompts[0]
+    fake.other_reading = None
+    g = grading.grade(c, "Yes")
+    assert (g["proposed"], g["other_reading"]) == (Rating.Again, None)
+
+
+def test_a_placeholder_for_no_reading_is_no_second_reading(conn, fake):
+    """A model that writes "null" or "N/A" means there is none: the miss stays Again and
+    nothing is flagged, on every kind of card."""
+    free = store.get_card(conn, store.add_card(conn, EXTRACTION, "No: one table.", "s",
+                                               idea_units=EXTRACTION_UNITS))
+    exact = store.get_card(conn, store.add_card(conn, EXTRACTION + " ", "No", "s",
+                                                kind="exact"))
+    mc = store.get_card(conn, store.add_card(conn, EXTRACTION + "  ", "No", "s", kind="mc",
+                                             options=["Yes", "No"]))
+    for junk in ("null", "None", "none", "N/A", "n/a", "No other reading.", "", " (none) "):
+        fake.other_reading = junk
+        for c in (free, exact, mc):
+            g = grading.grade(c, "Yes")
+            assert (g["proposed"], g["other_reading"]) == (Rating.Again, None), (junk, c["kind"])
+
+
+def test_a_pass_lowered_to_hard_ignores_a_second_reading(conn, monkeypatch):
+    """A pass verdict missing a required unit is Hard by rule, as before: like a full pass,
+    it takes no reading, so its reason is unchanged and its card isn't flagged."""
+    monkeypatch.setattr(llm, "ask", lambda p: ({
+        "idea_units": [{"unit": "X", "present": True}, {"unit": "Y", "present": False}],
+        "verdict": "pass", "note": "Right about X.", "other_reading": READING}, "m"))
+    g = grading.grade(card(conn), "X")
+    assert (g["proposed"], g["other_reading"]) == (Rating.Hard, None)
+    assert g["reason"] == "1 of 2 ideas. Right about X."
