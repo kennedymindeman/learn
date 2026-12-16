@@ -38,7 +38,7 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // A review the server recorded while the app wasn't looking: skip tonight's.
-            if phase != .inactive { Task { await Reminder.check(client) } }
+            if phase != .inactive { Task { try? await client.sendTimezone(); await Reminder.check(client) } }
         }
         .onAppear {
             // Relaunched mid-session: go straight back to the card he was on.

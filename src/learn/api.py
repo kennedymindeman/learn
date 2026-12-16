@@ -469,6 +469,14 @@ def get_today(conn, body):
     return 200, streak.today_status(conn)
 
 
+@route("POST", "/timezone")
+def post_timezone(conn, body):
+    """Sets the timezone from its X-Timezone header or {"timezone": name}, as every JSON
+    POST does; a GET never does. The app sends it before the GETs that count its days."""
+    row = conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()
+    return 200, {"timezone": row and row[0]}
+
+
 @route("POST", "/pauses")
 def post_pause(conn, body):
     today = store.today(conn).isoformat()
@@ -502,7 +510,8 @@ def make_handler(path, allowed_hosts, token=None):
             url = urllib.parse.urlsplit(self.path)
             for r in routes:
                 m, pattern, fn, want = r
-                match = pattern.match(url.path)
+                # Not url.path: an absolute-form or // target must match no route.
+                match = pattern.match(self.path.split("?")[0])
                 if m == method and match:
                     break
             else:
@@ -530,10 +539,12 @@ def make_handler(path, allowed_hosts, token=None):
                     body = json.loads(body or b"{}")
                     if not isinstance(body, dict):
                         raise ValueError("body must be a JSON object")
-                if method == "GET":
+                if method == "GET":  # an older app's ?timezone= and X-Timezone: never stored
                     body = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
-                if tz := self.headers.get("X-Timezone") or (
-                        isinstance(body, dict) and body.get("timezone")):
+                # Only a JSON request other than a GET sets the timezone: any page can make
+                # the browser send a GET (an <img>), but not that without a CORS preflight.
+                elif ctype == "application/json" and (
+                        tz := self.headers.get("X-Timezone") or body.get("timezone")):
                     store.set_timezone(conn, tz)
                 status, out = fn(conn, body, *match.groups())
             except KeyError:
