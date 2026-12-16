@@ -694,7 +694,7 @@ def spoilers(conn, answer: str, terms: list[dict] | None = None) -> list[str]:
     """Keys of glossary terms (`terms`, else the stored glossary) whose tooltip would give
     `answer` away before it shows: the term or an alias is in the answer, or the definition
     and example hold the whole answer, or at least two and more than half of its meaningful
-    longer words, two of them side by side."""
+    longer words: all of them, three or more, or two side by side."""
     low = answer.lower().strip(" \t\n.,;:!?`*'\"")
     whole = {s for s in (low, low.strip("()[]{} ")) if s}  # "map()" also as "map"
     words, out = set(_seq(answer)), []
@@ -707,11 +707,12 @@ def spoilers(conn, answer: str, terms: list[dict] | None = None) -> list[str]:
                       lambda m: (m[2] or names.get(m[1], m[1])).lower(), told)
         seq = _seq(told)
         shared = len(words & set(seq))
-        # Shared words scattered through the definition, like "function" and "called", are
-        # generic; a paraphrase of the answer puts two of them next to each other.
+        # Two shared words scattered through the definition, like "function" and "called",
+        # are generic; a paraphrase of the answer has them all, three, or two side by side.
         near = any(a != b and {a, b} <= words for a, b in pairwise(seq))
         if (any(_has(low, n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
                 or any(_has(told, s) for s in whole)
-                or near and shared >= 2 and 2 * shared > len(words)):
+                or shared >= 2 and 2 * shared > len(words)
+                and (shared == len(words) or shared >= 3 or near)):
             out.append(g["key"])
     return out

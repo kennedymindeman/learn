@@ -471,3 +471,27 @@ def test_spoilers_skip_a_definition_that_only_shares_scattered_words(conn):
     # Two of the answer's words side by side in the definition, in any order, still hide it.
     assert store.spoilers(conn, "Its scope's variables, kept") == [f"g{closure}"]
     assert f"g{callback}" in store.spoilers(conn, "A function you pass")
+
+
+@pytest.mark.parametrize(("answer", "definition"), [
+    # Every meaningful word of the answer, with other words between or in another order.
+    ("Shared state", "A lock that guards state several threads have shared."),
+    ("Shared state", "A lock guarding shared mutable state."),
+    ("Blocks other threads", ("Threads that try to take it while it is held are blocked:"
+                              " it blocks them.")),
+    ("Rebinding the name", "A name is changed at runtime by rebinding it."),
+    ("Requests per second", "How many requests a server handles each second."),
+    ("Binary search", "Python's module to search sorted lists, binary style."),
+    ("Garbage collection", "Collection of unreachable heap garbage by tracing roots."),
+    ("Immutable strings", "Reusing one copy of immutable Python strings."),
+    ("Hash table", "Python's built-in hash-based lookup table."),
+    ("Cache invalidation", "Time after which a cache entry needs invalidation."),
+    # Three or more scattered words, more than half of the answer's.
+    ("Garbage collection frees unreachable memory",
+     "Memory that nothing references is unreachable; the collector frees it."),
+    ("It caches results of earlier calls",
+     "Keep the results of a function's calls in a cache, keyed by earlier arguments."),
+])
+def test_spoilers_hide_a_paraphrase_whose_shared_words_are_apart(conn, answer, definition):
+    term = store.save_term(conn, term="Thing", definition=definition)
+    assert store.spoilers(conn, answer) == [f"g{term}"]
