@@ -314,6 +314,7 @@ def in_browser(monkeypatch, argv, size, drive, expected=()):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and errors.append(m.text))
         page.goto(url)
+        url = page.url  # the page the opened URL handed over to
         drive(page)
         browser.close()
     command.join(30)
