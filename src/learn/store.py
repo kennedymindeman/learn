@@ -323,8 +323,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
             if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
                 try:  # a database from before the column
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
-                except sqlite3.OperationalError:  # another connection added it first
-                    pass
+                except sqlite3.OperationalError:  # fine if another connection added it first
+                    if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                        raise  # "database is locked": no connection without the column
     except BaseException:
         conn.close()
         raise

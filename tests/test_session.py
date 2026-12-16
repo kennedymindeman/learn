@@ -151,6 +151,33 @@ def test_override_from_history_rewinds_and_reapplies(conn, fake):
     assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1").fetchone()[0] == 0
 
 
+def test_override_from_history_follows_the_second_reading_rule(conn, fake):
+    """#65: a lesson card right only under another reading is Hard and asked again, not
+    graduated; overriding that Hard to Good graduates it, and Good back to Hard undoes it."""
+    lessons.create(conn, "t")
+    sid = session.start(conn)
+    step = first_question(conn, sid)
+    fake.other_reading = '"later calls" can mean calls through a name bound before.'
+    aid = session.submit(conn, sid, step["step_id"], "wrong")["attempt_id"]
+    session.drain()
+    session.next_step(conn, sid)
+    fb = session.feedback(conn, aid)
+    assert (fb["final"], fb["applied"], fb["graduated"]) == ("hard", True, False)
+
+    def retries():
+        return conn.execute("SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?",
+                            (step["card_id"],)).fetchone()[0]
+    assert retries() == 1
+
+    fb = session.set_grade(conn, aid, "good")
+    assert fb["rescheduled"] and fb["graduated"] and retries() == 0
+    assert store.get_card(conn, step["card_id"])["fsrs_card"] is not None
+
+    fb = session.set_grade(conn, aid, "hard")
+    assert fb["rescheduled"] and not fb["graduated"] and retries() == 1
+    assert store.get_card(conn, step["card_id"])["fsrs_card"] is None
+
+
 def test_override_after_later_reviews_changes_only_the_grade(conn, fake):
     cid = graduate_old(conn, "Q")
     sid = session.start(conn)

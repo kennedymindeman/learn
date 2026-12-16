@@ -28,6 +28,32 @@ def test_connect_closes_what_it_opened_when_setup_fails(monkeypatch):
         opened[0].execute("SELECT 1")
 
 
+def test_connect_raises_a_lock_held_while_it_adds_a_column(tmp_path, monkeypatch):
+    """#55: only "another connection added it first" is swallowed, not "database is locked"."""
+    path = tmp_path / "old.db"
+    store.connect(path).close()
+    monkeypatch.setattr(store, "ADDED_COLUMNS", store.ADDED_COLUMNS + [("settings", "extra")])
+    real, other, before_alter = sqlite3.connect, sqlite3.connect(path), []
+
+    class Conn(sqlite3.Connection):
+        def execute(self, sql, *a):
+            if sql.startswith("ALTER TABLE"):
+                before_alter.pop()()
+            return super().execute(sql, *a)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda p, **kw: real(p, **kw | {"timeout": 0.1},
+                                                                 factory=Conn))
+    # Another writer holds the lock past the timeout: connect() fails, never a half schema.
+    before_alter.append(lambda: other.execute("BEGIN IMMEDIATE"))
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        store.connect(path)
+    other.rollback()
+    # Another connection added it first: that one is fine.
+    before_alter.append(lambda: other.execute("ALTER TABLE settings ADD COLUMN extra TEXT"))
+    conn = store.connect(path)
+    assert "extra" in {r[1] for r in conn.execute("PRAGMA table_info(settings)")}
+
+
 def test_added_card_waits_outside_reviews(conn):
     cid = store.add_card(conn, "Q", "A", "src", idea_units=["u"], source_span="span")
     assert store.due_cards(conn, store.now() + timedelta(days=365)) == []

@@ -1036,9 +1036,12 @@ def _set_grade(conn, aid, grade, client):
             log = att["review_log_id"] and conn.execute(
                 "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
             # One pass for another changes nothing applied, unless it was an FSRS review:
-            # a graduation always uses Good, and a passing retry has no effect.
-            same_effect = (att["final"] is not None and Rating(att["final"]) != Rating.Again
-                           and rating != Rating.Again and not (log and log["origin"] == "review"))
+            # a graduation always uses Good, and a passing retry has no effect. Hard right
+            # only under another reading isn't a pass for a card not yet scheduled (_apply).
+            passes = lambda r: r != Rating.Again and not (att["other_reading"]
+                                                         and r == Rating.Hard)
+            same_effect = (att["final"] is not None and passes(Rating(att["final"]))
+                           and passes(rating) and not (log and log["origin"] == "review"))
             if stale:
                 rescheduled = False
             elif att["settled"] and not same_effect:
