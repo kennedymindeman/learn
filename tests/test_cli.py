@@ -310,6 +310,38 @@ def test_the_session_server_answers_absolute_form_targets_404(conn, monkeypatch)
                       "//evil.example/version": 404}
 
 
+def test_the_session_server_answers_targets_starting_with_two_slashes_404(conn, monkeypatch):
+    """Python's http.server turns a leading // into / before the handler sees the path."""
+    import http.client
+    status = {}
+
+    def get(port, target, token=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.putrequest("GET", target, skip_host=True)
+        c.putheader("Host", f"127.0.0.1:{port}")
+        if token:
+            c.putheader("X-Learn-Token", token)
+        c.endheaders()
+        r = c.getresponse()
+        return r.status, r.getheader("Location")
+
+    def browser(url):
+        parts = urllib.parse.urlsplit(url)
+        status["//open"] = get(parts.port, "/" + parts.path)
+        status["///open"] = get(parts.port, "//" + parts.path)
+        page = handed_over(url)  # the code is still unused
+        query = urllib.parse.urlsplit(page).query
+        token = urllib.parse.parse_qs(query)["token"][0]
+        status["//review/page"] = get(parts.port, f"//review/page?{query}")
+        status["//version"] = get(parts.port, "//version", token)
+        end_session(page)
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    cli.review(conn)
+    assert status == dict.fromkeys(["//open", "///open", "//review/page", "//version"],
+                                   (404, None))
+
+
 def test_an_idle_connection_closes_quietly_and_real_errors_still_print(conn, capsys, monkeypatch):
     held = []
 

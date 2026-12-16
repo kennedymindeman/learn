@@ -507,11 +507,14 @@ def make_handler(path, allowed_hosts, token=None):
             host = urllib.parse.urlsplit(f"//{self.headers.get('Host', '')}").hostname
             if host not in allowed_hosts:  # blocks DNS-rebinding pages in a browser
                 return self._send(403, {"error": "unknown Host"})
+            # The target as sent: self.path has a leading // already made one /.
+            target = self.requestline.split()[1]
+            if not target.startswith("/") or target.startswith("//"):  # absolute-form, //host
+                return self._send(404, {"error": "not found"})
             url = urllib.parse.urlsplit(self.path)
             for r in routes:
                 m, pattern, fn, want = r
-                # Not url.path: an absolute-form or // target must match no route.
-                match = pattern.match(self.path.split("?")[0])
+                match = pattern.match(url.path)
                 if m == method and match:
                     break
             else:
@@ -543,9 +546,12 @@ def make_handler(path, allowed_hosts, token=None):
                     body = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
                 # Only a JSON request other than a GET sets the timezone: any page can make
                 # the browser send a GET (an <img>), but not that without a CORS preflight.
-                elif ctype == "application/json" and (
-                        tz := self.headers.get("X-Timezone") or body.get("timezone")):
-                    store.set_timezone(conn, tz)
+                elif ctype == "application/json":
+                    tz = self.headers.get("X-Timezone") or body.get("timezone")
+                    if not isinstance(tz, str | None):  # null: no zone sent
+                        raise ValueError(f"unknown timezone {tz!r}")
+                    if tz:
+                        store.set_timezone(conn, tz)
                 status, out = fn(conn, body, *match.groups())
             except KeyError:
                 status, out = 404, {"error": "not found"}

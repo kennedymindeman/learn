@@ -166,7 +166,8 @@ def run_session(conn, page: str) -> None:
                 super().log_error(fmt, *args)
 
         def do_GET(self):
-            if page_url := handover.pop(self.path.removeprefix("/open/"), None):
+            target = self.requestline.split()[1]  # as sent: self.path made a leading // one /
+            if target.startswith("/open/") and (page_url := handover.pop(target[6:], None)):
                 self.send_response(303)
                 self.send_header("Location", page_url)
                 self.send_header("Content-Length", "0")

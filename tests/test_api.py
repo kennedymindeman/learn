@@ -253,6 +253,22 @@ def test_absolute_form_and_double_slash_targets_are_404(call):
     assert raw_target(call.port, "//evil.example/version") == 404
 
 
+def test_a_target_starting_with_two_slashes_that_names_a_route_is_404(call):
+    """Python's http.server turns a leading // into / before the handler sees the path."""
+    for target in ("//version", "///version", "//today", "//progress",
+                   "//version?timezone=Asia/Tokyo"):
+        assert raw_target(call.port, target) == 404, target
+
+
+def test_a_timezone_that_is_not_a_string_is_400_and_not_stored(call, conn):
+    store.set_timezone(conn, "Europe/London")
+    for zone in (123, True, ["UTC"], 0, {"a": 1}):
+        status, out = call("POST", "/timezone", {"timezone": zone})
+        assert status == 400 and "timezone" in out["error"], zone
+    assert call("POST", "/timezone", {"timezone": None}) == (200, {"timezone": "Europe/London"})
+    assert stored_timezone(conn) == "Europe/London"
+
+
 def test_a_posted_card_must_ask_for_one_thing(call, conn, fake):
     base = {"prompt": "Why does X happen?", "answer": "Because Y.", "source": "s"}
     status, out = call("POST", "/cards", base | {"prompt": "What is X, and why does it matter?"})
