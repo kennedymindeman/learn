@@ -7,12 +7,9 @@ from fsrs import Rating
 
 from learn import llm
 
-PROMPT_VERSION = "grade-v5"
+PROMPT_VERSION = "grade-v6"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
-# What a model writes when it means there is no second reading.
-NO_READING = {"", "null", "none", "nil", "n/a", "na", "no", "not applicable", "no other reading",
-              "no second reading", "no other reasonable reading"}
 
 RULES = """Rules:
 - An answer about a different concept fails, even if what it says is true. A vague or
@@ -54,15 +51,18 @@ Second reading: when the answer doesn't pass but is right under another reasonab
 of the question's wording, give that reading in other_reading: name the words that can be
 read two ways (which approach, which code, which version) and what the answer took them to
 mean. The wording must really allow that reading. An answer wrong under every reading, or
-about a different concept, has none: null.
+about a different concept, has none: has_other_reading false, other_reading null.
 Reply with only a JSON object:
 {{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
   "note": "one or two sentences for the learner: what was right and what was missing, what
-  was wrong, or why it passed", "other_reading": null or "..."}}"""
+  was wrong, or why it passed", "has_other_reading": true or false,
+  "other_reading": null or "..."}}"""
 
 STAGE2 = """This answer already passed. Rate it Hard, Good, or Easy.
 Good is the default and should be most answers. Hard: correct but hesitant, partly
 garbled, or barely enough. Easy: complete, precise, and confident with nothing to fix.
+It already states every required idea, so a short answer is not "barely enough": a terse
+answer that states every idea, even in a few words, is Good.
 Question: {prompt}
 Reference answer: {answer}
 Answer given: {given}
@@ -77,9 +77,10 @@ Answer given: {given}
 Second reading: when it is not the same but is right under another reasonable reading of
 the question's wording, give that reading in other_reading: name the words that can be read
 two ways (which approach, which code, which version) and what the answer took them to mean.
-The wording must really allow that reading. An answer wrong under every reading has none: null.
+The wording must really allow that reading. An answer wrong under every reading has none:
+has_other_reading false, other_reading null.
 Reply with only a JSON object: {{"same": true or false, "reason": "one line",
-  "other_reading": null or "..."}}"""
+  "has_other_reading": true or false, "other_reading": null or "..."}}"""
 
 WRONG_PICK = """A multiple-choice answer picked an option other than the intended one.
 Question: {prompt}
@@ -89,8 +90,10 @@ Option picked: {given}
 Is the picked option right under another reasonable reading of the question's wording? If so,
 give that reading in other_reading: name the words that can be read two ways (which approach,
 which code, which version) and what the pick took them to mean. The wording must really allow
-that reading. A pick wrong under every reading has none: null.
-Reply with only a JSON object: {{"other_reading": null or "..."}}"""
+that reading. A pick wrong under every reading has none: has_other_reading false,
+other_reading null.
+Reply with only a JSON object: {{"has_other_reading": true or false,
+  "other_reading": null or "..."}}"""
 
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""
@@ -126,11 +129,13 @@ def _marks(r1, units) -> list:
 
 
 def _reading(r) -> str:
-    """The second reading in a grader's reply, on one line; "" when there is none, which a
-    placeholder such as "null" or "N/A" means too."""
-    other = r.get("other_reading") if isinstance(r, dict) else None
-    other = " ".join(other.split()) if isinstance(other, str) else ""
-    return "" if _norm(other).strip("()-") in NO_READING else other
+    """The second reading in a grader's reply, on one line; "" unless the grader says there
+    is one with has_other_reading true, whatever other_reading's text ("null", "N/A", "There
+    is no other reading.")."""
+    if not isinstance(r, dict) or r.get("has_other_reading") is not True:
+        return ""
+    other = r.get("other_reading")
+    return " ".join(other.split()) if isinstance(other, str) else ""
 
 
 def _another(other, reason) -> dict:
@@ -197,10 +202,13 @@ def grade(card, given: str) -> dict:
                                    given=given))
         marks = _marks(r1, units)
         out |= {"idea_units": marks, "model": model}
-        # Required means required: a pass with an absent unit is only close, whatever the
-        # model concluded. A near miss is Hard, so a roughly right answer isn't shown as
-        # wrong. An unknown verdict is a KeyError: no proposal.
-        complete = all(m["present"] for m in marks) and len(marks) >= len(units)
+        # Required means required: a pass with a required unit absent, or never marked (a
+        # mark is matched to its unit by name), is only close, whatever the model concluded.
+        # A near miss is Hard, so a roughly right answer isn't shown as wrong. An unknown
+        # verdict is a KeyError: no proposal.
+        present = {_norm(m["unit"]) for m in marks if m["present"]}
+        complete = (all(_norm(u) in present for u in units) if units
+                    else all(m["present"] for m in marks))
         verdict = str(r1["verdict"]).strip().lower()
         missed = {"pass": None if complete else Rating.Hard, "close": Rating.Hard,
                   "fail": Rating.Again}[verdict]
@@ -219,8 +227,11 @@ def grade(card, given: str) -> dict:
     try:
         r2, _ = llm.ask(STAGE2.format(prompt=card["prompt"], answer=card["answer"], given=given))
         proposed = STAGE2_GRADES.get(str(r2.get("grade", "")).strip().lower(), Rating.Good)
+        why = " ".join(str(r2.get("reason") or "").split())
     except Exception:  # noqa: BLE001 -- a pass stays Good without stage two
-        proposed = Rating.Good
+        proposed, why = Rating.Good, ""
+    if proposed != Rating.Good and why:  # Good is the default; any other pick says why
+        reason = f"{reason} {proposed.name}, not Good: {why}".strip()
     return out | {"proposed": proposed, "reason": reason}
 
 
