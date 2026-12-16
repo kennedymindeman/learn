@@ -338,8 +338,9 @@ def check_probe(card, p: dict, reply: str) -> bool:
 def probed(units, marks, unit: str) -> tuple[list, Rating, str]:
     """A right follow-up: `unit` counts. The marks with it present, the grade they earn
     (every required unit present: Good, a pass's default; else still Hard), and the note
-    that says so."""
-    marks = [m | {"present": True} if m["unit"] == unit else m for m in marks]
+    that says so. Every mark that names `unit` turns present, however it spells it, so a
+    unit the grader marked absent twice is not left half missing."""
+    marks = [m | {"present": True} if _norm(m["unit"]) == _norm(unit) else m for m in marks]
     got, of = _credit(units, marks)
     if got == of:
         return marks, Rating.Good, f'Your follow-up showed "{unit}", so every idea is there.'

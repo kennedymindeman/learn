@@ -593,3 +593,21 @@ def test_a_true_flag_with_a_placeholder_reading_is_no_reading(conn, fake):
 def test_the_grader_is_told_to_copy_each_unit_exactly(conn, fake):
     grading.grade(card(conn), "no idea really")
     assert "copy the unit's text exactly as it is listed above" in fake.prompts[0]
+
+
+def test_a_right_follow_up_counts_for_every_mark_that_names_its_unit():
+    """A unit the grader marked absent twice, spelled two ways: a right follow-up on it
+    turns both marks present, so the note never says it counts while it stays missing."""
+    twice = [{"unit": "Y", "present": False}, {"unit": "y.", "present": False}]
+    marks, proposed, note = grading.probed(["Y"], twice, "Y")
+    assert [m["present"] for m in marks] == [True, True]
+    assert proposed == Rating.Good
+    assert note == 'Your follow-up showed "Y", so every idea is there.'
+    marks = [{"unit": "X", "present": True}, *twice]
+    _, proposed, note = grading.probed(["X", "Y"], marks, "Y")
+    assert proposed == Rating.Good and note.endswith("so every idea is there.")
+    # A card with no units: the ideas the grader named are the required ones.
+    marks = [{"unit": "A", "present": False}, {"unit": "a.", "present": False},
+             {"unit": "B", "present": True}]
+    _, proposed, note = grading.probed([], marks, "A")
+    assert proposed == Rating.Good and note.endswith("so every idea is there.")
