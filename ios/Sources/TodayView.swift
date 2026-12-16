@@ -348,6 +348,11 @@ struct TodayView: View {
 
     func load() async {
         do {
+            do {
+                try await client.sendTimezone()
+            } catch let e as URLError {
+                throw e  // no answer: say so now, not after progress() waits out a second timeout
+            } catch {}  // an older server: no such route, and no need
             let p = try await client.progress()
             let waiting = !((try? await client.needsGrade()) ?? []).isEmpty
             let shelf = try? await client.books()  // a server without books: no book card

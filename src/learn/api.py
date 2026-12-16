@@ -205,15 +205,16 @@ def get_cards(conn, body):
     limit = int(body.get("limit", 50))
     rows = conn.execute("SELECT * FROM cards WHERE prompt LIKE ? ESCAPE '\\' OR answer LIKE ?"
                         " ESCAPE '\\' ORDER BY id DESC LIMIT ?", (q, q, limit))
-    return 200, {"cards": [_card(r) for r in rows]}
+    return 200, {"cards": [_card(reading.shown(conn, r)) for r in rows]}
 
 
 @route("GET", r"/cards/(\d+)")
 def get_one_card(conn, body, card_id):
+    """A card as he sees it (a book card in his copy's numbering), as POST /cards/{id} takes."""
     card = store.get_card(conn, int(card_id))
     if card is None:
         raise KeyError(card_id)
-    return 200, _card(card)
+    return 200, _card(reading.shown(conn, card))
 
 
 def _card(r):
@@ -469,6 +470,14 @@ def get_today(conn, body):
     return 200, streak.today_status(conn)
 
 
+@route("POST", "/timezone")
+def post_timezone(conn, body):
+    """Sets the timezone from its X-Timezone header or {"timezone": name}, as every JSON
+    POST does; a GET never does. The app sends it before the GETs that count its days."""
+    row = conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()
+    return 200, {"timezone": row and row[0]}
+
+
 @route("POST", "/pauses")
 def post_pause(conn, body):
     today = store.today(conn).isoformat()
@@ -499,6 +508,10 @@ def make_handler(path, allowed_hosts, token=None):
             host = urllib.parse.urlsplit(f"//{self.headers.get('Host', '')}").hostname
             if host not in allowed_hosts:  # blocks DNS-rebinding pages in a browser
                 return self._send(403, {"error": "unknown Host"})
+            # The target as sent: self.path has a leading // already made one /.
+            target = self.requestline.split()[1]
+            if not target.startswith("/") or target.startswith("//"):  # absolute-form, //host
+                return self._send(404, {"error": "not found"})
             url = urllib.parse.urlsplit(self.path)
             for r in routes:
                 m, pattern, fn, want = r
@@ -530,11 +543,16 @@ def make_handler(path, allowed_hosts, token=None):
                     body = json.loads(body or b"{}")
                     if not isinstance(body, dict):
                         raise ValueError("body must be a JSON object")
-                if method == "GET":
+                if method == "GET":  # an older app's ?timezone= and X-Timezone: never stored
                     body = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
-                if tz := self.headers.get("X-Timezone") or (
-                        isinstance(body, dict) and body.get("timezone")):
-                    store.set_timezone(conn, tz)
+                # Only a JSON request other than a GET sets the timezone: any page can make
+                # the browser send a GET (an <img>), but not that without a CORS preflight.
+                elif ctype == "application/json":
+                    tz = self.headers.get("X-Timezone") or body.get("timezone")
+                    if not isinstance(tz, str | None):  # null: no zone sent
+                        raise ValueError(f"unknown timezone {tz!r}")
+                    if tz:
+                        store.set_timezone(conn, tz)
                 status, out = fn(conn, body, *match.groups())
             except KeyError:
                 status, out = 404, {"error": "not found"}

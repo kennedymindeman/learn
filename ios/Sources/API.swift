@@ -302,6 +302,13 @@ struct APIClient {
 
     func today() async throws -> TodayStatus { try await call("GET", "today") }
 
+    /// The phone's timezone, in call()'s X-Timezone header: the server stores it from a
+    /// POST only, so this goes first when only GETs follow, as on Today after a trip.
+    func sendTimezone() async throws {
+        struct Zone: Decodable { var timezone: String? }
+        let _: Zone = try await call("POST", "timezone")
+    }
+
     /// `requestId`: the same for a resend, so a lost response doesn't make two lessons.
     func startLesson(_ target: String, requestId: String) async throws -> LessonStatus {
         try await call("POST", "lessons", ["target": target, "request_id": requestId])

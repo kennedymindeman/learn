@@ -199,16 +199,74 @@ def test_progress_shows_the_budget_with_no_lesson_ahead(call, conn):
     assert out["budget"] == {"minutes": 15, "reason": "Starting budget: no change yet."}
 
 
+def stored_timezone(conn):
+    row = conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()
+    return row and row[0]
+
+
 def test_timezone_header_and_started_pauses(call, conn):
-    assert call("GET", "/progress", headers={"X-Timezone": "Nope/Zone"})[0] == 400
-    assert call("GET", "/progress", headers={"X-Timezone": "Pacific/Kiritimati"})[0] == 200
-    assert conn.execute("SELECT value FROM settings WHERE key = 'timezone'"
-                        ).fetchone()[0] == "Pacific/Kiritimati"
+    assert call("POST", "/timezone", headers={"X-Timezone": "Nope/Zone"})[0] == 400
+    assert call("POST", "/timezone", headers={"X-Timezone": "Pacific/Kiritimati"}) == (
+        200, {"timezone": "Pacific/Kiritimati"})
+    assert stored_timezone(conn) == "Pacific/Kiritimati"
     today = store.today(conn).isoformat()
     status, out = call("POST", "/pauses", {"start": today, "end": today})
     assert status == 201
     assert call("DELETE", f"/pauses/{out['id']}")[0] == 409
     assert call("POST", "/pauses", {"start": "2020-01-01", "end": "2020-01-02"})[0] == 400
+
+
+def test_a_get_never_changes_the_stored_timezone(call, conn):
+    """Any page can make the browser send a GET, say with an <img>."""
+    store.set_timezone(conn, "Europe/London")
+    assert call("GET", "/version?timezone=Pacific/Kiritimati")[0] == 200
+    assert call("GET", "/progress", headers={"X-Timezone": "Pacific/Kiritimati"})[0] == 200
+    # An installed app's parameter is still taken, and only read.
+    assert call("GET", "/today?timezone=Nope/Zone", headers={"X-Timezone": "Nope/Zone"})[0] == 200
+    assert stored_timezone(conn) == "Europe/London"
+
+
+def test_only_a_json_request_other_than_a_get_sets_the_timezone(call, conn):
+    assert call("POST", "/sessions", {"timezone": "Asia/Tokyo"})[0] == 201
+    assert stored_timezone(conn) == "Asia/Tokyo"
+    assert call("POST", "/timezone", {"timezone": "Europe/Paris"}) == (
+        200, {"timezone": "Europe/Paris"})
+    # Not a JSON request: a DELETE without a body.
+    call("DELETE", "/pauses/999", headers={"X-Timezone": "Pacific/Kiritimati"})
+    assert stored_timezone(conn) == "Europe/Paris"
+
+
+def raw_target(port, target):
+    """The status of a GET whose request line names `target` exactly as given, to a
+    local Host."""
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.putrequest("GET", target, skip_host=True)
+    c.putheader("Host", f"127.0.0.1:{port}")
+    c.endheaders()
+    return c.getresponse().status
+
+
+def test_absolute_form_and_double_slash_targets_are_404(call):
+    assert raw_target(call.port, "/version") == 200
+    assert raw_target(call.port, "http://evil.example/version") == 404
+    assert raw_target(call.port, "//evil.example/version") == 404
+
+
+def test_a_target_starting_with_two_slashes_that_names_a_route_is_404(call):
+    """Python's http.server turns a leading // into / before the handler sees the path."""
+    for target in ("//version", "///version", "//today", "//progress",
+                   "//version?timezone=Asia/Tokyo"):
+        assert raw_target(call.port, target) == 404, target
+
+
+def test_a_timezone_that_is_not_a_string_is_400_and_not_stored(call, conn):
+    store.set_timezone(conn, "Europe/London")
+    for zone in (123, True, ["UTC"], 0, {"a": 1}):
+        status, out = call("POST", "/timezone", {"timezone": zone})
+        assert status == 400 and "timezone" in out["error"], zone
+    assert call("POST", "/timezone", {"timezone": None}) == (200, {"timezone": "Europe/London"})
+    assert stored_timezone(conn) == "Europe/London"
 
 
 def test_a_posted_card_must_ask_for_one_thing(call, conn, fake):
@@ -1376,6 +1434,8 @@ def test_a_served_question_names_its_spoiling_terms(call, conn):
     step = call("POST", f"/sessions/{sid}/next")[1]
     assert step["card_id"] == cid and step["spoilers"] == [f"g{spoil}"]
     assert f"g{keep}" not in step["spoilers"]
+    # The terms its spoilers were judged on, so a page open since before an edit shows those.
+    assert step["glossary"] == call("GET", "/glossary")[1]["terms"]
 
 
 def test_version_is_pyprojects(call):

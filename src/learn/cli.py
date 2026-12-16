@@ -150,17 +150,40 @@ def run_session(conn, page: str) -> None:
     # Not api.make_server: its restart recovery would fail a lesson that another
     # `learn lesson` is generating right now.
     token = secrets.token_urlsafe(32)
-    handler = api.make_handler(store.db_path_of(conn), api.LOCAL_HOSTS, token)
-    quiet = type("Quiet", (handler,), {"log_request": lambda *a: None,  # errors still log
-                                       "timeout": IDLE})
-    server = ThreadingHTTPServer(("127.0.0.1", 0), quiet)
+    # A browser started for the page keeps its URL in its command line, which other users
+    # can read (/proc on Linux), so it opens /open/{code}: a redirect to the page that
+    # answers once, before anyone reading it there could use it.
+    code, handover = secrets.token_urlsafe(32), {}
+
+    class Quiet(api.make_handler(store.db_path_of(conn), api.LOCAL_HOSTS, token)):
+        timeout = IDLE
+
+        def log_request(self, *args):  # errors still log
+            pass
+
+        def log_error(self, fmt, *args):
+            if not fmt.startswith("Request timed out"):  # an idle connection let go, above
+                super().log_error(fmt, *args)
+
+        def do_GET(self):
+            target = self.requestline.split()[1]  # as sent: self.path made a leading // one /
+            if target.startswith("/open/") and (page_url := handover.pop(target[6:], None)):
+                self.send_response(303)
+                self.send_header("Location", page_url)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                super().do_GET()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
     server.daemon_threads = False  # server_close() then waits for replies in flight
     threading.Thread(target=server.serve_forever, daemon=True).start()
     sid = session.start(conn)
     try:
         url = f"http://127.0.0.1:{server.server_port}{page}?session={sid}&token={token}"
+        handover[code] = url
         print(f"Answer in your browser: {url}\nFinish there, or press Ctrl-C here.", flush=True)
-        webbrowser.open(url)
+        webbrowser.open(f"http://127.0.0.1:{server.server_port}/open/{code}")
         while not conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]:
             time.sleep(POLL)
     except KeyboardInterrupt:

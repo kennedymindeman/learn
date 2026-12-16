@@ -609,7 +609,10 @@ def _served_question(conn, sid, step) -> dict:
     if guess := _guess(step):  # its card's question, as a pick among the guess options
         q |= {"type": "mc", "options": guess["options"]}
     # Shared glossary terms whose tooltip would give the answer away: hidden until it shows.
-    q["spoilers"] = store.spoilers(conn, guess["answer"] if guess else card["answer"])
+    # The terms go along, so a page open since before a term's edit shows what was judged.
+    terms = store.glossary(conn)
+    q |= {"glossary": terms,
+          "spoilers": store.spoilers(conn, guess["answer"] if guess else card["answer"], terms)}
     if role := reading.section_of(conn, sid) and reading.role(conn, step["card_id"]):
         # A section break's part, and whether its answer waits until its section is passed.
         q |= {"role": role, "held": reading.held(conn, step)}
@@ -1036,9 +1039,12 @@ def _set_grade(conn, aid, grade, client):
             log = att["review_log_id"] and conn.execute(
                 "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
             # One pass for another changes nothing applied, unless it was an FSRS review:
-            # a graduation always uses Good, and a passing retry has no effect.
-            same_effect = (att["final"] is not None and Rating(att["final"]) != Rating.Again
-                           and rating != Rating.Again and not (log and log["origin"] == "review"))
+            # a graduation always uses Good, and a passing retry has no effect. Hard right
+            # only under another reading isn't a pass for a card not yet scheduled (_apply).
+            passes = lambda r: r != Rating.Again and not (att["other_reading"]
+                                                         and r == Rating.Hard)
+            same_effect = (att["final"] is not None and passes(Rating(att["final"]))
+                           and passes(rating) and not (log and log["origin"] == "review"))
             if stale:
                 rescheduled = False
             elif att["settled"] and not same_effect:
@@ -1072,6 +1078,7 @@ def _view(conn, att) -> dict:
         "answer": att["answer"],
         "reference": guess["answer"] if guess else card["answer"],
         "explanation": "" if guess else card["explanation"],
+        "held": bool(step) and reading.held(conn, step),  # as submit says it
         "graduated": bool(log and log["origin"] == "lesson"),
         "next_review": log and json.loads(card["fsrs_card"])["due"],
         # A follow-up question on a close answer (answer_probe). Status: open (waiting for

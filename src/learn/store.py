@@ -7,6 +7,7 @@ import re
 import sqlite3
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from pathlib import Path
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -323,8 +324,9 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
             if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
                 try:  # a database from before the column
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
-                except sqlite3.OperationalError:  # another connection added it first
-                    pass
+                except sqlite3.OperationalError:  # fine if another connection added it first
+                    if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                        raise  # "database is locked": no connection without the column
     except BaseException:
         conn.close()
         raise
@@ -678,31 +680,40 @@ FILLER = {
 }
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9_]{4,}", text.lower())) - FILLER
+def _seq(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9_]{4,}", text.lower()) if w not in FILLER]
 
 
 def _has(text: str, phrase: str) -> bool:
-    """`phrase` is in `text` as whole words; a trailing s or es also counts."""
-    return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", text))
+    """`phrase` is in `text` as whole words; a trailing s or es also counts. Word characters
+    are ASCII, as in the page's term regex (no u flag): a Korean term counts before its
+    particle, as the page tooltips it there."""
+    return bool(re.search(rf"(?<!\w){re.escape(phrase)}(?:e?s)?(?!\w)", text, re.ASCII))
 
 
-def spoilers(conn, answer: str) -> list[str]:
-    """Keys of glossary terms whose tooltip would give `answer` away before it shows: the
-    term or an alias is in the answer, or the definition and example hold the whole
-    answer, or at least two and more than half of its meaningful longer words."""
+def spoilers(conn, answer: str, terms: list[dict] | None = None) -> list[str]:
+    """Keys of glossary terms (`terms`, else the stored glossary) whose tooltip would give
+    `answer` away before it shows: the term or an alias is in the answer, or the definition
+    and example hold the whole answer, or at least two and more than half of its meaningful
+    longer words: all of them, three or more, or two side by side."""
     low = answer.lower().strip(" \t\n.,;:!?`*'\"")
     whole = {s for s in (low, low.strip("()[]{} ")) if s}  # "map()" also as "map"
-    words, terms, out = _words(answer), glossary(conn), []
+    words, out = set(_seq(answer)), []
+    terms = glossary(conn) if terms is None else terms
     names = {g["key"]: g["term"] for g in terms}
     for g in terms:
         told = f"{g['definition']} {g['example']}".lower()
         # A [[key]] link shows its term's name, a [[key|words]] link its words.
         told = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]",
                       lambda m: (m[2] or names.get(m[1], m[1])).lower(), told)
-        shared = len(words & _words(told))
+        seq = _seq(told)
+        shared = len(words & set(seq))
+        # Two shared words scattered through the definition, like "function" and "called",
+        # are generic; a paraphrase of the answer has them all, three, or two side by side.
+        near = any(a != b and {a, b} <= words for a, b in pairwise(seq))
         if (any(_has(low, n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
                 or any(_has(told, s) for s in whole)
-                or shared >= 2 and 2 * shared > len(words)):
+                or shared >= 2 and 2 * shared > len(words)
+                and (shared == len(words) or shared >= 3 or near)):
             out.append(g["key"])
     return out

@@ -95,6 +95,7 @@ def ended_in_browser(monkeypatch):
     opened = []
 
     def finish(url):
+        url = handed_over(url)
         opened.append(url)
         parts = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qs(parts.query)
@@ -116,6 +117,19 @@ def call(url, method="GET", token=None):
             return r.status
     except urllib.error.HTTPError as e:
         return e.code
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def handed_over(url):
+    """The page URL the browser lands on: the URL it was opened at redirects there."""
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.build_opener(NoRedirect).open(url, timeout=10)
+    assert e.value.code == 303
+    return urllib.parse.urljoin(url, e.value.headers["Location"])
 
 
 def gone(port):
@@ -192,6 +206,7 @@ def test_the_session_server_refuses_requests_without_its_token(conn, fake, monke
     refused, after = {}, {}
 
     def browser(url):
+        url = handed_over(url)
         parts = urllib.parse.urlsplit(url)
         query = urllib.parse.parse_qs(parts.query)
         sid, token = query["session"][0], query["token"][0]
@@ -228,6 +243,7 @@ def test_an_idle_connection_does_not_keep_the_command_running(conn, monkeypatch)
 
     def browser(url):  # a connection with no request on it yet, as a browser's preconnect
         held.append(socket.create_connection(("127.0.0.1", urllib.parse.urlsplit(url).port)))
+        url = handed_over(url)
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
         call(f"{url.split('/review')[0]}/sessions/{query['session'][0]}/end", "POST",
              query["token"][0])
@@ -241,6 +257,111 @@ def test_an_idle_connection_does_not_keep_the_command_running(conn, monkeypatch)
     finally:
         for s in held:
             s.close()
+
+
+def end_session(url):
+    """End the session of page URL `url`, as the page's Finish does."""
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qs(parts.query)
+    assert call(f"http://{parts.netloc}/sessions/{query['session'][0]}/end", "POST",
+                query["token"][0]) == 200
+
+
+def test_the_browser_opens_a_url_without_the_token_that_hands_it_over_once(conn, monkeypatch):
+    """Other users can read a newly started browser's command line (/proc on Linux)."""
+    seen = {}
+
+    def browser(url):
+        seen["opened"], seen["page"] = url, handed_over(url)
+        seen["again"] = call(url)  # someone who read the URL there, too late
+        end_session(seen["page"])
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    cli.review(conn)
+    page = urllib.parse.urlsplit(seen["page"])
+    token = urllib.parse.parse_qs(page.query)["token"][0]
+    assert token not in seen["opened"] and "token" not in seen["opened"]
+    assert page.path == "/review/page" and seen["again"] == 403
+
+
+def test_the_session_server_answers_absolute_form_targets_404(conn, monkeypatch):
+    import http.client
+    status = {}
+
+    def get(port, target, token):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.putrequest("GET", target, skip_host=True)
+        c.putheader("Host", f"127.0.0.1:{port}")
+        c.putheader("X-Learn-Token", token)
+        c.endheaders()
+        return c.getresponse().status
+
+    def browser(url):
+        url = handed_over(url)
+        port = urllib.parse.urlsplit(url).port
+        token = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["token"][0]
+        status.update({t: get(port, t, token) for t in (
+            "/version", "http://evil.example/version", "//evil.example/version")})
+        end_session(url)
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    cli.review(conn)
+    assert status == {"/version": 200, "http://evil.example/version": 404,
+                      "//evil.example/version": 404}
+
+
+def test_the_session_server_answers_targets_starting_with_two_slashes_404(conn, monkeypatch):
+    """Python's http.server turns a leading // into / before the handler sees the path."""
+    import http.client
+    status = {}
+
+    def get(port, target, token=None):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.putrequest("GET", target, skip_host=True)
+        c.putheader("Host", f"127.0.0.1:{port}")
+        if token:
+            c.putheader("X-Learn-Token", token)
+        c.endheaders()
+        r = c.getresponse()
+        return r.status, r.getheader("Location")
+
+    def browser(url):
+        parts = urllib.parse.urlsplit(url)
+        status["//open"] = get(parts.port, "/" + parts.path)
+        status["///open"] = get(parts.port, "//" + parts.path)
+        page = handed_over(url)  # the code is still unused
+        query = urllib.parse.urlsplit(page).query
+        token = urllib.parse.parse_qs(query)["token"][0]
+        status["//review/page"] = get(parts.port, f"//review/page?{query}")
+        status["//version"] = get(parts.port, "//version", token)
+        end_session(page)
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    cli.review(conn)
+    assert status == dict.fromkeys(["//open", "///open", "//review/page", "//version"],
+                                   (404, None))
+
+
+def test_an_idle_connection_closes_quietly_and_real_errors_still_print(conn, capsys, monkeypatch):
+    held = []
+
+    def browser(url):
+        port = urllib.parse.urlsplit(url).port
+        held.append(socket.create_connection(("127.0.0.1", port)))  # times out after IDLE
+        with socket.create_connection(("127.0.0.1", port)) as s:
+            s.sendall(b"NONSENSE\r\n\r\n")  # a malformed request: a real error
+            s.recv(1024)
+        end_session(handed_over(url))
+
+    monkeypatch.setattr(webbrowser, "open", browser)
+    try:
+        cli.review(conn)  # returns once the idle connection timed out: replies are waited for
+    finally:
+        for s in held:
+            s.close()
+    err = capsys.readouterr().err
+    assert "code 400" in err
+    assert "timed out" not in err
 
 
 def test_lesson_writes_the_lesson_then_opens_its_page(conn, capsys, fake, monkeypatch):
