@@ -616,3 +616,33 @@ def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monke
     # The answer's term stays plain until it shows, named or linked.
     assert "late binding" in tip and in_tip == []
     assert in_tip_after == ["late binding", "this"]
+
+
+def test_a_term_edited_mid_review_never_shows_its_old_spoiling_definition(conn, fake,
+                                                                           monkeypatch):
+    """The page loaded the term's old definition, which gives both answers away; it is
+    edited while the first card is open, so the server no longer hides it on the second."""
+    for prompt, answer in [("What does a mutex guard?", "Shared state"),
+                           ("What does a mutex do while held?", "Blocks other threads")]:
+        cid = store.add_card(conn, prompt, answer, "src", idea_units=["u"])
+        store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
+                            origin="lesson")
+    mutex = store.save_term(conn, term="Mutex", definition="A lock that guards shared state:"
+                            " while held it blocks other threads.")
+    seen = []
+
+    def on_card(page, card, state):
+        if state != "free" or len(seen) == 2:
+            return False
+        if not seen:
+            store.save_term(conn, mutex, definition="A lock one thread holds at a time.")
+            seen.append(None)
+            return False
+        page.mouse.move(0, 0)
+        page.hover("#q .term >> text=mutex")
+        seen.append((card["answer"], page.locator(".tip").inner_text()))
+        return False
+
+    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    answer, tip = seen[1]
+    assert answer.lower() not in tip.lower() and "one thread holds at a time" in tip
