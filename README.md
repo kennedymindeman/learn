@@ -69,7 +69,7 @@ Source: Claude Code session 2026-11-04.
 
 ## Shared glossary
 
-Terms you and the learner settle on go in one deck-wide glossary: `GET /glossary`, `POST /glossary` with `term` and `definition` (plus optional `aliases`, a list of other spellings, and `example`), and `POST /glossary/{id}` to change any of those fields. A card in a browser session (`learn review`, `learn lesson`) whose lesson item has no glossary of its own shows each shared term it mentions as a hover tooltip. Before the answer shows, a term stays plain text, in the question and inside other tooltips, when the term or an alias appears in the answer, or when its definition and example contain the answer or at least half of the answer's words of four letters or more. Once the answer shows, every term gets its tooltip.
+Terms you and the learner settle on go in one deck-wide glossary: `GET /glossary`, `POST /glossary` with `term` and `definition` (plus optional `aliases`, a list of other spellings, and `example`), and `POST /glossary/{id}` to change any of those fields. A card in a browser session (`learn review`, `learn lesson`) whose lesson item has no glossary of its own shows each shared term it mentions as a hover tooltip. Before the answer shows, a term stays plain text, in the question and inside other tooltips, when the term or an alias appears in the answer, or when its definition and example contain the answer or at least half of the answer's words of four letters or more, two of them side by side. Once the answer shows, every term gets its tooltip. Each served question carries the glossary as it was judged (`glossary`, beside `spoilers`), so a term edited while a page is open shows its new definition there.
 
 ## MCP server (for agents)
 

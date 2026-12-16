@@ -205,15 +205,16 @@ def get_cards(conn, body):
     limit = int(body.get("limit", 50))
     rows = conn.execute("SELECT * FROM cards WHERE prompt LIKE ? ESCAPE '\\' OR answer LIKE ?"
                         " ESCAPE '\\' ORDER BY id DESC LIMIT ?", (q, q, limit))
-    return 200, {"cards": [_card(r) for r in rows]}
+    return 200, {"cards": [_card(reading.shown(conn, r)) for r in rows]}
 
 
 @route("GET", r"/cards/(\d+)")
 def get_one_card(conn, body, card_id):
+    """A card as he sees it (a book card in his copy's numbering), as POST /cards/{id} takes."""
     card = store.get_card(conn, int(card_id))
     if card is None:
         raise KeyError(card_id)
-    return 200, _card(card)
+    return 200, _card(reading.shown(conn, card))
 
 
 def _card(r):

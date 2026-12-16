@@ -736,6 +736,34 @@ def test_editing_a_book_card_as_shown_keeps_its_tokens(http, conn, book):
     assert out["reset"] is True
 
 
+def test_a_book_card_reads_back_as_shown(http, conn, book):
+    """GET /cards and GET /cards/{id} give a book card's text as he sees it, which is what
+    POST /cards/{id} takes: sent back unchanged, it is no edit."""
+    card = conn.execute("SELECT * FROM cards WHERE prompt LIKE 'By the end of {ch:6}%'"
+                        ).fetchone()
+    shown = "By the end of Vol. I, ch. 6, what about Elizabeth has Darcy started to notice?"
+    one = http("GET", f"/cards/{card['id']}")[1]
+    cards = http("GET", "/cards?limit=1000")[1]["cards"]
+    assert one["prompt"] == shown and [c for c in cards if c["card_id"] == card["id"]] == [one]
+    assert not any(TOKEN.search(json.dumps(c)) for c in cards)
+    status, out = http("POST", f"/cards/{card['id']}", {f: one[f] for f in ("prompt", "answer")})
+    assert status == 200 and out == {"card_id": card["id"], "version": 1, "reset": False}
+
+
+def test_a_held_guess_reads_back_as_held(http, conn, book, fake):
+    """A guess resent after a lost reply reads GET /attempts/{id}: it says the answer is
+    still held, as the submit reply did, so the page keeps spoiling terms plain."""
+    sid = session.start(conn, section=section(conn, 0))
+    step = session.next_step(conn, sid)
+    aid = session.submit(conn, sid, step["step_id"], "my guess")["attempt_id"]
+    out = http("GET", f"/attempts/{aid}")[1]
+    assert out["held"] is True and out["reference"] is None
+    session.end(conn, sid)
+    reading.move_bookmark(conn, book["id"], 6)  # its section passed: the answer shows
+    out = http("GET", f"/attempts/{aid}")[1]
+    assert out["held"] is False and out["reference"]
+
+
 @pytest.mark.parametrize("seed", range(1, 7))
 def test_harsh_simulation_keeps_the_rule_and_strands_nothing(conn, book, fake, monkeypatch,
                                                              seed):

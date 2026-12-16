@@ -1376,6 +1376,8 @@ def test_a_served_question_names_its_spoiling_terms(call, conn):
     step = call("POST", f"/sessions/{sid}/next")[1]
     assert step["card_id"] == cid and step["spoilers"] == [f"g{spoil}"]
     assert f"g{keep}" not in step["spoilers"]
+    # The terms its spoilers were judged on, so a page open since before an edit shows those.
+    assert step["glossary"] == call("GET", "/glossary")[1]["terms"]
 
 
 def test_version_is_pyprojects(call):
