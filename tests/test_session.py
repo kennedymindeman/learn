@@ -741,6 +741,21 @@ def test_regrading_is_conditional_and_keeps_the_first_proposal(conn, fake, monke
     assert (fb["proposed"], fb["final"]) == ("good", "good")
 
 
+def test_a_hard_from_stage_two_shows_its_reason_in_the_note(conn, fake):
+    """#50: the note GET /attempts/{id} returns, which the lesson page and the app show
+    after "Graded hard.", says why stage two picked Hard, and the attempt keeps it."""
+    graduate_old(conn, "Q")
+    fake.stage2 = "hard"
+    sid = session.start(conn)
+    step = session.next_step(conn, sid)
+    aid = session.submit(conn, sid, step["step_id"], "the right idea")["attempt_id"]
+    session.drain()
+    fb = session.feedback(conn, aid)
+    assert fb["proposed"] == "hard" and fb["note"] == "ok Hard, not Good: fine"
+    assert conn.execute("SELECT reason FROM attempts WHERE id = ?", (aid,)).fetchone()[0] \
+        == fb["note"]
+
+
 def test_picking_and_serving_share_one_write_transaction(conn, fake, monkeypatch):
     graduate_old(conn, "Q")
     sid = session.start(conn)

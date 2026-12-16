@@ -2,10 +2,10 @@ import json
 import re
 
 import pytest
-from conftest import FakeLLM
 from fsrs import Rating
 
 from learn import checks, grading, llm, store
+from conftest import FakeLLM
 
 
 def card(conn, **kw):
@@ -30,7 +30,7 @@ def test_the_shared_module_answer_gets_credit_for_what_was_asked(conn, monkeypat
         prompts.append(p)
         if p.startswith("This answer already passed"):
             return {"grade": "hard", "reason": "plain but right"}, "m"
-        units = re.findall(r"^- (.*)$", p.split("Required idea units:")[1], re.MULTILINE)
+        units = re.findall(r"^- (.*)$", p.split("Required idea units:")[1], re.M)
         return {"idea_units": [{"unit": u, "present": u == SQRT_UNITS[0]} for u in units],
                 "verdict": "pass" if units == SQRT_UNITS[:1] else "close",
                 "note": "Names the shared module."}, "m"
@@ -95,6 +95,57 @@ def test_absent_unit_is_only_close_even_if_model_says_pass(conn, monkeypatch):
 def test_pass_with_fewer_marks_than_units_is_hard(conn, monkeypatch):
     monkeypatch.setattr(llm, "ask", stage1_only([{"unit": "X", "present": True}], "pass"))
     assert grading.grade(card(conn), "X only")["proposed"] == Rating.Hard
+
+
+def test_a_pass_whose_marks_name_an_unrequired_unit_is_hard(conn, monkeypatch):
+    """#27: units [X, Y]; the marks name X and Z, so Y was never marked: Hard, and stage two
+    is never asked."""
+    monkeypatch.setattr(llm, "ask", stage1_only(
+        [{"unit": "X", "present": True}, {"unit": "Z", "present": True}], "pass"))
+    assert grading.grade(card(conn), "X and Z")["proposed"] == Rating.Hard
+
+
+def test_marks_match_their_units_by_name(conn, monkeypatch):
+    """Case and a trailing period don't matter; an idea the card doesn't require, marked
+    absent, doesn't keep a full pass from stage two."""
+    marks = [{"unit": "Y", "present": True}, {"unit": " x.", "present": True},
+             {"unit": "Z", "present": False}]
+    asked = []
+
+    def ask(p):
+        asked.append(p)
+        if p.startswith("This answer already passed"):
+            return {"grade": "good", "reason": "fine"}, "m"
+        return {"idea_units": marks, "verdict": "pass", "note": "Both."}, "m"
+    monkeypatch.setattr(llm, "ask", ask)
+    assert grading.grade(card(conn), "X and Y")["proposed"] == Rating.Good
+    assert asked[-1].startswith("This answer already passed")
+
+
+RUNS = "What does a single row of the runs table represent?"
+RUN_SHEET = "One test run, as listed on the run sheet."
+
+
+def test_stage_two_says_why_it_picked_hard_or_easy(conn, monkeypatch):
+    """#50: "One run" passed stage one and stage two rated it Hard, but the learner saw only
+    stage one's note. A Hard or Easy now carries stage two's reason; Good, the default,
+    adds nothing."""
+    for stage2, why in (("hard", " Hard, not Good: fine"), ("easy", " Easy, not Good: fine"),
+                        ("good", "")):
+        monkeypatch.setattr(llm, "ask", FakeLLM(stage2=stage2))
+        c = store.get_card(conn, store.add_card(conn, f"{RUNS} {stage2}", RUN_SHEET, "s",
+                                                idea_units=["one test run"]))
+        assert grading.grade(c, "right: one run")["reason"] == "ok" + why, stage2
+
+
+def test_stage_two_is_told_a_terse_complete_answer_is_good(conn, fake):
+    """#50: a short answer that states every idea is Good, not "barely enough"."""
+    c = store.get_card(conn, store.add_card(conn, RUNS, RUN_SHEET, "s",
+                                            idea_units=["one test run"]))
+    grading.grade(c, "right: one run")
+    stage2 = next(p for p in fake.prompts if p.startswith("This answer already passed"))
+    assert 'a short answer is not "barely enough"' in stage2
+    assert "a terse\nanswer that states every idea, even in a few words, is Good" in stage2
 
 
 def test_close_is_hard_and_skips_stage_two(conn, monkeypatch):
@@ -265,7 +316,7 @@ def test_an_answer_right_under_a_second_reading_is_hard_not_again(conn, monkeypa
 
     def stage1(other, verdict="fail"):
         return lambda p: ({"idea_units": marks, "verdict": verdict, "note": "Expected no.",
-                           "other_reading": other}, "m")
+                           "has_other_reading": other is not None, "other_reading": other}, "m")
     monkeypatch.setattr(llm, "ask", stage1(f" {READING} "))
     g = grading.grade(c, "Yes, the queries change.")
     assert g["proposed"] == Rating.Hard and g["other_reading"] == READING
@@ -286,7 +337,8 @@ def test_a_pass_ignores_a_second_reading(conn, monkeypatch):
         if p.startswith("This answer already passed"):
             return {"grade": "good", "reason": "fine"}, "m"
         return {"idea_units": [{"unit": "X", "present": True}, {"unit": "Y", "present": True}],
-                "verdict": "pass", "note": "Both.", "other_reading": READING}, "m"
+                "verdict": "pass", "note": "Both.", "has_other_reading": True,
+                "other_reading": READING}, "m"
     monkeypatch.setattr(llm, "ask", ask)
     g = grading.grade(card(conn), "X and Y")
     assert g["proposed"] == Rating.Good and g["other_reading"] is None
@@ -297,6 +349,7 @@ def test_the_grader_is_asked_for_a_second_reading(conn, fake):
     grading.grade(card(conn), "no idea really")
     assert "right under another reasonable reading" in fake.prompts[0]
     assert "(which approach, which code, which version)" in fake.prompts[0]
+    assert '"has_other_reading": true or false' in fake.prompts[0]
     assert '"other_reading": null or' in fake.prompts[0]
 
 
@@ -359,20 +412,30 @@ def test_a_wrong_pick_right_under_a_second_reading_is_hard_not_again(conn, fake)
     assert (g["proposed"], g["other_reading"]) == (Rating.Again, None)
 
 
-def test_a_placeholder_for_no_reading_is_no_second_reading(conn, fake):
-    """A model that writes "null" or "N/A" means there is none: the miss stays Again and
-    nothing is flagged, on every kind of card."""
+def test_only_has_other_reading_true_is_a_second_reading(conn, fake, monkeypatch):
+    """#65: the grader's has_other_reading decides, whatever other_reading's text says. With
+    it false, or left out, the miss stays Again and nothing is flagged, on every kind of
+    card; with it true, the reading counts."""
     free = store.get_card(conn, store.add_card(conn, EXTRACTION, "No: one table.", "s",
                                                idea_units=EXTRACTION_UNITS))
     exact = store.get_card(conn, store.add_card(conn, EXTRACTION + " ", "No", "s",
                                                 kind="exact"))
     mc = store.get_card(conn, store.add_card(conn, EXTRACTION + "  ", "No", "s", kind="mc",
                                              options=["Yes", "No"]))
-    for junk in ("null", "None", "none", "N/A", "n/a", "No other reading.", "", " (none) "):
+    fake.has_other_reading = False
+    for junk in ("null", "N/A", "false", "undefined", '"null"', "—",
+                 "There is no other reading.", READING):
         fake.other_reading = junk
         for c in (free, exact, mc):
             g = grading.grade(c, "Yes")
             assert (g["proposed"], g["other_reading"]) == (Rating.Again, None), (junk, c["kind"])
+    fake.has_other_reading = True
+    for c in (free, exact, mc):
+        assert grading.grade(c, "Yes")["other_reading"] == READING, c["kind"]
+    monkeypatch.setattr(llm, "ask", lambda p: (  # the flag left out: no reading
+        {"idea_units": [{"unit": EXTRACTION_UNITS[0], "present": False}], "verdict": "fail",
+         "note": "n", "other_reading": READING}, "m"))
+    assert grading.grade(free, "Yes")["other_reading"] is None
 
 
 def test_a_pass_lowered_to_hard_ignores_a_second_reading(conn, monkeypatch):
@@ -380,7 +443,96 @@ def test_a_pass_lowered_to_hard_ignores_a_second_reading(conn, monkeypatch):
     it takes no reading, so its reason is unchanged and its card isn't flagged."""
     monkeypatch.setattr(llm, "ask", lambda p: ({
         "idea_units": [{"unit": "X", "present": True}, {"unit": "Y", "present": False}],
-        "verdict": "pass", "note": "Right about X.", "other_reading": READING}, "m"))
+        "verdict": "pass", "note": "Right about X.", "has_other_reading": True,
+        "other_reading": READING}, "m"))
     g = grading.grade(card(conn), "X")
     assert (g["proposed"], g["other_reading"]) == (Rating.Hard, None)
-    assert g["reason"] == "1 of 2 ideas. Right about X."
+    assert g["reason"] == "1 of 2 ideas; not marked as stated: Y."
+
+
+def test_a_unit_marked_both_present_and_absent_is_not_present(conn, monkeypatch):
+    """PR 70 review: the code can't tell which of two opposite marks is right, so the unit
+    counts as unmarked: Hard, with no stage-two call that could raise it."""
+    for marks in ([{"unit": "X", "present": True}, {"unit": "X", "present": False},
+                   {"unit": "Y", "present": True}],
+                  [{"unit": "X", "present": False}, {"unit": "x.", "present": True},
+                   {"unit": "Y", "present": True}]):
+        monkeypatch.setattr(llm, "ask", stage1_only(marks, "pass"))
+        g = grading.grade(card_q(conn, marks), "X and Y")
+        assert g["proposed"] == Rating.Hard, marks
+        assert g["reason"] == "1 of 2 ideas; not marked as stated: X.", marks
+
+
+def test_a_pass_with_every_unit_renamed_says_which_units_were_unmarked(conn, monkeypatch):
+    """PR 70 review: a pass whose marks match no required unit by name is Hard (#27), and its
+    note counts by name too, so it names the units and never says every idea was there."""
+    marks = [{"unit": "the X", "present": True}, {"unit": "Y, roughly", "present": True}]
+    monkeypatch.setattr(llm, "ask", stage1_only(marks, "pass", "Both ideas."))
+    g = grading.grade(card(conn), "X and Y")
+    assert g["proposed"] == Rating.Hard
+    assert g["reason"] == "0 of 2 ideas; not marked as stated: X; Y."
+    # #27's case names the one unit never marked.
+    monkeypatch.setattr(llm, "ask", stage1_only(
+        [{"unit": "X", "present": True}, {"unit": "Z", "present": True}], "pass", "Both."))
+    assert grading.grade(card_q(conn, "Z"), "X and Z")["reason"] == (
+        "1 of 2 ideas; not marked as stated: Y.")
+
+
+def test_a_close_answer_with_renamed_units_earns_credit_only_by_name(conn, monkeypatch):
+    """A renamed mark counts for no required unit, in the note and after a right follow-up:
+    Good needs every required unit marked present by name."""
+    marks = [{"unit": "the X", "present": True}, {"unit": "Y", "present": False}]
+    monkeypatch.setattr(llm, "ask", stage1_only(marks, "close", "Right about X."))
+    assert grading.grade(card(conn), "X")["reason"] == "Right about X."
+    marks, proposed, note = grading.probed(["X", "Y"], marks, "Y")
+    assert proposed == Rating.Hard
+    assert note == 'Your follow-up showed "Y", so it counts. 1 of 2 ideas; still missing: X.'
+    _, proposed, note = grading.probed(["u"], [{"unit": "renamed u", "present": False}],
+                                       "renamed u")
+    assert proposed == Rating.Hard and note.endswith("still missing: u.")
+
+
+def test_a_note_or_reason_that_is_not_text_is_left_out(conn, monkeypatch):
+    """PR 70 review: no "None" or Python repr reaches the learner's note."""
+    marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": True}]
+    for note in (None, 0, False, ["a"], {"k": "v"}):
+        def ask(p, note=note):
+            if p.startswith("This answer already passed"):
+                return {"grade": "hard", "reason": "why"}, "m"
+            return {"idea_units": marks, "verdict": "pass", "note": note}, "m"
+        monkeypatch.setattr(llm, "ask", ask)
+        assert grading.grade(card_q(conn, note), "X and Y")["reason"] == (
+            "Hard, not Good: why"), note
+        monkeypatch.setattr(llm, "ask", stage1_only(marks[:1] + [marks[1] | {"present": False}],
+                                                    "close", note))
+        assert grading.grade(card_q(conn, f"close {note}"), "X")["reason"] == "1 of 2 ideas.", note
+    for why in ({"a": 1}, True, 3, ["x"]):
+        def ask(p, why=why):
+            if p.startswith("This answer already passed"):
+                return {"grade": "hard", "reason": why}, "m"
+            return {"idea_units": marks, "verdict": "pass", "note": "n"}, "m"
+        monkeypatch.setattr(llm, "ask", ask)
+        g = grading.grade(card_q(conn, f"why {why}"), "X and Y")
+        assert (g["proposed"], g["reason"]) == (Rating.Hard, "n"), why
+
+
+def test_a_true_flag_with_a_placeholder_reading_is_no_reading(conn, fake):
+    """PR 70 review: has_other_reading true with "null", "N/A" or the like contradicts
+    itself; as before the flag, that is no reading: Again, nothing flagged."""
+    free = store.get_card(conn, store.add_card(conn, EXTRACTION, "No: one table.", "s",
+                                               idea_units=EXTRACTION_UNITS))
+    exact = store.get_card(conn, store.add_card(conn, EXTRACTION + " ", "No", "s",
+                                                kind="exact"))
+    mc = store.get_card(conn, store.add_card(conn, EXTRACTION + "  ", "No", "s", kind="mc",
+                                             options=["Yes", "No"]))
+    fake.has_other_reading = True
+    for junk in ("null", "N/A", "none", "None.", "", " (n/a) "):
+        fake.other_reading = junk
+        for c in (free, exact, mc):
+            g = grading.grade(c, "Yes")
+            assert (g["proposed"], g["other_reading"]) == (Rating.Again, None), (junk, c["kind"])
+
+
+def test_the_grader_is_told_to_copy_each_unit_exactly(conn, fake):
+    grading.grade(card(conn), "no idea really")
+    assert "copy the unit's text exactly as it is listed above" in fake.prompts[0]
