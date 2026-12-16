@@ -167,13 +167,14 @@ def post_card_edit(conn, body, card_id):
     body = {k: v for k, v in body.items() if k != "timezone"}  # every endpoint takes one
     if not body or set(body) - set(store.EDITABLE):
         raise ValueError(f"send one or more of {', '.join(store.EDITABLE)}")
-    # He edits a book card as he sees it, in his copy's numbering: text sent back unchanged
-    # keeps its stored chapter tokens and isn't an edit, and an edit gets its chapter
-    # labels back as tokens, so store.edit_card compares like with like.
+    # A field sent back unchanged isn't an edit. He edits a book card as he sees it, in his
+    # copy's numbering: unchanged text keeps its stored chapter tokens, and an edit gets its
+    # chapter labels back as tokens, so store.edit_card compares like with like.
     shown = reading.shown(conn, card)
+    seen = dict(shown, **{f: json.loads(shown[f] or "null") for f in ("options", "idea_units")})
+    body = {f: v for f, v in body.items() if v != seen[f]}
     if shown is not card:  # a book card
-        seen = dict(shown, options=json.loads(shown["options"] or "null"))
-        body = reading.stored(conn, card, {f: v for f, v in body.items() if v != seen[f]})
+        body = reading.stored(conn, card, body)
     if not body:
         return 200, {"card_id": card["id"], "version": card["version"], "reset": False}
     strings = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)

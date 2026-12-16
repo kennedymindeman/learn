@@ -442,6 +442,26 @@ def test_edit_a_card(call, conn):
     assert call("POST", "/cards/999", {"answer": "x"})[0] == 404
 
 
+def test_a_card_posted_back_unchanged_stays_as_it_was(call, conn):
+    cid = store.add_card(conn, "Pick one", "b", "s", kind="mc", options=["a", "b", "c"],
+                         idea_units=["u"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10),
+                        origin="lesson")
+    before = list(conn.iterdump())
+    read = call("GET", f"/cards/{cid}")[1]
+    sent = {f: read[f] for f in ("prompt", "answer", "kind", "options", "explanation")}
+    for body in (sent, sent | {"idea_units": ["u"]}):
+        assert call("POST", f"/cards/{cid}", body) == (
+            200, {"card_id": cid, "version": 1, "reset": False})
+    assert list(conn.iterdump()) == before
+    # A changed field among unchanged ones still versions, and only that field is recorded.
+    assert call("POST", f"/cards/{cid}", sent | {"explanation": "Because."}) == (
+        200, {"card_id": cid, "version": 2, "reset": False})
+    assert [json.loads(c) for (c,) in conn.execute(
+        "SELECT content FROM card_versions WHERE card_id = ?", (cid,))] == [
+        {"explanation": "Because."}]
+
+
 def test_card_edit_takes_a_timezone_and_keeps_mc_answerable(call, conn):
     cid = store.add_card(conn, "Pick one", "b", "s", kind="mc", options=["a", "b", "c"])
     assert call("POST", f"/cards/{cid}", {"explanation": "x", "timezone": "Europe/Paris"})[0] == 200

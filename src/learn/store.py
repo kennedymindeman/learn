@@ -711,7 +711,8 @@ def spoilers(conn, answer: str, terms: list[dict] | None = None) -> list[str]:
         # Two shared words scattered through the definition, like "function" and "called",
         # are generic; a paraphrase of the answer has them all, three, or two side by side.
         near = any(a != b and {a, b} <= words for a, b in pairwise(seq))
-        if (any(_has(low, n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
+        # The unstripped answer: a term ending in punctuation, like "U.S.", may end it.
+        if (any(_has(answer.lower(), n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
                 or any(_has(told, s) for s in whole)
                 or shared >= 2 and 2 * shared > len(words)
                 and (shared == len(words) or shared >= 3 or near)):

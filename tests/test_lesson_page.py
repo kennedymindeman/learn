@@ -647,3 +647,29 @@ def test_a_term_edited_mid_review_never_shows_its_old_spoiling_definition(conn, 
     in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
     answer, tip = seen[1]
     assert answer.lower() not in tip.lower() and "one thread holds at a time" in tip
+
+
+def test_a_term_ending_in_a_period_at_the_answers_end_stays_plain(conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Is the Fed the central bank of Canada or of the U.S.?",
+                         "The U.S.", "src", idea_units=["u"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
+                        origin="lesson")
+    store.save_term(conn, term="U.S.", definition="United States of America, whose central"
+                    " bank is the Fed.")
+    store.save_term(conn, term="Fed", definition="A central bank.")
+    seen = []
+
+    def on_card(page, card, state):
+        if state != "free" or seen:
+            return False
+        seen.append(page.locator("#q .term").all_inner_texts())
+        page.fill("#answer", "the U.S.")
+        page.click("#submit")
+        page.wait_for_selector(".after .answer")
+        seen.append(page.locator("#q .term").all_inner_texts())
+        page.click("#next")
+        return True
+
+    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    # Plain text until the answer shows; then the page tooltips it like any term.
+    assert seen == [["Fed"], ["Fed", "U.S."]]
