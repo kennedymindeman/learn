@@ -487,6 +487,17 @@ def test_spoilers_find_a_term_where_the_page_tooltips_it(conn):
     assert store.spoilers(conn, "사과를 먹었어요") == [f"g{apple}"]
 
 
+def test_spoilers_find_a_term_ending_in_punctuation_at_the_answers_end(conn):
+    """The page tooltips "U.S." with its period; the answer's own trailing period is the
+    term's, so the term is in the answer and stays hidden."""
+    us = store.save_term(conn, term="U.S.", definition="A country.")
+    inc = store.save_term(conn, term="Incorporated", aliases=["Inc."], definition="A company.")
+    assert store.spoilers(conn, "The U.S.") == [f"g{us}"]
+    assert store.spoilers(conn, "the u.s.!") == [f"g{us}"]
+    assert store.spoilers(conn, "Acme Inc.") == [f"g{inc}"]
+    assert store.spoilers(conn, "The US") == []
+
+
 def test_spoilers_skip_a_definition_that_only_shares_scattered_words(conn):
     callback = store.save_term(conn, term="Callback", definition="A function you pass that"
                                " gets called later.")
