@@ -7,9 +7,12 @@ from fsrs import Rating
 
 from learn import llm
 
-PROMPT_VERSION = "grade-v6"
+PROMPT_VERSION = "grade-v7"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
+# A reading's text that means there is none, even with has_other_reading true.
+NO_READING = {"", "null", "none", "nil", "n/a", "na", "no", "not applicable", "no other reading",
+              "no second reading", "no other reasonable reading"}
 
 RULES = """Rules:
 - An answer about a different concept fails, even if what it says is true. A vague or
@@ -38,7 +41,8 @@ Required idea units:
 Answer given: {given}
 
 First decide, for each required idea unit, whether the answer states it (present) or not
-(absent). Then give one verdict:
+(absent). In each mark, copy the unit's text exactly as it is listed above. Then give one
+verdict:
 pass: every required idea unit is present and there is no wrong claim about them.
 close: the answer addresses what the question asks and says something true and relevant
   about it, but omits a required idea or only gestures at it.
@@ -105,13 +109,27 @@ def _norm(text):
     return " ".join(text.casefold().strip().strip(".").split())
 
 
+def _unmarked(units, marks) -> list:
+    """The required units the marks don't show as stated. A unit is stated only when a mark
+    names it present and none names it absent: a renamed or self-contradicting reply can't
+    be read, and must not raise the grade."""
+    seen = {}
+    for m in marks:
+        seen.setdefault(_norm(m["unit"]), set()).add(m["present"])
+    return [u for u in units if seen.get(_norm(u)) != {True}]
+
+
 def _credit(units, marks) -> tuple[int, int]:
-    """How many required units the answer states, out of how many. Only the required
-    units' marks count: found by their text, else the first ones, as the grader was asked
-    to list them. A card with no units counts the ideas the grader named."""
-    required = {_norm(u) for u in units}
-    mine = [m for m in marks if _norm(m["unit"]) in required] or marks[:len(units) or None]
-    return sum(m["present"] for m in mine), len(units) or len(marks)
+    """How many required units the answer states, out of how many, matched by name as
+    `_unmarked` does. A card with no units counts the ideas the grader named."""
+    if units:
+        return len(units) - len(_unmarked(units, marks)), len(units)
+    return sum(m["present"] for m in marks), len(marks)
+
+
+def _text(value) -> str:
+    """A grader's note or reason; "" when it isn't text, so no "None" or repr is shown."""
+    return value if isinstance(value, str) else ""
 
 
 def _marks(r1, units) -> list:
@@ -130,12 +148,13 @@ def _marks(r1, units) -> list:
 
 def _reading(r) -> str:
     """The second reading in a grader's reply, on one line; "" unless the grader says there
-    is one with has_other_reading true, whatever other_reading's text ("null", "N/A", "There
-    is no other reading.")."""
+    is one with has_other_reading true, whatever other_reading's text ("There is no other
+    reading."), and "" too when that text is a placeholder such as "null" or "N/A"."""
     if not isinstance(r, dict) or r.get("has_other_reading") is not True:
         return ""
     other = r.get("other_reading")
-    return " ".join(other.split()) if isinstance(other, str) else ""
+    other = " ".join(other.split()) if isinstance(other, str) else ""
+    return "" if _norm(other).strip("()-") in NO_READING else other
 
 
 def _another(other, reason) -> dict:
@@ -206,13 +225,12 @@ def grade(card, given: str) -> dict:
         # mark is matched to its unit by name), is only close, whatever the model concluded.
         # A near miss is Hard, so a roughly right answer isn't shown as wrong. An unknown
         # verdict is a KeyError: no proposal.
-        present = {_norm(m["unit"]) for m in marks if m["present"]}
-        complete = (all(_norm(u) in present for u in units) if units
-                    else all(m["present"] for m in marks))
+        # With no units listed, the ideas the grader named are the required ones.
+        unmarked = _unmarked(units or [m["unit"] for m in marks], marks)
         verdict = str(r1["verdict"]).strip().lower()
-        missed = {"pass": None if complete else Rating.Hard, "close": Rating.Hard,
+        missed = {"pass": Rating.Hard if unmarked else None, "close": Rating.Hard,
                   "fail": Rating.Again}[verdict]
-        reason = r1.get("note", "")
+        reason = _text(r1.get("note"))
         # A pass, even one lowered to Hard for a missing unit, has no second reading.
         if other := verdict != "pass" and _reading(r1):
             out["other_reading"], missed = other, Rating.Hard
@@ -221,13 +239,16 @@ def grade(card, given: str) -> dict:
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
     if missed:
         got, of = _credit(units, marks)
-        if got:  # partial credit: the ideas he did state count, even though the card misses
-            reason = f"{got} of {of} ideas. {reason}"
+        # A lowered pass: his note says why it passed, so it gives way to the units unmarked.
+        # Otherwise partial credit: the ideas he did state count, though the card misses.
+        reason = (f"{got} of {of} ideas; not marked as stated: {'; '.join(unmarked)}."
+                  if verdict == "pass" else f"{got} of {of} ideas. {reason}".strip() if got
+                  else reason)
         return out | {"proposed": missed, "reason": reason}
     try:
         r2, _ = llm.ask(STAGE2.format(prompt=card["prompt"], answer=card["answer"], given=given))
         proposed = STAGE2_GRADES.get(str(r2.get("grade", "")).strip().lower(), Rating.Good)
-        why = " ".join(str(r2.get("reason") or "").split())
+        why = " ".join(_text(r2.get("reason")).split())
     except Exception:  # noqa: BLE001 -- a pass stays Good without stage two
         proposed, why = Rating.Good, ""
     if proposed != Rating.Good and why:  # Good is the default; any other pick says why
@@ -309,6 +330,6 @@ def probed(units, marks, unit: str) -> tuple[list, Rating, str]:
     got, of = _credit(units, marks)
     if got == of:
         return marks, Rating.Good, f'Your follow-up showed "{unit}", so every idea is there.'
-    left = "; ".join(m["unit"] for m in marks if not m["present"])
+    left = "; ".join(_unmarked(units or [m["unit"] for m in marks], marks))
     return marks, Rating.Hard, (f'Your follow-up showed "{unit}", so it counts. {got} of {of}'
                                 f" ideas; still missing: {left}.")
