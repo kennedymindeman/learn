@@ -492,6 +492,63 @@ def test_a_close_answer_with_renamed_units_earns_credit_only_by_name(conn, monke
     assert proposed == Rating.Hard and note.endswith("still missing: u.")
 
 
+def test_a_follow_up_is_offered_only_on_a_mark_named_as_a_required_unit(conn, monkeypatch):
+    """#72: a right reply to a follow-up on a renamed unit could never count, so none is
+    offered and the close note stands. A mark named as its unit, by the same name matching,
+    still gets one, and on a card with no units every idea the grader named is required."""
+    asked = []
+
+    def ask(p, marks):
+        if p.startswith("A free-recall answer was graded close"):
+            asked.append(p)
+            unit = re.findall(r"^- (.*)$", p.split("Missing idea units:")[1], re.MULTILINE)[0]
+            return {"unit": unit, "question": "q?", "expects": "e"}, "m"
+        return {"idea_units": marks, "verdict": "close", "note": "Close."}, "m"
+    one = store.get_card(conn, store.add_card(conn, "Why u?", "u.", "s", idea_units=["u"]))
+    bare = store.get_card(conn, store.add_card(conn, "Why not?", "Because.", "s"))
+    for c, marks, note in ((one, [{"unit": "renamed u", "present": False}], "Close."),
+                           (card(conn), [{"unit": "X", "present": True},
+                                         {"unit": "the Y", "present": False}],
+                            "1 of 2 ideas. Close.")):
+        monkeypatch.setattr(llm, "ask", lambda p, marks=marks: ask(p, marks))
+        g = grading.grade(c, "an answer")
+        assert (g["proposed"], g["reason"]) == (Rating.Hard, note), marks
+        assert grading.probe(c, "an answer", g) is None, marks
+    assert asked == []
+    for c, marks in ((card_q(conn, "y."), [{"unit": "X", "present": True},
+                                           {"unit": "y.", "present": False}]),
+                     (bare, [{"unit": "A", "present": True}, {"unit": "B", "present": False}])):
+        monkeypatch.setattr(llm, "ask", lambda p, marks=marks: ask(p, marks))
+        g = grading.grade(c, "an answer")
+        p = grading.probe(c, "an answer", g)
+        assert p["unit"] == marks[1]["unit"], marks
+        _, proposed, _ = grading.probed(json.loads(c["idea_units"]), g["idea_units"], p["unit"])
+        assert proposed == Rating.Good, marks
+
+
+def test_a_no_unit_pass_with_contradicting_marks_counts_each_idea_once(conn, monkeypatch):
+    """#72: with no units listed, an idea the grader marked both present and absent is one
+    idea, unmarked, as on a card that lists it."""
+    marks = [{"unit": "A", "present": True}, {"unit": "A", "present": False},
+             {"unit": "B", "present": True}]
+    monkeypatch.setattr(llm, "ask", stage1_only(marks, "pass"))
+    g = grading.grade(store.get_card(conn, store.add_card(conn, "Why not?", "Because.", "s")),
+                      "A and B")
+    assert (g["proposed"], g["reason"]) == (Rating.Hard, "1 of 2 ideas; not marked as stated: A.")
+
+
+def test_an_exact_judge_reason_that_is_not_text_is_left_out(conn, monkeypatch):
+    """#72: as for stage one and two, no "None" or Python repr reaches the learner's note."""
+    c = exact_card(conn)
+    for why in (None, 3, ["x"]):
+        monkeypatch.setattr(llm, "ask", lambda p, why=why: ({"same": False, "reason": why}, "m"))
+        assert grading.grade(c, "1")["reason"] == "", why
+        monkeypatch.setattr(llm, "ask", lambda p, why=why: (
+            {"same": False, "reason": why, "has_other_reading": True,
+             "other_reading": READING}, "m"))
+        assert grading.grade(c, "1")["reason"] == f"Right under another reading: {READING}", why
+
+
 def test_a_note_or_reason_that_is_not_text_is_left_out(conn, monkeypatch):
     """PR 70 review: no "None" or Python repr reaches the learner's note."""
     marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": True}]

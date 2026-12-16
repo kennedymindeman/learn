@@ -119,12 +119,22 @@ def _unmarked(units, marks) -> list:
     return [u for u in units if seen.get(_norm(u)) != {True}]
 
 
+def _required(units, marks) -> list:
+    """The card's required units; with none listed, the ideas the grader named, each once
+    by name as `_unmarked` matches them."""
+    if units:
+        return units
+    named = {}
+    for m in marks:
+        named.setdefault(_norm(m["unit"]), m["unit"])
+    return list(named.values())
+
+
 def _credit(units, marks) -> tuple[int, int]:
     """How many required units the answer states, out of how many, matched by name as
-    `_unmarked` does. A card with no units counts the ideas the grader named."""
-    if units:
-        return len(units) - len(_unmarked(units, marks)), len(units)
-    return sum(m["present"] for m in marks), len(marks)
+    `_unmarked` does."""
+    units = _required(units, marks)
+    return len(units) - len(_unmarked(units, marks)), len(units)
 
 
 def _text(value) -> str:
@@ -173,7 +183,7 @@ def _exact(card, given) -> dict:
             raise TypeError("the grader's same is not true or false")
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return {"proposed": None, "reason": f"(no proposal: {e})"}
-    reason, other = str(r.get("reason", "")), not r["same"] and _reading(r)
+    reason, other = _text(r.get("reason")), not r["same"] and _reading(r)
     if other:
         return {"model": model} | _another(other, reason)
     return {"model": model, "proposed": Rating.Good if r["same"] else Rating.Again,
@@ -226,7 +236,7 @@ def grade(card, given: str) -> dict:
         # A near miss is Hard, so a roughly right answer isn't shown as wrong. An unknown
         # verdict is a KeyError: no proposal.
         # With no units listed, the ideas the grader named are the required ones.
-        unmarked = _unmarked(units or [m["unit"] for m in marks], marks)
+        unmarked = _unmarked(_required(units, marks), marks)
         verdict = str(r1["verdict"]).strip().lower()
         missed = {"pass": Rating.Hard if unmarked else None, "close": Rating.Hard,
                   "fail": Rating.Again}[verdict]
@@ -293,8 +303,11 @@ def probe(card, given: str, g: dict) -> dict | None:
     """One follow-up question for a close answer that seems to imply a missing unit:
     {unit, question, expects, prompt_version}. None for any other grade (a fail, a pass, a
     second reading), when no missing unit seems implied, or when the model fails: the grade
-    then stands as it is."""
-    missing = [m["unit"] for m in g.get("idea_units") or [] if not m["present"]]
+    then stands as it is. Only a mark named as a required unit is asked about: a right reply
+    on a renamed one could not count."""
+    marks = g.get("idea_units") or []
+    required = {_norm(u) for u in _required(json.loads(card["idea_units"]), marks)}
+    missing = [m["unit"] for m in marks if not m["present"] and _norm(m["unit"]) in required]
     if g["proposed"] != Rating.Hard or g.get("other_reading") or not missing:
         return None
     try:
@@ -330,6 +343,6 @@ def probed(units, marks, unit: str) -> tuple[list, Rating, str]:
     got, of = _credit(units, marks)
     if got == of:
         return marks, Rating.Good, f'Your follow-up showed "{unit}", so every idea is there.'
-    left = "; ".join(_unmarked(units or [m["unit"] for m in marks], marks))
+    left = "; ".join(_unmarked(_required(units, marks), marks))
     return marks, Rating.Hard, (f'Your follow-up showed "{unit}", so it counts. {got} of {of}'
                                 f" ideas; still missing: {left}.")
