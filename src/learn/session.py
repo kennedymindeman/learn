@@ -26,6 +26,7 @@ EXPLAIN_SECONDS = 20                          # reading time per explanation car
 QUESTION_SECONDS = 45                         # per question until attempts are timed
 STALE_AFTER = timedelta(minutes=30)           # an idle session's open cards can be reclaimed
 MAX_GRADE_TRIES = 3                           # then the attempt waits for a manual grade
+FEEDBACK_WAIT_SECONDS = 4                     # one GET can catch a grade or follow-up
 
 GRADES = {r.name.lower(): r for r in Rating}
 SIGNALS = ("rendered_at", "first_input_at", "submitted_at", "revealed_at", "graded_at",
@@ -55,6 +56,7 @@ def _check_client(client):
 # a request can otherwise both act on one attempt. (store's helpers commit as they go,
 # so a single SQLite transaction can't span them.)
 _lock = threading.RLock()
+_feedback_changed = threading.Condition(_lock)
 
 
 def drain():
@@ -775,8 +777,9 @@ def _grade_job(path, aid):
             conn.execute("UPDATE attempts SET grade_status = 'failed', reason = ? WHERE id = ?"
                          " AND grade_status = 'pending'", (f"(grading failed: {e})", aid))
     finally:  # even when marking it failed fails: then it stays pending for recover()
-        with _lock:
+        with _feedback_changed:
             _inflight.discard(aid)
+            _feedback_changed.notify_all()
         if conn is not None:
             conn.close()
 
@@ -833,8 +836,9 @@ def _probe_job(path, aid):
     except Exception:  # noqa: BLE001, S110 -- still open: recover() checks it again
         pass
     finally:
-        with _lock:
+        with _feedback_changed:
             _probing.discard(aid)
+            _feedback_changed.notify_all()
         if conn is not None:
             conn.close()
 
@@ -1004,6 +1008,23 @@ def feedback(conn, aid: int) -> dict:
     return _view(conn, _attempt(conn, aid))
 
 
+def poll_feedback(conn, aid: int) -> dict:
+    """Hold one HTTP poll until this process finishes grading or the learner overrides it.
+    A slow job still returns pending. Other requests can proceed while the poll sleeps."""
+    def ready():
+        if aid not in _inflight and aid not in _probing:
+            return True
+        att = _attempt(conn, aid)
+        if att["overridden_at"] is not None:
+            return True
+        checking = att["probe_answer"] is not None and att["probe_result"] is None
+        return att["grade_status"] != "pending" and not checking
+
+    with _feedback_changed:
+        _feedback_changed.wait_for(ready, timeout=FEEDBACK_WAIT_SECONDS)
+    return feedback(conn, aid)
+
+
 def set_grade(conn, aid: int, grade: str | None = None, client: dict | None = None) -> dict:
     """Override the grade, now or later from history, and log any client signals sent along.
 
@@ -1013,8 +1034,11 @@ def set_grade(conn, aid: int, grade: str | None = None, client: dict | None = No
     client = _check_client(client)
     if grade is not None and (not isinstance(grade, str) or grade.lower() not in GRADES):
         raise ValueError(f"grade must be one of {sorted(GRADES)}")
-    with _lock, conn:  # one transaction: the override, the undo and the re-apply
-        out = _set_grade(conn, aid, grade, client)
+    with _feedback_changed:
+        with conn:  # one transaction: the override, the undo and the re-apply
+            out = _set_grade(conn, aid, grade, client)
+        if grade is not None:
+            _feedback_changed.notify_all()
     return feedback(conn, aid) | out
 
 

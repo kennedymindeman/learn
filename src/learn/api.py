@@ -441,7 +441,7 @@ def post_attempt(conn, body, sid):
 
 @route("GET", r"/attempts/(\d+)")
 def get_attempt(conn, body, aid):
-    return 200, session.feedback(conn, int(aid))
+    return 200, session.poll_feedback(conn, int(aid))
 
 
 @route("POST", r"/attempts/(\d+)/probe")

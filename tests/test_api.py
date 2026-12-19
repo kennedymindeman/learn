@@ -6,6 +6,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 
@@ -650,6 +651,54 @@ def test_a_grade_that_fails_after_moving_on_waits_for_him(call, conn, monkeypatc
     assert call("POST", f"/attempts/{aid}/grade", {"grade": "again"})[1]["applied"]
     assert call("GET", "/attempts?needs_grade=1")[1] == {"attempts": []}
     assert call("POST", f"/sessions/{sid}/next")[1]["card_id"] == cid  # its retry
+
+
+@pytest.mark.parametrize("finish", ["grade", "probe", "override", "timeout"])
+def test_first_feedback_poll(call, conn, monkeypatch, finish):
+    """The result arrives on the open GET even when the job finishes after its first read."""
+    _, sid, step = served_review(conn, "Why?", "Because.")
+    started, release, read = threading.Event(), threading.Event(), threading.Event()
+    name = "check_probe" if finish == "probe" else "grade"
+    real = getattr(grading, name)
+
+    def slow(*args):
+        started.set()
+        assert release.wait(5)
+        return real(*args)
+    monkeypatch.setattr(grading, name, slow)
+    text = "close" if finish == "probe" else "right"
+    aid = call("POST", f"/sessions/{sid}/attempts", {"step_id": step, "answer": text})[1]["attempt_id"]
+    url = f"/attempts/{aid}"
+    if finish == "probe":
+        assert graded(call, aid)["probe"]["status"] == "open"
+        assert call("POST", f"{url}/probe", {"answer": "right"})[0] == 202
+    assert started.wait(2)
+    original = session._attempt
+
+    def observe(conn, aid):
+        row = original(conn, aid)
+        read.set()
+        return row
+    monkeypatch.setattr(session, "_attempt", observe)
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            if finish == "timeout":
+                monkeypatch.setattr(session, "FEEDBACK_WAIT_SECONDS", 0.02)
+            result = pool.submit(call, "GET", url)
+            assert read.wait(2)
+            if finish == "timeout":
+                assert result.result(2)[1]["grade_status"] == "pending"
+            elif finish == "override":
+                assert call("POST", f"{url}/grade", {"grade": "easy"})[1]["final"] == "easy"
+                assert result.result(2)[1]["final"] == "easy"
+            else:
+                release.set()
+                fb = result.result(2)[1]
+                assert fb["final"] == "good"
+                if finish == "probe":
+                    assert fb["probe"]["status"] == "right"
+        finally:
+            release.set()
 
 
 def test_a_follow_up_over_http(call, conn, fake):
