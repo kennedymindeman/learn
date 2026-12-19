@@ -217,6 +217,40 @@ def review_again(conn, monkeypatch, cid, answer="right X"):
     return aid
 
 
+def test_an_override_cannot_commit_between_repeat_lookup_and_save(conn, fake, monkeypatch):
+    cid = graduate_old(conn, "Q")
+    first = review_again(conn, monkeypatch, cid)
+    original = grading.probe
+    blocked = []
+
+    def compete(*args):
+        conn.execute("PRAGMA busy_timeout = 0")
+        try:
+            session.set_grade(conn, first, "hard")
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc):
+                raise
+            blocked.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(grading, "probe", compete)
+    second = review_again(conn, monkeypatch, cid)
+    assert blocked == [True]
+    assert session.feedback(conn, second)["final"] == "good"
+    assert len(fake.prompts) == 1
+
+
+def test_reordered_complete_marks_still_match(conn, fake, monkeypatch):
+    cid = graduate_old(conn, "Q")
+    store.edit_card(conn, cid, idea_units=["north", "east"])
+    first = review_again(conn, monkeypatch, cid)
+    marks = session.feedback(conn, first)["idea_units"]
+    with conn:
+        conn.execute("UPDATE attempts SET idea_units = ? WHERE id = ?", (json.dumps(marks[::-1]), first))
+    review_again(conn, monkeypatch, cid)
+    assert len(fake.prompts) == 1
+
+
 def test_identical_good_answer_reuses_feedback_but_gets_its_own_review(conn, fake, monkeypatch):
     cid = graduate_old(conn, "Q")
     first = review_again(conn, monkeypatch, cid)
