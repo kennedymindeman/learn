@@ -653,12 +653,14 @@ def test_a_grade_that_fails_after_moving_on_waits_for_him(call, conn, monkeypatc
     assert call("POST", f"/sessions/{sid}/next")[1]["card_id"] == cid  # its retry
 
 
-@pytest.mark.parametrize("finish", ["grade", "probe", "override", "timeout"])
-def test_first_feedback_poll(call, conn, monkeypatch, finish):
-    """The result arrives on the open GET even when the job finishes after its first read."""
-    _, sid, step = served_review(conn, "Why?", "Because.")
-    started, release, read = threading.Event(), threading.Event(), threading.Event()
-    name = "check_probe" if finish == "probe" else "grade"
+def test_inactive_poll_does_not_wait_for_an_unrelated_session_write(call):
+    with ThreadPoolExecutor(1) as pool:
+        with session._lock:
+            assert pool.submit(call, "GET", "/attempts/999").result(2)[0] == 404
+
+
+def pause_grader(monkeypatch, name):
+    started, release = threading.Event(), threading.Event()
     real = getattr(grading, name)
 
     def slow(*args):
@@ -666,6 +668,15 @@ def test_first_feedback_poll(call, conn, monkeypatch, finish):
         assert release.wait(5)
         return real(*args)
     monkeypatch.setattr(grading, name, slow)
+    return started, release
+
+
+@pytest.mark.parametrize("finish", ["grade", "probe", "override", "timeout"])
+def test_first_feedback_poll(call, conn, monkeypatch, finish):
+    """The result arrives on the open GET even when the job finishes after its first read."""
+    _, sid, step = served_review(conn, "Why?", "Because.")
+    read = threading.Event()
+    started, release = pause_grader(monkeypatch, "check_probe" if finish == "probe" else "grade")
     text = "close" if finish == "probe" else "right"
     aid = call("POST", f"/sessions/{sid}/attempts", {"step_id": step, "answer": text})[1]["attempt_id"]
     url = f"/attempts/{aid}"

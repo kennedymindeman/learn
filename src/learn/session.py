@@ -56,7 +56,8 @@ def _check_client(client):
 # a request can otherwise both act on one attempt. (store's helpers commit as they go,
 # so a single SQLite transaction can't span them.)
 _lock = threading.RLock()
-_feedback_changed = threading.Condition(_lock)
+# A poll needn't wait on an unrelated session write. Take this after _lock when using both.
+_feedback_changed = threading.Condition()
 
 
 def drain():
@@ -737,7 +738,8 @@ def _spawn_grade(conn, aid) -> bool:
                 " AND final IS NULL)", (aid,)).rowcount
         if not claimed:
             return False
-        _inflight.add(aid)
+        with _feedback_changed:
+            _inflight.add(aid)
     job = threading.Thread(target=_grade_job, args=(store.db_path_of(conn), aid), daemon=True)
     _jobs.append(job)
     job.start()
@@ -777,7 +779,7 @@ def _grade_job(path, aid):
             conn.execute("UPDATE attempts SET grade_status = 'failed', reason = ? WHERE id = ?"
                          " AND grade_status = 'pending'", (f"(grading failed: {e})", aid))
     finally:  # even when marking it failed fails: then it stays pending for recover()
-        with _feedback_changed:
+        with _lock, _feedback_changed:
             _inflight.discard(aid)
             _feedback_changed.notify_all()
         if conn is not None:
@@ -811,7 +813,7 @@ def answer_probe(conn, aid: int, answer: str) -> dict:
 
 
 def _spawn_probe(conn, aid):
-    with _lock:
+    with _lock, _feedback_changed:
         if aid in _probing:
             return
         _probing.add(aid)
@@ -836,7 +838,7 @@ def _probe_job(path, aid):
     except Exception:  # noqa: BLE001, S110 -- still open: recover() checks it again
         pass
     finally:
-        with _feedback_changed:
+        with _lock, _feedback_changed:
             _probing.discard(aid)
             _feedback_changed.notify_all()
         if conn is not None:
@@ -1034,10 +1036,10 @@ def set_grade(conn, aid: int, grade: str | None = None, client: dict | None = No
     client = _check_client(client)
     if grade is not None and (not isinstance(grade, str) or grade.lower() not in GRADES):
         raise ValueError(f"grade must be one of {sorted(GRADES)}")
-    with _feedback_changed:
-        with conn:  # one transaction: the override, the undo and the re-apply
-            out = _set_grade(conn, aid, grade, client)
-        if grade is not None:
+    with _lock, conn:  # one transaction: the override, the undo and the re-apply
+        out = _set_grade(conn, aid, grade, client)
+    if grade is not None:
+        with _feedback_changed:
             _feedback_changed.notify_all()
     return feedback(conn, aid) | out
 
