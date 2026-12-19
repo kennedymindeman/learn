@@ -88,9 +88,14 @@ def stage1_only(marks, verdict, note="n"):
 
 
 def test_absent_unit_is_only_close_even_if_model_says_pass(conn, monkeypatch):
-    monkeypatch.setattr(llm, "ask", stage1_only(
-        [{"unit": "X", "present": True}, {"unit": "Y", "present": False}], "pass"))
-    assert grading.grade(card(conn), "X only")["proposed"] == Rating.Hard
+    c = card(conn)
+    marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": False}]
+    monkeypatch.setattr(llm, "ask", lambda p: (
+        {"idea_units": marks, "verdict": "pass", "grade": "easy",
+         "probe": {"unit": "Y", "question": "What else?", "expects": "Y"}}, "m"))
+    g = grading.grade(c, "X only")
+    assert g["proposed"] == Rating.Hard
+    assert grading.probe(c, "X only", g)["unit"] == "Y"
 
 
 def test_pass_with_fewer_marks_than_units_is_hard(conn, monkeypatch):

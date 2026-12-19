@@ -62,8 +62,9 @@ garbled, or barely enough. Easy: complete, precise, and confident with nothing t
 It already states every required idea, so a short answer is not "barely enough": a terse
 answer that states every idea, even in a few words, is Good.
 
-Only for close with no second reading, check whether the answer implies a required idea
-you marked absent. If so, write one short follow-up question that tests only that unit,
+For a close answer without a second reading, including a pass lowered to close for an
+absent idea, check whether the answer implies a required idea you marked absent.
+If so, write one short follow-up question that tests only that unit,
 answerable in a few words, that neither states nor hints at the unit. Example: Q "Why does
 a type -> item ID -> setting folder tree fight you when you want peak value for every item at
 one setting?" A "You walk each directory, collect the data at the bottom, and regroup it."
@@ -253,7 +254,7 @@ def grade(card, given: str) -> dict:
         if other := verdict != "pass" and _reading(r1):
             out["other_reading"], missed = other, Rating.Hard
             reason = _another(other, reason)["reason"]
-        elif verdict == "close" and isinstance(r1.get("probe"), dict):
+        elif missed == Rating.Hard and isinstance(r1.get("probe"), dict):
             out["probe"] = r1["probe"]
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
