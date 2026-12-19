@@ -741,9 +741,9 @@ def test_regrading_is_conditional_and_keeps_the_first_proposal(conn, fake, monke
     assert (fb["proposed"], fb["final"]) == ("good", "good")
 
 
-def test_a_hard_from_stage_two_shows_its_reason_in_the_note(conn, fake):
+def test_a_pass_gets_its_rating_and_reason_in_one_call(conn, fake):
     """#50: the note GET /attempts/{id} returns, which the lesson page and the app show
-    after "Graded hard.", says why stage two picked Hard, and the attempt keeps it."""
+    after "Graded hard.", says why the grader picked Hard, and the attempt keeps it."""
     graduate_old(conn, "Q")
     fake.stage2 = "hard"
     sid = session.start(conn)
@@ -752,6 +752,7 @@ def test_a_hard_from_stage_two_shows_its_reason_in_the_note(conn, fake):
     session.drain()
     fb = session.feedback(conn, aid)
     assert fb["proposed"] == "hard" and fb["note"] == "ok Hard, not Good: fine"
+    assert len(fake.prompts) == 1
     assert conn.execute("SELECT reason FROM attempts WHERE id = ?", (aid,)).fetchone()[0] \
         == fb["note"]
 
@@ -1137,8 +1138,10 @@ def test_a_right_follow_up_counts_the_unit_it_tests(conn, fake):
     fb = session.feedback(conn, aid)
     assert fb["proposed"] == "hard" and fb["probe"] == {
         "question": fake.probe, "answer": None, "status": "open"}
-    asked = [p for p in fake.prompts if p.startswith("A free-recall answer was graded close")]
-    assert len(asked) == 1 and f"- {TREE_UNITS[0]}" in asked[0] and TREE_UNITS[1] not in asked[0]
+    assert len(fake.prompts) == 1
+    assert all(f"- {unit}" in fake.prompts[0] for unit in TREE_UNITS)
+    assert conn.execute("SELECT json_extract(probe, '$.unit') FROM attempts WHERE id = ?",
+                        (aid,)).fetchone()[0] == TREE_UNITS[0]
     assert session.answer_probe(conn, aid, "right: easy, it groups by type")["probe"][
         "status"] in ("checking", "right")
     session.drain()
@@ -1185,7 +1188,7 @@ def test_a_clearly_wrong_answer_or_one_implying_nothing_gets_no_follow_up(conn, 
     session.drain()
     fb = session.feedback(conn, aid)
     assert fb["proposed"] == "again" and fb["probe"] is None
-    assert not any(p.startswith("A free-recall answer was graded close") for p in fake.prompts)
+    assert len(fake.prompts) == 1
     with pytest.raises(LookupError, match="no follow-up"):
         session.answer_probe(conn, aid, "right")
     fake.probe = None  # close, but the model finds no missing unit implied

@@ -1,5 +1,4 @@
-"""Two-stage grading: a pass/close/fail verdict (close is Hard, fail is Again), then
-Hard/Good/Easy for passes."""
+"""One model call for the recall verdict, a pass rating or a possible follow-up."""
 
 import json
 
@@ -7,7 +6,7 @@ from fsrs import Rating
 
 from learn import llm
 
-PROMPT_VERSION = "grade-v7"
+PROMPT_VERSION = "grade-v8"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
@@ -31,7 +30,7 @@ RULES = """Rules:
 - Only what the question asks for is required. Names, terms, examples and contrast cases in
   the reference that the question doesn't ask about are not required."""
 
-STAGE1 = """You grade one free-recall answer.
+RECALL = """You grade one free-recall answer.
 {rules}
 
 Question: {prompt}
@@ -56,21 +55,29 @@ of the question's wording, give that reading in other_reading: name the words th
 read two ways (which approach, which code, which version) and what the answer took them to
 mean. The wording must really allow that reading. An answer wrong under every reading, or
 about a different concept, has none: has_other_reading false, other_reading null.
-Reply with only a JSON object:
-{{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
-  "note": "one or two sentences for the learner: what was right and what was missing, what
-  was wrong, or why it passed", "has_other_reading": true or false,
-  "other_reading": null or "..."}}"""
 
-STAGE2 = """This answer already passed. Rate it Hard, Good, or Easy.
+Only after deciding pass, rate it Hard, Good, or Easy.
 Good is the default and should be most answers. Hard: correct but hesitant, partly
 garbled, or barely enough. Easy: complete, precise, and confident with nothing to fix.
 It already states every required idea, so a short answer is not "barely enough": a terse
 answer that states every idea, even in a few words, is Good.
-Question: {prompt}
-Reference answer: {answer}
-Answer given: {given}
-Reply with only a JSON object: {{"grade": "hard|good|easy", "reason": "one line"}}"""
+
+Only for close with no second reading, check whether the answer implies a required idea
+you marked absent. If so, write one short follow-up question that tests only that unit,
+answerable in a few words, that neither states nor hints at the unit. Example: Q "Why does
+a type -> item ID -> setting folder tree fight you when you want peak value for every item at
+one setting?" A "You walk each directory, collect the data at the bottom, and regroup it."
+Missing unit "the tree fixes one grouping order". Follow-up: "Is peak value per item type easy
+or hard in that tree?" expects "easy: the tree already groups by type". A unit the answer
+says nothing toward is not implied.
+
+Reply with only a JSON object:
+{{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
+  "note": "one sentence for the learner explaining the verdict",
+  "has_other_reading": true or false, "other_reading": null or "..."}}
+For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
+For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
+  "expects": "what a reply that knows the unit says"}}. Omit unused fields."""
 
 SAME_VALUE = """Does this answer mean the same value as the reference, for this question?
 Differences in wording, case, punctuation or format don't matter ("Zero", "zero." and "0" are
@@ -102,7 +109,7 @@ Reply with only a JSON object: {{"has_other_reading": true or false,
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""
 
-STAGE2_GRADES = {"hard": Rating.Hard, "good": Rating.Good, "easy": Rating.Easy}
+PASS_GRADES = {"hard": Rating.Hard, "good": Rating.Good, "easy": Rating.Easy}
 
 
 def _norm(text):
@@ -211,7 +218,8 @@ def grade(card, given: str) -> dict:
     """Propose a grade for an answer to `card` (a cards row).
 
     Returns {proposed: Rating|None, reason, idea_units, model, prompt_version,
-    other_reading}. `proposed` is None when the grader failed, so a person must grade.
+    other_reading} and an optional follow-up candidate for `probe` to check.
+    `proposed` is None when the grader failed, so a person must grade.
     `other_reading` is set when the answer misses but is right under another reasonable
     reading of the question: the question's fault, so Hard, not Again.
     """
@@ -226,9 +234,9 @@ def grade(card, given: str) -> dict:
         return out | _exact(card, given)
     units = json.loads(card["idea_units"])
     try:
-        r1, model = llm.ask(STAGE1.format(rules=RULES, prompt=card["prompt"], answer=card["answer"],
-                                   units="\n".join(f"- {u}" for u in units) or NO_UNITS,
-                                   given=given))
+        r1, model = llm.ask(RECALL.format(
+            rules=RULES, prompt=card["prompt"], answer=card["answer"],
+            units="\n".join(f"- {u}" for u in units) or NO_UNITS, given=given))
         marks = _marks(r1, units)
         out |= {"idea_units": marks, "model": model}
         # Required means required: a pass with a required unit absent, or never marked (a
@@ -245,6 +253,8 @@ def grade(card, given: str) -> dict:
         if other := verdict != "pass" and _reading(r1):
             out["other_reading"], missed = other, Rating.Hard
             reason = _another(other, reason)["reason"]
+        elif verdict == "close" and isinstance(r1.get("probe"), dict):
+            out["probe"] = r1["probe"]
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
     if missed:
@@ -255,36 +265,14 @@ def grade(card, given: str) -> dict:
                   if verdict == "pass" else f"{got} of {of} ideas. {reason}".strip() if got
                   else reason)
         return out | {"proposed": missed, "reason": reason}
-    try:
-        r2, _ = llm.ask(STAGE2.format(prompt=card["prompt"], answer=card["answer"], given=given))
-        proposed = STAGE2_GRADES.get(str(r2.get("grade", "")).strip().lower(), Rating.Good)
-        why = " ".join(_text(r2.get("reason")).split())
-    except Exception:  # noqa: BLE001 -- a pass stays Good without stage two
-        proposed, why = Rating.Good, ""
+    proposed = PASS_GRADES.get(_text(r1.get("grade")).strip().lower(), Rating.Good)
+    why = " ".join(_text(r1.get("reason")).split())
     if proposed != Rating.Good and why:  # Good is the default; any other pick says why
         reason = f"{reason} {proposed.name}, not Good: {why}".strip()
     return out | {"proposed": proposed, "reason": reason}
 
 
-PROBE_VERSION = "probe-v1"
-
-PROBE = """A free-recall answer was graded close: it leaves out these required idea units.
-Question: {prompt}
-Reference answer: {answer}
-Answer given: {given}
-Missing idea units:
-{units}
-
-Does the answer seem to imply one of them: it follows from what the answer says, but the
-answer doesn't state it, so one answer can't tell implied from absent? If so, write one short
-follow-up question that tests only that unit, answerable in a few words, that neither states
-nor hints at the unit. Example: Q "Why does a type -> item ID -> setting folder tree fight you
-when you want peak value for every item at one setting?" A "You walk each directory, collect
-the data at the bottom, and regroup it." Missing unit "the tree fixes one grouping order".
-Follow-up: "Is peak value per item type easy or hard in that tree?" expects "easy: the tree
-already groups by type". A unit the answer says nothing toward is not implied: null.
-Reply with only a JSON object: {{"unit": "the missing unit, as listed" or null,
-  "question": "..." or null, "expects": "what a reply that knows the unit says"}}"""
+PROBE_VERSION = "probe-v2"
 
 PROBE_CHECK = """A learner was asked a follow-up question to see whether he knows one idea unit
 his answer left out. Does his reply show he knows it? Judge meaning, not wording: a short or
@@ -305,23 +293,19 @@ def probe(card, given: str, g: dict) -> dict | None:
     second reading), when no missing unit seems implied, or when the model fails: the grade
     then stands as it is. Only a mark named as a required unit is asked about: a right reply
     on a renamed one could not count."""
+    r = g.get("probe")
+    if not isinstance(r, dict) or g["proposed"] != Rating.Hard or g.get("other_reading"):
+        return None
     marks = g.get("idea_units") or []
     required = {_norm(u) for u in _required(json.loads(card["idea_units"]), marks)}
     missing = [m["unit"] for m in marks if not m["present"] and _norm(m["unit"]) in required]
-    if g["proposed"] != Rating.Hard or g.get("other_reading") or not missing:
+    name = _norm(_text(r.get("unit")))
+    unit = next((u for u in missing if _norm(u) == name), None)
+    question = _text(r.get("question")).strip()
+    if not name or unit is None or not question:
         return None
-    try:
-        r, _ = llm.ask(PROBE.format(prompt=card["prompt"], answer=card["answer"], given=given,
-                                    units="\n".join(f"- {u}" for u in missing)))
-        unit = next((u for u in missing if isinstance(r.get("unit"), str)
-                     and _norm(r["unit"]) == _norm(u)), None)
-        question = r.get("question")
-        if unit is None or not isinstance(question, str) or not question.strip():
-            return None
-        return {"unit": unit, "question": question.strip(),
-                "expects": str(r.get("expects") or ""), "prompt_version": PROBE_VERSION}
-    except Exception:  # noqa: BLE001 -- no follow-up: the grade stands
-        return None
+    return {"unit": unit, "question": question, "expects": _text(r.get("expects")),
+            "prompt_version": PROBE_VERSION}
 
 
 def check_probe(card, p: dict, reply: str) -> bool:

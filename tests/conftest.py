@@ -138,8 +138,8 @@ def follow_up_json(pieces):
 
 
 class FakeLLM:
-    """Answers lesson, repair and grading prompts. A free answer passes stage 1 when it
-    contains "right", else fails; stage 2 returns `stage2`."""
+    """Answers lesson, repair and grading prompts. A free answer containing "right"
+    passes with rating `stage2`, "close" misses one unit and the rest fail."""
 
     def __init__(self, lesson=None, repairs=(), stage2="good", urls=(DOCS,), fixes=(),
                  solved=(), replacements=(), critiques=None, judged=()):
@@ -202,18 +202,16 @@ class FakeLLM:
             units = re.findall(r"^- (.*)$", prompt.split("Required idea units:")[1], re.M)
             ok = "right" in given
             if "close" in given:  # the first unit missing, the rest there
+                probe = {"unit": units[0], "question": self.probe, "expects": "easy"} \
+                    if self.probe and units else None
                 return {"idea_units": [{"unit": u, "present": k > 0} for k, u in enumerate(units)],
                         "verdict": "close", "note": "Right idea, but it misses one.",
-                        "has_other_reading": False, "other_reading": None}
+                        "has_other_reading": False, "other_reading": None, "probe": probe}
             return {"idea_units": [{"unit": u, "present": ok} for u in units],
                     "verdict": "pass" if ok else "fail",
                     "note": "ok" if ok else "missing the mechanism"} | (
-                {"has_other_reading": False, "other_reading": None} if ok else self.reading())
-        if prompt.startswith("A free-recall answer was graded close"):
-            missing = re.findall(r"^- (.*)$", prompt.split("Missing idea units:")[1],
-                                 re.MULTILINE)
-            return {"unit": missing[0], "question": self.probe, "expects": "easy"} \
-                if self.probe else {"unit": None, "question": None}
+                {"has_other_reading": False, "other_reading": None,
+                 "grade": self.stage2, "reason": "fine"} if ok else self.reading())
         if prompt.startswith("A learner was asked a follow-up"):
             return {"knows": "right" in re.search(r"^His reply: (.*)$", prompt, re.MULTILINE)[1],
                     "reason": "checked"}
@@ -229,8 +227,6 @@ class FakeLLM:
                     "reason": "agreed"}
         if prompt.startswith("Pick the idea units"):
             return {"idea_units": ["the core idea"]}
-        if prompt.startswith("This answer already passed"):
-            return {"grade": self.stage2, "reason": "fine"}
         if prompt.startswith("Explain this lesson card three other ways"):
             return {"scenario": "Picture it.", "analogy": "Like a label.",
                     "prerequisite": "First, names."}
