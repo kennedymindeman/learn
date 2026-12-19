@@ -204,6 +204,60 @@ def test_review_override_reschedules(conn, fake):
             ] == [Rating.Easy]
 
 
+def review_again(conn, monkeypatch, cid, answer="right X"):
+    due = datetime.fromisoformat(store.get_card(conn, cid)["due"])
+    at = max(store.now(), due + timedelta(days=1))
+    monkeypatch.setattr(store, "now", lambda: at)
+    sid = session.start(conn)
+    step = session.next_step(conn, sid)
+    assert step["card_id"] == cid
+    aid = session.submit(conn, sid, step["step_id"], answer)["attempt_id"]
+    session.drain()
+    assert session.next_step(conn, sid) is None
+    return aid
+
+
+def test_identical_good_answer_reuses_feedback_but_gets_its_own_review(conn, fake, monkeypatch):
+    cid = graduate_old(conn, "Q")
+    first = review_again(conn, monkeypatch, cid)
+    first_due = session.feedback(conn, first)["next_review"]
+    second = review_again(conn, monkeypatch, cid)
+    assert len(fake.prompts) == 1
+    fb = session.feedback(conn, second)
+    assert fb["final"] == "good" and fb["applied"] and fb["note"] == "ok"
+    assert fb["idea_units"] == [{"unit": "u", "present": True}]
+    assert fb["next_review"] > first_due
+    assert session.set_grade(conn, second, "hard")["rescheduled"]
+    assert session.feedback(conn, first)["final"] == "good"
+
+
+@pytest.mark.parametrize("change", ["case", "edit", "override", "prompt", "probe", "marks",
+                                    "malformed", "disagreement"])
+def test_a_changed_or_disputed_answer_gets_a_fresh_grade(conn, fake, monkeypatch, change):
+    cid = graduate_old(conn, "Q")
+    first = review_again(conn, monkeypatch, cid)
+    if change == "edit":
+        store.edit_card(conn, cid, explanation="More context.")
+    elif change == "override":
+        review_again(conn, monkeypatch, cid)
+        session.set_grade(conn, first, "hard")  # even the original behind a repeated grade
+    elif change == "prompt":
+        monkeypatch.setattr(grading, "PROMPT_VERSION", "new")
+    elif change == "probe":
+        with conn:
+            conn.execute("UPDATE attempts SET probe = '{}', probe_result = 'right' WHERE id = ?",
+                         (first,))
+    elif change in ("marks", "malformed"):
+        marks = [] if change == "marks" else [{"unit": "u", "present": 1}]
+        with conn:
+            conn.execute("UPDATE attempts SET idea_units = ? WHERE id = ?", (json.dumps(marks), first))
+    elif change == "disagreement":
+        review_again(conn, monkeypatch, cid, "right Y")
+    fake.stage2 = "easy"
+    aid = review_again(conn, monkeypatch, cid, "right x" if change == "case" else "right X")
+    assert session.feedback(conn, aid)["final"] == "easy"
+
+
 def test_reviews_come_first_lowest_retrievability(conn, fake):
     strong = graduate_old(conn, "strong", days=3)
     weak = graduate_old(conn, "weak", days=30)

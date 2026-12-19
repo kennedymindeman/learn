@@ -742,13 +742,43 @@ def _spawn_grade(conn, aid) -> bool:
     return True
 
 
+def _repeat_grade(conn, card, att):
+    """Reuse the last complete Good on identical text. A later override of the original
+    also disqualifies its copies. Book wording can change without a new card version."""
+    if card["kind"] != "free" or card["version"] != att["card_version"]:
+        return None
+    previous = conn.execute(
+        "SELECT * FROM attempts a WHERE id = (SELECT max(id) FROM attempts"
+        " WHERE card_id = ? AND id != ?) AND id < ? AND card_version = ? AND answer = ?"
+        " AND settled = 1 AND review_log_id IS NOT NULL AND grade_status = 'done'"
+        " AND proposed = ? AND final = proposed AND prompt_version = ?"
+        " AND grader_model NOT IN ('rule', '', 'unknown') AND other_reading IS NULL"
+        " AND probe IS NULL AND json_valid(idea_units)"
+        " AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = a.card_id)"
+        " AND NOT EXISTS (SELECT 1 FROM attempts WHERE card_id = a.card_id"
+        " AND card_version = a.card_version AND answer = a.answer AND overridden_at IS NOT NULL)",
+        (card["id"], att["id"], att["id"], card["version"], att["answer"],
+         Rating.Good, grading.PROMPT_VERSION)).fetchone()
+    if previous is None:
+        return None
+    units = json.loads(card["idea_units"])
+    marks = json.loads(previous["idea_units"])
+    if not units or not isinstance(marks, list) or len(marks) != len(units):
+        return None
+    if not all(isinstance(m, dict) and m.get("unit") == u and m.get("present") is True
+               for m, u in zip(marks, units)):
+        return None
+    return {"proposed": Rating.Good, "idea_units": marks, "reason": previous["reason"],
+            "model": previous["grader_model"], "prompt_version": previous["prompt_version"]}
+
+
 def _grade_job(path, aid):
     conn = None
     try:
         conn = store.connect(path)
         att = _attempt(conn, aid)
         card = reading.shown(conn, store.get_card(conn, att["card_id"]))
-        g = grading.grade(card, att["answer"])
+        g = _repeat_grade(conn, card, att) or grading.grade(card, att["answer"])
         proposed = g["proposed"] and int(g["proposed"])
         probe = grading.probe(card, att["answer"], g)
         with conn:
