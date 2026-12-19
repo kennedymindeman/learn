@@ -28,11 +28,10 @@ def test_the_shared_module_answer_gets_credit_for_what_was_asked(conn, monkeypat
 
     def ask(p):
         prompts.append(p)
-        if p.startswith("This answer already passed"):
-            return {"grade": "hard", "reason": "plain but right"}, "m"
         units = re.findall(r"^- (.*)$", p.split("Required idea units:")[1], re.M)
         return {"idea_units": [{"unit": u, "present": u == SQRT_UNITS[0]} for u in units],
                 "verdict": "pass" if units == SQRT_UNITS[:1] else "close",
+                "grade": "hard", "reason": "plain but right",
                 "note": "Names the shared module."}, "m"
     monkeypatch.setattr(llm, "ask", ask)
     # As it was stored: units 2 and 3 aren't asked for, and the checks now say so.
@@ -60,36 +59,43 @@ def test_a_card_without_idea_units_requires_only_what_it_asks(conn, fake):
     assert "Names, terms, examples and contrast cases in\n  the reference" in stage1
 
 
-def test_stage_one_fail_skips_stage_two(conn, fake):
+def test_fail_needs_one_call(conn, fake):
     g = grading.grade(card(conn), "no idea really")
     assert g["proposed"] == Rating.Again and g["prompt_version"] == grading.PROMPT_VERSION
     assert g["model"] == "fake-model"
     assert [m["present"] for m in g["idea_units"]] == [False, False]
-    assert sum(p.startswith("This answer already passed") for p in fake.prompts) == 0
+    assert len(fake.prompts) == 1
     # The idea units are listed in the stage-one prompt with the anti-leniency rules.
     assert "- X\n- Y" in fake.prompts[0] and "line-by-line narration" in fake.prompts[0]
 
 
-def test_pass_goes_to_stage_two(conn, monkeypatch):
+def test_pass_includes_the_rating_in_one_call(conn, monkeypatch):
     for stage2, want in [("easy", Rating.Easy), ("hard", Rating.Hard),
                          ("nonsense", Rating.Good)]:
-        monkeypatch.setattr(llm, "ask", FakeLLM(stage2=stage2))
+        fake = FakeLLM(stage2=stage2)
+        monkeypatch.setattr(llm, "ask", fake)
         c = store.get_card(conn, store.add_card(conn, f"Q{stage2}", "A", "s", idea_units=["u"]))
         assert grading.grade(c, "the right answer")["proposed"] == want
+        assert len(fake.prompts) == 1 and '"grade": "hard|good|easy"' in fake.prompts[0]
 
 
 def stage1_only(marks, verdict, note="n"):
-    """A stage-one reply; any stage-two call fails the test."""
+    """An Easy rating must never lift a miss to a pass."""
     def ask(p):
-        assert p.startswith("You grade one"), "stage two ran"
-        return {"idea_units": marks, "verdict": verdict, "note": note}, "m"
+        assert p.startswith("You grade one")
+        return {"idea_units": marks, "verdict": verdict, "note": note, "grade": "easy"}, "m"
     return ask
 
 
 def test_absent_unit_is_only_close_even_if_model_says_pass(conn, monkeypatch):
-    monkeypatch.setattr(llm, "ask", stage1_only(
-        [{"unit": "X", "present": True}, {"unit": "Y", "present": False}], "pass"))
-    assert grading.grade(card(conn), "X only")["proposed"] == Rating.Hard
+    c = card(conn)
+    marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": False}]
+    monkeypatch.setattr(llm, "ask", lambda p: (
+        {"idea_units": marks, "verdict": "pass", "grade": "easy",
+         "probe": {"unit": "Y", "question": "What else?", "expects": "Y"}}, "m"))
+    g = grading.grade(c, "X only")
+    assert g["proposed"] == Rating.Hard
+    assert grading.probe(c, "X only", g)["unit"] == "Y"
 
 
 def test_pass_with_fewer_marks_than_units_is_hard(conn, monkeypatch):
@@ -98,8 +104,7 @@ def test_pass_with_fewer_marks_than_units_is_hard(conn, monkeypatch):
 
 
 def test_a_pass_whose_marks_name_an_unrequired_unit_is_hard(conn, monkeypatch):
-    """#27: units [X, Y]; the marks name X and Z, so Y was never marked: Hard, and stage two
-    is never asked."""
+    """#27: The marks name X and Z, so Y was never marked and the rating stays Hard."""
     monkeypatch.setattr(llm, "ask", stage1_only(
         [{"unit": "X", "present": True}, {"unit": "Z", "present": True}], "pass"))
     assert grading.grade(card(conn), "X and Z")["proposed"] == Rating.Hard
@@ -114,12 +119,10 @@ def test_marks_match_their_units_by_name(conn, monkeypatch):
 
     def ask(p):
         asked.append(p)
-        if p.startswith("This answer already passed"):
-            return {"grade": "good", "reason": "fine"}, "m"
-        return {"idea_units": marks, "verdict": "pass", "note": "Both."}, "m"
+        return {"idea_units": marks, "verdict": "pass", "note": "Both.", "grade": "easy"}, "m"
     monkeypatch.setattr(llm, "ask", ask)
-    assert grading.grade(card(conn), "X and Y")["proposed"] == Rating.Good
-    assert asked[-1].startswith("This answer already passed")
+    assert grading.grade(card(conn), "X and Y")["proposed"] == Rating.Easy
+    assert len(asked) == 1
 
 
 RUNS = "What does a single row of the runs table represent?"
@@ -143,7 +146,7 @@ def test_stage_two_is_told_a_terse_complete_answer_is_good(conn, fake):
     c = store.get_card(conn, store.add_card(conn, RUNS, RUN_SHEET, "s",
                                             idea_units=["one test run"]))
     grading.grade(c, "right: one run")
-    stage2 = next(p for p in fake.prompts if p.startswith("This answer already passed"))
+    stage2, = fake.prompts
     assert 'a short answer is not "barely enough"' in stage2
     assert "a terse\nanswer that states every idea, even in a few words, is Good" in stage2
 
@@ -173,7 +176,7 @@ def test_unknown_verdict_leaves_no_proposal(conn, monkeypatch):
         assert g["proposed"] is None and "no proposal" in g["reason"], reply
 
 
-def test_stage_two_failure_defaults_to_good(conn, monkeypatch):
+def test_missing_rating_defaults_to_good(conn, monkeypatch):
     def ask(p):
         if p.startswith("You grade one"):
             return {"idea_units": [{"unit": "X", "present": True},
@@ -334,8 +337,6 @@ def test_an_answer_right_under_a_second_reading_is_hard_not_again(conn, monkeypa
 
 def test_a_pass_ignores_a_second_reading(conn, monkeypatch):
     def ask(p):
-        if p.startswith("This answer already passed"):
-            return {"grade": "good", "reason": "fine"}, "m"
         return {"idea_units": [{"unit": "X", "present": True}, {"unit": "Y", "present": True}],
                 "verdict": "pass", "note": "Both.", "has_other_reading": True,
                 "other_reading": READING}, "m"
@@ -355,27 +356,22 @@ def test_the_grader_is_asked_for_a_second_reading(conn, fake):
 
 def test_a_follow_up_is_asked_only_for_a_close_answer_and_a_listed_missing_unit(
         conn, monkeypatch):
-    """#61: a fail, a pass or a second reading gets none, and makes no model call (conftest
-    fails any). A follow-up naming a unit that isn't missing, a blank question or a
-    model failure: none, and the grade stands."""
+    """#61: A fail, a pass, a second reading or a malformed candidate gets no follow-up."""
     c = card(conn)
     marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": False}]
-    close = {"proposed": Rating.Hard, "idea_units": marks, "other_reading": None}
+    valid = {"unit": " y.", "question": " Y or not? ", "expects": "Y"}
+    close = {"proposed": Rating.Hard, "idea_units": marks, "other_reading": None, "probe": valid}
     asked = []
-    monkeypatch.setattr(llm, "ask", lambda p: asked.append(p) or (
-        {"unit": "Y", "question": "Y?"}, "m"))
+    monkeypatch.setattr(llm, "ask", lambda p: asked.append(p))
     for g in ({**close, "proposed": Rating.Again}, {**close, "other_reading": "r"},
               {**close, "idea_units": [marks[0]]}, {**close, "idea_units": None}):
         assert grading.probe(c, "X only", g) is None
-    assert asked == []  # decided before any model call
     for reply in ({"unit": "X", "question": "q?"}, {"unit": "Y", "question": " "},
-                  {"unit": None, "question": None}, ["Y"]):
-        monkeypatch.setattr(llm, "ask", lambda p, r=reply: (r, "m"))
-        assert grading.probe(c, "X only", close) is None, reply
-    monkeypatch.setattr(llm, "ask", lambda p: ({"unit": " y.", "question": " Y or not? ",
-                                                "expects": "Y"}, "m"))
+                  {"unit": None, "question": None}, ["Y"], None):
+        assert grading.probe(c, "X only", close | {"probe": reply}) is None, reply
     assert grading.probe(c, "X only", close) == {
-        "unit": "Y", "question": "Y or not?", "expects": "Y", "prompt_version": "probe-v1"}
+        "unit": "Y", "question": "Y or not?", "expects": "Y", "prompt_version": "probe-v2"}
+    assert asked == []
     monkeypatch.setattr(llm, "ask", lambda p: ({"knows": "yes"}, "m"))
     with pytest.raises(TypeError):
         grading.check_probe(c, {"unit": "Y", "question": "q", "expects": "Y"}, "Y")
@@ -496,14 +492,10 @@ def test_a_follow_up_is_offered_only_on_a_mark_named_as_a_required_unit(conn, mo
     """#72: a right reply to a follow-up on a renamed unit could never count, so none is
     offered and the close note stands. A mark named as its unit, by the same name matching,
     still gets one, and on a card with no units every idea the grader named is required."""
-    asked = []
-
     def ask(p, marks):
-        if p.startswith("A free-recall answer was graded close"):
-            asked.append(p)
-            unit = re.findall(r"^- (.*)$", p.split("Missing idea units:")[1], re.MULTILINE)[0]
-            return {"unit": unit, "question": "q?", "expects": "e"}, "m"
-        return {"idea_units": marks, "verdict": "close", "note": "Close."}, "m"
+        assert '"probe"' in p
+        return {"idea_units": marks, "verdict": "close", "note": "Close.",
+                "probe": {"unit": marks[-1]["unit"], "question": "q?", "expects": "e"}}, "m"
     one = store.get_card(conn, store.add_card(conn, "Why u?", "u.", "s", idea_units=["u"]))
     bare = store.get_card(conn, store.add_card(conn, "Why not?", "Because.", "s"))
     for c, marks, note in ((one, [{"unit": "renamed u", "present": False}], "Close."),
@@ -514,7 +506,6 @@ def test_a_follow_up_is_offered_only_on_a_mark_named_as_a_required_unit(conn, mo
         g = grading.grade(c, "an answer")
         assert (g["proposed"], g["reason"]) == (Rating.Hard, note), marks
         assert grading.probe(c, "an answer", g) is None, marks
-    assert asked == []
     for c, marks in ((card_q(conn, "y."), [{"unit": "X", "present": True},
                                            {"unit": "y.", "present": False}]),
                      (bare, [{"unit": "A", "present": True}, {"unit": "B", "present": False}])):
@@ -554,9 +545,8 @@ def test_a_note_or_reason_that_is_not_text_is_left_out(conn, monkeypatch):
     marks = [{"unit": "X", "present": True}, {"unit": "Y", "present": True}]
     for note in (None, 0, False, ["a"], {"k": "v"}):
         def ask(p, note=note):
-            if p.startswith("This answer already passed"):
-                return {"grade": "hard", "reason": "why"}, "m"
-            return {"idea_units": marks, "verdict": "pass", "note": note}, "m"
+            return {"idea_units": marks, "verdict": "pass", "note": note,
+                    "grade": "hard", "reason": "why"}, "m"
         monkeypatch.setattr(llm, "ask", ask)
         assert grading.grade(card_q(conn, note), "X and Y")["reason"] == (
             "Hard, not Good: why"), note
@@ -565,9 +555,8 @@ def test_a_note_or_reason_that_is_not_text_is_left_out(conn, monkeypatch):
         assert grading.grade(card_q(conn, f"close {note}"), "X")["reason"] == "1 of 2 ideas.", note
     for why in ({"a": 1}, True, 3, ["x"]):
         def ask(p, why=why):
-            if p.startswith("This answer already passed"):
-                return {"grade": "hard", "reason": why}, "m"
-            return {"idea_units": marks, "verdict": "pass", "note": "n"}, "m"
+            return {"idea_units": marks, "verdict": "pass", "note": "n",
+                    "grade": "hard", "reason": why}, "m"
         monkeypatch.setattr(llm, "ask", ask)
         g = grading.grade(card_q(conn, f"why {why}"), "X and Y")
         assert (g["proposed"], g["reason"]) == (Rating.Hard, "n"), why
