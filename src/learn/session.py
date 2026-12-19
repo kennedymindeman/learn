@@ -746,16 +746,55 @@ def _spawn_grade(conn, aid) -> bool:
     return True
 
 
+def _complete_marks(units, marks):
+    """Every listed idea exactly once per occurrence, in any order."""
+    if not units or not isinstance(marks, list) or len(marks) != len(units):
+        return False
+    return sorted(m["unit"] for m in marks if isinstance(m, dict)
+                  and isinstance(m.get("unit"), str) and m.get("present") is True) == sorted(units)
+
+
+def _repeat_grade(conn, card, att):
+    """Reuse the last complete Good on identical text. A later override of the original
+    also disqualifies its copies. Book wording can change without a new card version."""
+    if card["kind"] != "free" or card["version"] != att["card_version"]:
+        return None
+    previous = conn.execute(
+        "SELECT * FROM attempts a WHERE id = (SELECT max(id) FROM attempts"
+        " WHERE card_id = ? AND id != ?) AND id < ? AND card_version = ? AND answer = ?"
+        " AND settled = 1 AND review_log_id IS NOT NULL AND grade_status = 'done'"
+        " AND proposed = ? AND final = proposed AND prompt_version = ?"
+        " AND grader_model NOT IN ('rule', '', 'unknown') AND other_reading IS NULL"
+        " AND probe IS NULL AND json_valid(idea_units)"
+        " AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = a.card_id)"
+        " AND NOT EXISTS (SELECT 1 FROM attempts WHERE card_id = a.card_id"
+        " AND card_version = a.card_version AND answer = a.answer AND overridden_at IS NOT NULL)",
+        (card["id"], att["id"], att["id"], card["version"], att["answer"],
+         Rating.Good, grading.PROMPT_VERSION)).fetchone()
+    if previous is None:
+        return None
+    marks = json.loads(previous["idea_units"])
+    if not _complete_marks(json.loads(card["idea_units"]), marks):
+        return None
+    return {"proposed": Rating.Good, "idea_units": marks, "reason": previous["reason"],
+            "model": previous["grader_model"], "prompt_version": previous["prompt_version"]}
+
+
 def _grade_job(path, aid):
     conn = None
     try:
         conn = store.connect(path)
-        att = _attempt(conn, aid)
-        card = reading.shown(conn, store.get_card(conn, att["card_id"]))
-        g = grading.grade(card, att["answer"])
-        proposed = g["proposed"] and int(g["proposed"])
-        probe = grading.probe(card, att["answer"], g)
         with conn:
+            # No edit or override between checking eligibility and saving a repeat.
+            conn.execute("BEGIN IMMEDIATE")
+            att = _attempt(conn, aid)
+            card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+            g = _repeat_grade(conn, card, att)
+            if g is None:
+                conn.commit()  # never hold the write lock while asking the model
+                g = grading.grade(card, att["answer"])
+            proposed = g["proposed"] and int(g["proposed"])
+            probe = grading.probe(card, att["answer"], g)
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade, and
             # then a follow-up is moot. With a follow-up, the proposal is the grade that
