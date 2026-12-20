@@ -1226,6 +1226,26 @@ def test_finish_stays_disabled_when_grade_arrives(one_review, monkeypatch):
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
 
+def test_commands_return_to_the_active_draft_on_long_cards(one_review, monkeypatch):
+    def drive(page):
+        page.fill("#answer", "unfinished")
+        page.add_style_tag(content="#q .prompt { min-height: 720px }")
+        command(page, "I don't get this")
+        reason = page.get_by_text("The question is unclear")
+        expect(reason).to_be_in_viewport(timeout=500)
+        reason.click()
+        page.fill("#askq", "Why")
+        page.click("#commands")
+        page.click("#dismiss")
+        expect(page.locator("#askq")).to_be_focused(timeout=500)
+        page.keyboard.type("?")
+        assert page.input_value("#answer") == "unfinished"
+        assert page.input_value("#askq") == "Why?"
+        end_review(page)
+
+    in_browser(monkeypatch, ["review"], (320, 640), drive)
+
+
 def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
     def drive(page):
         command(page, "I don't get this")
@@ -1356,8 +1376,13 @@ def test_review_microphone(conn, fake, monkeypatch):
         pending = []
         for edit in (False, True):
             page.wait_for_selector("#answer:focus")
-            page.keyboard.press("Alt+m")
+            if edit:
+                page.keyboard.press("Alt+m")
+            else:
+                page.add_style_tag(content="#q .prompt { min-height: 900px }")
+                command(page, "Dictate")
             page.wait_for_selector("#mic[aria-pressed=true]", state="attached")
+            expect(page.locator("#micNote")).to_be_in_viewport()
             page.wait_for_timeout(550)  # record longer than the 200 ms silence gate
             page.keyboard.press("Alt+m")
             expect(page.locator("#answer")).to_have_value("right")

@@ -604,9 +604,9 @@
       .review .kicker,
       .review .label {
         color: var(--accent);
-        font: 650 0.73rem/1.5 system-ui;
-        text-transform: uppercase;
-        letter-spacing: 0.16em;
+        font: 650 0.92rem/1.4 system-ui;
+        font-variant-caps: all-small-caps;
+        letter-spacing: 0.12em;
       }
       .home .kicker {
         display: flex;
@@ -2244,6 +2244,7 @@
           $("mic").setAttribute("aria-pressed", "true");
           $("mic").textContent = "Stop";
           $("micNote").textContent = "Recording… Esc to cancel";
+          $("micNote").scrollIntoView({ block: "nearest" });
         } catch (e) {
           endMic(
             m,
@@ -2533,6 +2534,7 @@
           if (q) {
             cur.picking = true;
             drawHelp();
+            $("help").scrollIntoView({ block: "nearest" });
           } else confuse({}, "Finding other ways to explain it");
         });
         on("retry", () => cur.retry());
@@ -2746,15 +2748,18 @@
         menu.showModal();
         listCommands(true);
       }
+      let lastDraft;
       function dismissCommands() {
         menu.close();
         $("notesBody").replaceChildren();
         // A tap on the header or a late server reply can leave the draft unfocused.
         if ([document.body, $("commands")].includes(document.activeElement)) {
-          const target = document.querySelector(
-            "#resend, #card textarea:enabled",
-          );
-          (target || $("card")).focus({ preventScroll: true });
+          const target =
+            lastDraft?.isConnected && !lastDraft.disabled
+              ? lastDraft
+              : document.querySelector("#resend, #card textarea:enabled");
+          if (target) target.focus();
+          else $("card").focus({ preventScroll: true });
         }
       }
       function commandKey(e) {
@@ -2798,6 +2803,11 @@
         if (/Mac|iPhone|iPad/.test(navigator.platform))
           $("keys").textContent = "⌘K";
         $("commands").hidden = false;
+        // Tapping Commands takes focus before the menu opens. A card can have
+        // both an answer and a question for help, each with its own draft.
+        $("card").addEventListener("focusin", (event) => {
+          if (event.target.matches("textarea")) lastDraft = event.target;
+        });
         $("commands").onclick = openCommands;
         query.oninput = () => listCommands(true);
         $("closeNotes").onclick = dismissCommands;
