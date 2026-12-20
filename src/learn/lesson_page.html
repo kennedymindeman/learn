@@ -87,7 +87,9 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .act.primary{background:var(--accent);color:#08140d;border-color:var(--accent);font-weight:600}
 .act.quiet{background:none;border-color:transparent;color:var(--muted);padding-left:0}
 .act:disabled{opacity:.5;cursor:default}
-.act[aria-pressed="true"]{border-color:var(--accent);background:var(--accent-soft)}
+.act[aria-pressed="true"]{border-color:var(--warn);color:var(--warn)}
+.grade strong{color:var(--warn)}
+.grade strong.pass{color:var(--accent)}
 .yours{margin-top:1rem;white-space:pre-wrap}
 .label{display:block;font-size:.85rem;color:var(--muted)}
 .grade{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--line)}
@@ -355,18 +357,20 @@ document.addEventListener("keydown", e => {
 const RUN = DATA.session != null;
 const TOKEN = new URLSearchParams(location.search).get("token") || "";
 const BYSTEP = new Map(DATA.steps.map(s => [s.step_id, s]));
-const GRADES = ["again", "hard", "good", "easy"];
 const REASONS = {unknown: "I don't know the answer", unclear: "The question is unclear", obvious: "This is obvious to me"};
 const now = () => performance.now() / 1000;
 const setupDone = new Set();
 let sid = DATA.session, cur = null;   // cur: the card on screen and what has happened on it
 // The cards done; while looking back at hist[view], the open card and its note.
 let hist = [], live = null, view = null, liveNote = "";
+let moving = false, mic = null;
 
 async function call(method, path, body){
-  // Every POST carries JSON, even an empty one: the server refuses any other type.
+  // Every POST carries JSON or WAV. The server refuses form submissions.
   const headers = {"X-Learn-Token": TOKEN};
-  const r = await fetch(path, method === "GET" ? {headers} : {method, headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  // A WAV Blob supplies its own Content-Type.
+  const r = await fetch(path, method === "GET" ? {headers} : body instanceof Blob ? {method, headers, body}
+    : {method, headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body || {})});
   const out = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(out.error || `The server answered ${r.status}.`), {body: out});
   return out;
@@ -383,11 +387,12 @@ function fail(e){ $("note").textContent = e.message || String(e); }
 
 async function advance(){
   if (cur?.setup) { cur.setup = false; return draw(); }   // the example first, then its step
-  $("next").disabled = $("back").disabled = true;
+  moving = true;
+  $("next").disabled = $("back").disabled = $("finish").disabled = true;
   const prev = cur?.attempt && !cur.step.guess ? cur : null;
   try {
     if (prev) await post(`/attempts/${prev.attempt.attempt_id}/grade`, {
-      grade: prev.grade !== prev.fb?.proposed ? prev.grade : null,
+      grade: prev.grade !== prev.fb?.final ? prev.grade : null,
       client: {revealed_at: prev.revealed, graded_at: now()}});
     const step = await post(`/sessions/${sid}/next`);   // moving on applies that grade
     $("note").textContent = prev ? told(await get(`/attempts/${prev.attempt.attempt_id}`)) : "";
@@ -396,11 +401,12 @@ async function advance(){
       return stop("Nothing more to do right now.");
     }
     if (cur) hist.push(cur);   // Back shows it again, read-only
-    cur = {step, data: BYSTEP.get(step.step_id), shown: now(), tried: new Set(), help: []};
+    cur = {step, data: BYSTEP.get(step.step_id), events: [], tried: new Set(), help: []};
     const item = cur.data && ITEMS.get(cur.data.item_id);
     if (item?.example?.setup && !setupDone.has(item.item_id)) { setupDone.add(item.item_id); cur.setup = true; }
     draw();
   } catch (e) { fail(e); $("next").disabled = false; $("back").disabled = !hist.length; }
+  finally { moving = false; $("finish").disabled = false; }
 }
 const told = fb => fb.graduated ? `Into your reviews; first review ${fb.next_review.slice(0, 10)}.`
   : fb.final === "again" ? "That one comes back later in this session."
@@ -409,7 +415,7 @@ const told = fb => fb.graduated ? `Into your reviews; first review ${fb.next_rev
 // Back steps through the cards already done in this session, read-only: their answers and
 // grades stay as they were. Next walks forward again, then returns to the open card.
 function look(k){   // k: an index into hist, or null for the open card
-  if (view === null) { live = cur; liveNote = $("note").textContent; }
+  if (view === null) { live = cur; liveNote = $("note").textContent; live.interrupted = true; }
   view = k; cur = k === null ? live : hist[k];
   draw();
   if (k === null) {   // its grade, if it came while away, is drawn now; its poll kept running
@@ -426,13 +432,14 @@ function look(k){   // k: an index into hist, or null for the open card
 
 async function finish(){
   if (view !== null) look(null);
+  moving = true;
   $("back").disabled = $("next").disabled = $("finish").disabled = true;
   try {
-    if (cur?.attempt && cur.grade && cur.grade !== cur.fb?.proposed)
+    if (cur?.attempt && cur.grade && cur.grade !== cur.fb?.final)
       await post(`/attempts/${cur.attempt.attempt_id}/grade`, {grade: cur.grade});
     await post(`/sessions/${sid}/end`);   // what is left open is picked up next time
     stop("Session ended.");
-  } catch (e) { fail(e); $("finish").disabled = false; canGo(); }
+  } catch (e) { fail(e); moving = false; canGo(); }
 }
 
 function draw(){
@@ -450,7 +457,11 @@ function draw(){
   $("figex").innerHTML = diagram && !cur.setup ? exampleCode(ex) : "";
   const exTop = !diagram && ex?.code && !cur.setup ? `<div class="ex">Running example${exampleCode(ex)}</div>` : "";
   $("card").innerHTML = exTop + (cur.setup ? setupHtml(ex, h => gloss(h, item)) : `<div id="q"></div><div id="help"></div>`);
-  if (!cur.setup) { drawQ(); drawHelp(); }
+  if (!cur.setup) {
+    drawQ(); drawHelp();
+    cur.shown ??= now();
+    if (document.hidden) cur.interrupted = true;
+  }
   canGo();
   $("answer")?.focus();
 }
@@ -458,8 +469,9 @@ function canGo(){
   if (view !== null) return;   // look() set the buttons
   const fb = cur.fb;
   // Not while a request for this card is out: its answer would land on the wrong card.
-  $("back").disabled = !hist.length || !!cur.busy || !!cur.wait;
-  $("next").disabled = !(cur.setup || cur.step.kind !== "question" ||
+  $("finish").disabled = !!mic || !!cur.busy;
+  $("back").disabled = !hist.length || !!cur.busy || !!cur.wait || !!mic;
+  $("next").disabled = !!mic || !!cur.busy || !(cur.setup || cur.step.kind !== "question" ||
     cur.attempt && (cur.step.guess || fb && fb.grade_status !== "pending" && !probing(fb) && cur.grade));
 }
 
@@ -479,10 +491,11 @@ function drawQ(){
     const kick = [tag, s.book && esc(s.book)].filter(Boolean).join(" · ");
     h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.prompt));
     if (s.guess && (whyStep ??= s.step_id) === s.step_id) h += WHY_GUESS;
-    if (s.options) h += `<div class="opts">` + s.options.map((o, k) => `<button type="button" data-k="${k}"` +
+    if (s.options) h += (a ? "" : `<p class="hint">Press 1 to ${s.options.length} to choose in order.</p>`) +
+      `<div class="opts">` + s.options.map((o, k) => `<button type="button" data-k="${k}"` +
       (a ? ` disabled class="${o === a.reference ? "right" : ""} ${o === cur.answer ? "picked" : ""}"` : "") + `>${esc(o)}</button>`).join("") + `</div>`;
     else if (!a) h += `<textarea id="answer" rows="4" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
-      `<div class="row"><button type="button" class="act primary" id="submit">Check answer</button><span class="hint">Ctrl+Enter</span></div>`;
+      answerControls("submit", "Check answer");
     else h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
     if (a && s.guess) h += `<div class="after"><strong>${cur.answer === a.reference ? "Yes." : esc(a.reference) + "."}</strong> The next cards say why.</div>`;
     // A free answer's reference waits for its grade: a follow-up may ask about an idea it states.
@@ -494,20 +507,29 @@ function drawQ(){
   $("q").querySelectorAll(".opts button").forEach(b => b.onclick = () => submit(s.options[+b.dataset.k]));
   const box = $("answer");
   if (box) {
-    box.oninput = () => { cur.draft = box.value; $("submit").disabled = !box.value.trim(); };
-    box.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("submit").click(); };
+    box.oninput = e => {
+      if (cur.voice || !e.isTrusted || !["insertText", "insertCompositionText"].includes(e.inputType) ||
+          e.data?.length !== 1 || (!cur.first && box.value.length !== 1)) cur.interrupted = true;
+      cur.first ??= now();
+      cur.draft = box.value;
+      $("submit").disabled = !box.value.trim();
+    };
     $("submit").disabled = !box.value.trim();
     $("submit").onclick = () => submit(box.value);
   }
-  $("q").querySelectorAll(".grades button").forEach(b => b.onclick = () => { cur.grade = b.dataset.g; drawQ(); canGo(); });
+  if ($("correct")) $("correct").onclick = () => {
+    if (moving || view !== null) return;
+    cur.grade = $("correct").dataset.grade;
+    drawQ(); canGo();
+  };
   const pbox = $("probeans");
   if (pbox) {
     pbox.oninput = () => { cur.probeDraft = pbox.value; $("probesend").disabled = !pbox.value.trim(); };
-    pbox.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("probesend").click(); };
     $("probesend").disabled = !pbox.value.trim();
     $("probesend").onclick = () => answerProbe(pbox.value);
     pbox.focus();
   }
+  if ($("mic")) $("mic").onclick = toggleMic;
   document.querySelectorAll("#card code").forEach(c => { if (c.textContent.length > 26) c.classList.add("wrap"); });
 }
 function gradeHtml(){
@@ -518,25 +540,136 @@ function gradeHtml(){
     return `<p class="waiting">Checking your follow-up…</p>`;
   if (fb.probe?.status === "open") return `<div class="grade"><p class="kicker">One quick follow-up first</p>${md(fb.probe.question)}` +
     `<textarea id="probeans" rows="2" aria-label="Your follow-up answer" placeholder="A few words">${esc(cur.probeDraft || "")}</textarea>` +
-    `<div class="row"><button type="button" class="act primary" id="probesend">Answer</button><span class="hint">Ctrl+Enter</span></div></div>`;
-  const units = (fb.idea_units || []).map(u => `<li class="${u.present ? "has" : "miss"}">${esc(u.unit)}</li>`).join("");
-  return `<div class="grade"><p><strong>${fb.needs_grade ? "Couldn't grade it. Pick a grade to go on." : `Graded ${esc(fb.proposed)}.`}</strong> ${esc(fb.note || "")}</p>` +
+    answerControls("probesend", "Answer") + "</div>";
+  const original = fb.final || "again", changed = cur.grade !== original;
+  const marks = fb.idea_units || [];
+  const incomplete = cur.grade === "hard" && marks.some(u => !u.present);
+  const correct = cur.grade !== "again" && !incomplete;
+  const failed = fb.needs_grade && !changed;
+  const verdict = failed ? "Couldn't check this answer" : correct ? "Correct" : incomplete ? "Not quite" : "Incorrect";
+  const note = failed ? "You'll see it again." : changed || correct ? "" : fb.note;
+  const units = changed ? "" : marks.map(u => `<li class="${u.present ? "has" : "miss"}">${esc(u.unit)}</li>`).join("");
+  const alternate = changed ? original : correct ? "again" : "good";
+  const action = changed ? "Undo correction" : correct ? "Mark incorrect" : "Mark correct";
+  return `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${verdict}</strong> ${esc(note)}</p>` +
     (units ? `<ul class="units">${units}</ul>` : "") +
     (fb.probe?.answer ? `<p class="said">Follow-up: ${esc(fb.probe.question)} You said: ${esc(fb.probe.answer)}</p>` : "") +
-    `<div class="row grades" role="group" aria-label="Grade">` + GRADES.map(g => `<button type="button" class="act" data-g="${g}" aria-pressed="${cur.grade === g}">${g[0].toUpperCase() + g.slice(1)}</button>`).join("") +
-    `</div><p class="hint">Wrong grade? Pick another. Next keeps the one marked.</p></div>`;
+    `<div class="row"><button class="act quiet" id="correct" data-grade="${esc(alternate)}">${action} · Alt+C</button>` +
+    `<span class="hint">Enter for next card</span></div></div>`;
+}
+
+function signals(){
+  const submitted = now();
+  return {rendered_at: cur.shown, submitted_at: submitted, device: "web",
+    input_mode: cur.voice ? "voice" : "typed", hints: cur.tried.size,
+    events: cur.events, first_input_at: cur.interrupted ? undefined : cur.first,
+    recall_end_at: cur.voice && !cur.interrupted ? cur.voice : submitted};
+}
+
+function answerControls(id, label){
+  return `<div class="row"><button class="act primary" id="${id}">${label}</button>` +
+    `<button class="act" id="mic" aria-pressed="false">Dictate · Alt+M</button></div>` +
+    `<p id="micNote" class="hint" role="status">Enter to submit · Shift+Enter for a new line</p>`;
+}
+
+// Decode the browser's recording at Whisper's sample rate and send mono PCM.
+async function wav(recording){
+  const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await recording.arrayBuffer());
+  const samples = audio.getChannelData(0);
+  const data = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const tag = (offset, name) => [...name].forEach((c, i) => data.setUint8(offset + i, c.charCodeAt(0)));
+  tag(0, "RIFF"); data.setUint32(4, data.byteLength - 8, true);
+  tag(8, "WAVEfmt "); data.setUint32(16, 16, true);
+  data.setUint16(20, 1, true); data.setUint16(22, 1, true);
+  data.setUint32(24, 16000, true); data.setUint32(28, 32000, true);
+  data.setUint16(32, 2, true); data.setUint16(34, 16, true);
+  tag(36, "data"); data.setUint32(40, data.byteLength - 44, true);
+  samples.forEach((x, i) => data.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true));
+  return new Blob([data], {type: "audio/wav"});
+}
+
+function releaseMic(m){
+  clearTimeout(m.timer);
+  if (m.recorder?.state === "recording") m.recorder.stop();
+  m.stream?.getTracks().forEach(track => track.stop());
+}
+
+function endMic(m, message){
+  if (mic !== m) return;
+  mic = null;
+  releaseMic(m);
+  if (cur !== m.card || !m.box.isConnected) return;
+  m.box.readOnly = false;
+  $("help").inert = false;
+  $("mic").setAttribute("aria-pressed", "false");
+  $("mic").textContent = "Dictate · Alt+M";
+  $("micNote").textContent = message;
+  m.send.disabled = !m.box.value.trim();
+  canGo();
+  m.box.focus();
+}
+
+async function transcribe(m, recording){
+  releaseMic(m);
+  if (mic !== m) return;
+  $("micNote").textContent = "Transcribing… Esc to cancel";
+  try {
+    const body = await wav(recording);
+    if (mic !== m) return;
+    const {text} = await post(`/steps/${m.card.step.step_id}/transcribe`, body);
+    if (mic !== m) return;
+    if (!text.trim()) return endMic(m, "Didn't hear anything. Try again or type your answer.");
+    const draft = [m.box.value.trimEnd(), text].filter(Boolean).join(" ");
+    m.box.value = draft;
+    if (m.box.id === "answer") {
+      cur.draft = draft;
+      cur.voice = m.ended;
+    } else cur.probeDraft = draft;
+    endMic(m, "Edit your answer or press Enter to submit.");
+    m.box.setSelectionRange(draft.length, draft.length);
+  } catch (e) { endMic(m, `Couldn't transcribe. ${e.message}`); }
+}
+
+async function toggleMic(){
+  if (moving || view !== null || cur.busy || cur.wait) return;
+  if (mic) {
+    if (mic.recorder?.state !== "recording") return endMic(mic, "Dictation canceled.");
+    mic.ended = now();
+    $("mic").textContent = "Cancel";
+    return releaseMic(mic);
+  }
+  const m = mic = {card: cur, box: $("answer") || $("probeans"), send: $("submit") || $("probesend")};
+  m.box.readOnly = m.send.disabled = $("help").inert = true;
+  canGo();
+  $("micNote").textContent = "Waiting for microphone access… Esc to cancel";
+  $("mic").textContent = "Cancel";
+  try {
+    m.stream = await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}});
+    if (mic !== m) return releaseMic(m);
+    m.recorder = new MediaRecorder(m.stream);
+    const chunks = [];
+    m.recorder.ondataavailable = e => chunks.push(e.data);
+    m.recorder.onerror = () => endMic(m, "Recording failed. Try again or type your answer.");
+    m.recorder.onstop = () => m.ended ? transcribe(m, new Blob(chunks)) : endMic(m, "Recording stopped.");
+    m.recorder.start();
+    if (cur.first || m.box.value) cur.interrupted = true;
+    cur.first ??= now();
+    m.timer = setTimeout(toggleMic, 300000);
+    $("mic").setAttribute("aria-pressed", "true");
+    $("mic").textContent = "Stop · Alt+M";
+    $("micNote").textContent = "Recording… Esc to cancel";
+  } catch (e) { endMic(m, "Microphone unavailable. Check permissions or type your answer."); }
 }
 
 async function submit(text){
-  if (!text.trim() || cur.busy) return;
+  if (!text.trim() || cur.busy || moving || mic || cur.attempt || view !== null) return;
   const step = cur.step;
   cur.busy = true; canGo(); $("q").querySelectorAll("button").forEach(b => b.disabled = true);
   if ($("answer")) $("answer").readOnly = true;
   try {
     let a;
     try {
-      a = await post(`/sessions/${sid}/attempts`, {step_id: step.step_id, answer: text,
-        client: {rendered_at: cur.shown, submitted_at: now(), input_mode: "typed", device: "web"}});
+      a = await post(`/sessions/${sid}/attempts`, {step_id: step.step_id, answer: text, client: signals()});
     } catch (e) {
       if (!e.body?.answered) throw e;
       a = await get(`/attempts/${e.body.attempt_id}`);   // answered already, say before a reload
@@ -557,7 +690,7 @@ async function poll(aid){   // one loop per card: it keeps going while Back show
     if (c.attempt?.attempt_id !== aid) return;
     if (fb && fb.grade_status !== "pending") {
       const changed = fb.probe?.status !== c.fb?.probe?.status || !c.fb;
-      c.fb = fb; c.grade = fb.proposed;
+      c.fb = fb; c.grade = fb.final || fb.proposed || "again";
       if (cur === c && changed) { drawQ(); drawHelp(); canGo(); }
       if (fb.probe?.status !== "checking") return;
     }
@@ -569,7 +702,7 @@ const probing = fb => fb?.probe?.status === "open" || fb?.probe?.status === "che
 // lost, the page then reads the attempt back from the server, which alone says where it stands.
 async function answerProbe(text){
   const c = cur, aid = c.attempt.attempt_id;
-  if (!text.trim() || c.busy) return;
+  if (!text.trim() || c.busy || moving || mic || view !== null) return;
   c.busy = true; drawQ(); canGo();
   $("note").textContent = "";   // an earlier send's error no longer applies
   let err = null;
@@ -628,7 +761,9 @@ function drawHelp(){
   });
 }
 async function confuse(body, wait){
+  if (moving || mic || cur.busy || view !== null) return;
   const step = cur.step;
+  cur.interrupted = true;
   Object.assign(cur, {wait, err: null, retry: null, picking: false});
   drawHelp(); canGo();
   try {
@@ -646,7 +781,40 @@ async function confuse(body, wait){
   drawQ(); drawHelp(); canGo();
 }
 
+function reviewKey(e){
+  if (e.defaultPrevented || !cur || moving) return;
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.repeat && (e.key === "Enter" || e.altKey || e.target.tagName === "BUTTON")) {
+    e.preventDefault(); return;
+  }
+  if (e.key === "Escape" && mic) return endMic(mic, "Dictation canceled.");
+  if (e.shiftKey || cur.busy) return;
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    const id = {KeyM: "mic", KeyC: "correct", KeyB: "back"}[e.code];
+    if (id && $(id)) { e.preventDefault(); $(id).click(); }
+    return;
+  }
+  if (e.altKey || mic || e.target.closest("a, button, .term") || e.target.id === "askq") return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (view === null && $("answer")) $("submit").click();
+    else if (view === null && $("probeans")) $("probesend").click();
+    else if (!e.ctrlKey && !e.metaKey) $("next").click();
+  } else if (!e.repeat && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key)) {
+    document.querySelectorAll("#q .opts button")[Number(e.key)-1]?.click();
+  }
+}
+
 if (RUN) {
+  document.addEventListener("keydown", reviewKey);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && mic) endMic(mic, "Dictation canceled.");
+    if (!cur || view !== null) return;
+    cur.interrupted = true;
+    cur.events.push({phase: document.hidden ? "background" : "foreground", at: now()});
+  });
+  window.addEventListener("pagehide", () => { if (mic) endMic(mic, "Dictation canceled."); });
+  $("back").title = "Alt+B";
   $("finish").hidden = false;
   $("finish").onclick = finish;
   $("back").disabled = true;

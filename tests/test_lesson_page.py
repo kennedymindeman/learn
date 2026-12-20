@@ -9,9 +9,9 @@ from datetime import timedelta
 import pytest
 from conftest import lesson_json
 from fsrs import Rating
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
-from learn import api, cli, lessons, store
+from learn import api, cli, lessons, llm, speech, store
 
 CALLERS_GUESS = {"options": ["Callers that go through the math module",
                              "Earlier from-imports of sqrt", "Callers running in another thread"],
@@ -384,7 +384,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
             page.click(f".opts button >> text={CALLERS_GUESS['options'][0]}")
             assert page.locator(".opts button.right").inner_text() == CALLERS_GUESS["answer"]
             page.wait_for_selector("text=The next cards say why.")
-            assert page.locator(".grades").count() == 0
+            assert page.locator(".grade").count() == 0
             return True
         if card["step_kind"] == "explain" and "explain" not in seen:
             seen.add("explain")
@@ -399,7 +399,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
             page.wait_for_selector("#help .told >> text=Asked another way")
             page.fill("#answer", "no idea, something about imports")
             page.click("#submit")
-            page.wait_for_selector("text=Graded again.")
+            page.wait_for_selector(".grade strong:text('Incorrect')")
             assert page.locator(".units li.miss").count() >= 1
             page.click("#next")
             return True
@@ -408,7 +408,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
             page.click("#dgt")
             page.click("text=I don't know the answer")
             page.wait_for_selector("#help .told >> text=Why that's the answer")
-            page.wait_for_selector("text=Graded again.")
+            page.wait_for_selector(".grade strong:text('Incorrect')")
             page.click("#dgt")
             page.click("text=This is obvious to me")
             page.click("#help .told >> text=Add to reviews")
@@ -479,6 +479,154 @@ def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatc
     assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
 
 
+def test_keyboard_review(conn, fake, monkeypatch):
+    t0 = store.now() - timedelta(days=10)
+    for prompt in ("First?", "Second?"):
+        cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
+        store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
+    fake.stage2 = "hard"  # a correct answer even with this internal rating
+
+    def drive(page):
+        page.wait_for_selector("#answer:focus")
+        page.keyboard.type("right")
+        page.keyboard.press("Shift+Enter")
+        assert page.input_value("#answer") == "right\n"
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong", timeout=2500)
+        assert page.inner_text(".grade strong") == "Correct"
+        assert "Hard" not in page.inner_text(".grade")
+        assert "Good" not in page.inner_text(".grade")
+        assert page.locator(".grade button").count() == 1
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        page.keyboard.type("wrong")
+        page.keyboard.press("Control+Enter")
+        page.wait_for_selector(".grade strong")
+        assert page.inner_text(".grade strong") == "Incorrect"
+        assert "missing the mechanism" in page.inner_text(".grade")
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Correct"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert [tuple(r) for r in conn.execute(
+        "SELECT proposed,final FROM attempts ORDER BY id")] == [
+        (Rating.Hard, Rating.Hard), (Rating.Again, Rating.Good)]
+    second = json.loads(conn.execute("SELECT client FROM attempts ORDER BY id DESC LIMIT 1").fetchone()[0])[0]
+    assert second["rendered_at"] <= second["first_input_at"] <= second["recall_end_at"] == second["submitted_at"]
+    assert second["input_mode"] == "typed"
+
+
+def test_keyboard_choice(conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Which is second?", "B", "src", kind="mc", options=["A","B","C"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now()-timedelta(days=10), origin="lesson")
+
+    def drive(page):
+        page.wait_for_selector(".opts button")
+        page.keyboard.press("2")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert tuple(conn.execute("SELECT answer,final FROM attempts").fetchone()) == ("B",Rating.Hard)
+
+
+def test_review_microphone(conn, fake, monkeypatch):
+    """A synthetic tone through MediaRecorder, WAV conversion and the real session endpoint."""
+    for prompt in ("First?", "Second?"):
+        cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
+        store.record_review(conn, cid, Rating.Good, "", at=store.now()-timedelta(days=10), origin="lesson")
+
+    def heard(samples, prompt):
+        assert len(samples) >= 3200
+        return [dict(text="right", start=0, end=.25, compression_ratio=1,
+                     no_speech_prob=0, avg_logprob=0)]
+
+    monkeypatch.setattr(speech, "whisper", heard)
+
+    def drive(page):
+        page.set_default_timeout(5000)
+        page.wait_for_selector("#answer:focus")
+        page.evaluate("""() => {
+            navigator.mediaDevices.getUserMedia = async () => {
+                const audio = new AudioContext(), tone = audio.createOscillator();
+                const dest = audio.createMediaStreamDestination();
+                tone.connect(dest); tone.start();
+                window.track = dest.stream.getAudioTracks()[0];
+                return dest.stream;
+            };
+        }""")
+        for edit in (False, True):
+            page.wait_for_selector("#answer:focus")
+            page.keyboard.press("Alt+m")
+            page.wait_for_selector("#mic[aria-pressed=true]")
+            page.wait_for_timeout(550)  # record longer than the 200 ms silence gate
+            page.keyboard.press("Alt+m")
+            expect(page.locator("#answer")).to_have_value("right")
+            assert page.evaluate("track.readyState") == "ended"
+            if edit:
+                page.keyboard.type(" idea")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    one, two = conn.execute("SELECT answer,client FROM attempts ORDER BY id").fetchall()
+    assert (one["answer"], two["answer"]) == ("right", "right idea")
+    first, second = [json.loads(a["client"])[0] for a in (one,two)]
+    assert first["input_mode"] == second["input_mode"] == "voice"
+    assert first["rendered_at"] <= first["first_input_at"] < first["recall_end_at"] < first["submitted_at"]
+    assert "first_input_at" not in second
+
+
+def test_cancel_microphone_and_continue_after_failure(conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Question?", "A", "src", idea_units=["idea"])
+    store.record_review(conn, cid, Rating.Good, "", at=store.now()-timedelta(days=10), origin="lesson")
+
+    def failed(prompt):
+        raise RuntimeError("upstream failure")
+
+    monkeypatch.setattr(llm, "ask", failed)
+
+    def drive(page):
+        page.set_default_timeout(5000)
+        page.wait_for_selector("#answer:focus")
+        page.evaluate("""() => navigator.mediaDevices.getUserMedia = () =>
+            new Promise(resolve => {window.grant = resolve})""")
+        page.keyboard.press("Alt+m")
+        page.keyboard.press("Escape")
+        page.evaluate("""() => grant({getTracks: () => [{stop: () => window.stopped = true}]})""")
+        assert page.evaluate("window.stopped") is True
+        page.evaluate("() => navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error())")
+        page.keyboard.press("Alt+m")
+        page.wait_for_selector("text=Microphone unavailable")
+        page.keyboard.type("no idea")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Couldn't check this answer")
+        assert page.locator("#next").is_enabled()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        assert open_card(conn)["retry"]
+        page.keyboard.press("Alt+b")
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Couldn't check this answer"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        for _ in range(10):
+            if page.locator("#finish:focus").count():
+                break
+            page.keyboard.press("Tab")
+        assert page.locator("#finish:focus").count()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert tuple(conn.execute("SELECT proposed,final FROM attempts").fetchone()) == (None, Rating.Again)
+
+
 def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     t0 = store.now() - timedelta(days=3)
     for prompt in ("Why does a patched module attribute reach every caller?",
@@ -492,17 +640,21 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
         if state != "free":
             return False
         asked.append(card["id"])
-        if len(asked) > 2:  # the retry: answered right
+        if len(asked) > 2:  # retries: answered right
             return False
-        if len(asked) == 1:  # graded Good, changed to Easy
+        if len(asked) == 1:  # graded Good, marked incorrect
             page.fill("#answer", "the right answer: callers look it up on the module")
             page.click("#submit")
-            page.wait_for_selector("text=Graded good.")
-            page.click(".grades >> text=Easy")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.click("#correct")
+            assert page.inner_text(".grade strong") == "Incorrect"
+            page.click("#correct")
+            assert page.inner_text(".grade strong") == "Correct"
+            page.click("#correct")
         else:  # "I don't know" is a miss, asked again later in the session
             page.click("#dgt")
             page.click("text=I don't know the answer")
-            page.wait_for_selector("text=Graded again.")
+            page.wait_for_selector(".grade strong:text-is('Incorrect')")
         page.click("#next")
         return True
 
@@ -511,7 +663,7 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     assert "/review/page?session=" in url and stopped(url)
     logs = {r["card_id"]: (r["proposed_rating"], r["rating"]) for r in conn.execute(
         "SELECT * FROM review_logs WHERE origin = 'review'")}
-    assert logs == {first: (Rating.Good, Rating.Easy), second: (Rating.Again, Rating.Again)}
+    assert logs == {first: (Rating.Good, Rating.Again), second: (Rating.Again, Rating.Again)}
     assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?"
                         " AND done_at IS NOT NULL", (second,)).fetchone()[0] == 1
 
@@ -544,21 +696,21 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         page.click("#submit")
         page.wait_for_selector("text=One quick follow-up first")
         assert page.locator("#q").inner_text().count(fake.probe) == 1
-        assert page.locator(".grades").count() == 0 and page.locator("#next").is_disabled()
+        assert page.locator("#correct").count() == 0 and page.locator("#next").is_disabled()
         # The reference states the idea asked about: it waits until the follow-up is answered.
         assert page.locator("#q .after").count() == 0 and "Answer to:" not in page.content()
         if len(seen) == 1:
             assert page.locator("#q .term").count() == 0
             page.fill("#probeans", "right: easy, it already groups by type")
-            page.click("#probesend")
-            page.wait_for_selector("text=Graded good.")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
             assert page.locator("#q .term").first.inner_text() == "folder tree"
             assert page.locator(".units li.miss").count() == 0
         else:
             page.route("**/probe", lose_the_reply)
             page.fill("#probeans", "hard")
             page.click("#probesend")
-            page.wait_for_selector("text=Graded hard.")
+            page.wait_for_selector(".grade strong:text-is('Not quite')")
             assert page.locator(".units li.miss").inner_text() == "the tree fixes one grouping order"
             assert page.locator("#note").inner_text() == ""  # it landed: no error shown
         assert "Follow-up:" in page.locator("#q .said").inner_text()
