@@ -1040,7 +1040,8 @@ def _repeat_grade(conn, card, att):
         "SELECT * FROM attempts a WHERE id = (SELECT max(id) FROM attempts"
         " WHERE card_id = ? AND id != ?) AND id < ? AND card_version = ? AND answer = ?"
         " AND settled = 1 AND review_log_id IS NOT NULL AND grade_status = 'done'"
-        " AND proposed = ? AND final = proposed AND prompt_version = ?"
+        " AND final = proposed AND ((proposed = ? AND prompt_version = ?)"
+        " OR (proposed = ? AND prompt_version = ?))"
         " AND grader_model NOT IN ('rule', '', 'unknown') AND other_reading IS NULL"
         " AND probe IS NULL AND json_valid(idea_units)"
         " AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = a.card_id)"
@@ -1054,6 +1055,8 @@ def _repeat_grade(conn, card, att):
             att["answer"],
             Rating.Good,
             grading.PROMPT_VERSION,
+            Rating.Easy,
+            grading.PROMPT_VERSION + ":from-good",
         ),
     ).fetchone()
     if previous is None:
@@ -1066,7 +1069,7 @@ def _repeat_grade(conn, card, att):
         "idea_units": marks,
         "reason": previous["reason"],
         "model": previous["grader_model"],
-        "prompt_version": previous["prompt_version"],
+        "prompt_version": grading.PROMPT_VERSION,
     }
 
 
@@ -1100,7 +1103,11 @@ def _quick_recall(client):
     mode = client.get("input_mode")
     if mode not in ("typed", "keyboard", "voice", "whisper"):
         return False
-    if client.get("events") or client.get("hints"):
+    if (
+        client.get("events")
+        or client.get("hints")
+        or client.get("revealed_at") is not None
+    ):
         return False
     times = [
         client.get(k)
@@ -1135,7 +1142,13 @@ def _rate_recall(conn, card, att, grade):
         json.loads(card["idea_units"]), grade["idea_units"]
     )
     easy = complete and _quick_recall(signals[0])
-    return grade | {"proposed": Rating.Easy if easy else Rating.Good, "reason": ""}
+    rating = Rating.Easy if easy else Rating.Good
+    # Reuse only a Good from the original grader. A timed promotion is still
+    # reusable as Good, and a demoted Easy must never enter the Good cache.
+    version = grade["prompt_version"]
+    if rating != grade["proposed"] and version == grading.PROMPT_VERSION:
+        version += ":from-" + grade["proposed"].name.lower()
+    return grade | {"proposed": rating, "reason": "", "prompt_version": version}
 
 
 def _grade_job(path, aid):

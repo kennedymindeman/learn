@@ -61,6 +61,7 @@ def test_time_to_answer_counts_before_processing(conn, fake, signals, expected):
     "signals",
     [
         {"hints": 1},
+        {"revealed_at": 11},
         {"events": [{"phase": "background", "at": 11}]},
         {"input_mode": "tap"},
         {"submitted_at": 70},  # typed answer cannot finish early
@@ -126,6 +127,30 @@ def test_miss_and_retry_do_not_become_easy(conn, fake):
     attempt = session.submit(conn, sid, retry["step_id"], "right", QUICK)
     session.drain()
     assert session.feedback(conn, attempt["attempt_id"])["final"] == "good"
+
+
+@pytest.mark.parametrize(
+    "original, second, expected, calls",
+    [
+        ("good", QUICK | {"first_input_at": 19}, "good", 1),
+        ("good", {}, "good", 1),
+        ("easy", {}, "easy", 2),
+    ],
+)
+def test_timing_does_not_change_what_can_be_reused(
+    conn, fake, monkeypatch, original, second, expected, calls
+):
+    fake.stage2 = original
+    cid = due_card(conn)
+    first = QUICK if original == "good" else QUICK | {"first_input_at": 19}
+    sid, aid = review(conn, first)
+    assert session.feedback(conn, aid)["final"] != original
+    assert session.next_step(conn, sid) is None
+    due = datetime.fromisoformat(store.get_card(conn, cid)["due"])
+    monkeypatch.setattr(store, "now", lambda: due + timedelta(days=1))
+    _, aid = review(conn, second)
+    assert session.feedback(conn, aid)["final"] == expected
+    assert len(fake.prompts) == calls
 
 
 def test_cached_pass_uses_current_speed_and_respects_override(conn, fake, monkeypatch):
