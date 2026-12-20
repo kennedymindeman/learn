@@ -2307,6 +2307,12 @@
           ["retry", "Try again"],
         ].filter(([id]) => {
           const button = $(id);
+          if (
+            id === "retry" &&
+            cur?.retry === sendQuestion &&
+            !$("askq")?.value.trim()
+          )
+            return false;
           return (
             button && !button.disabled && !button.closest("[hidden], [inert]")
           );
@@ -2323,9 +2329,9 @@
         query.setAttribute("aria-activedescendant", option.id);
         option.scrollIntoView({ block: "nearest" });
       }
-      function listCommands() {
+      function listCommands(fresh = false) {
         if (!menu.open || $("palette").hidden) return;
-        const previous = query.getAttribute("aria-activedescendant");
+        const previous = $(query.getAttribute("aria-activedescendant"));
         const term = query.value.trim().toLowerCase();
         options.replaceChildren();
         for (const [id, label, keys] of availableCommands()) {
@@ -2340,7 +2346,7 @@
             key.textContent = keys;
             option.append(key);
           }
-          option.onclick = () => chooseCommand(id);
+          option.onclick = () => chooseCommand(id, label);
           options.append(option);
         }
         $("empty").textContent = options.childElementCount
@@ -2348,10 +2354,14 @@
           : term
             ? "No matching commands"
             : "Waiting for a response…";
-        selectOption($(previous) || options.firstElementChild);
+        // A reply can turn Cancel dictation into Dictate on the same button.
+        if (fresh) return selectOption(options.firstElementChild);
+        const same = previous && $(previous.id);
+        selectOption(same?.textContent === previous?.textContent ? same : null);
       }
-      function chooseCommand(id) {
-        if (!availableCommands().some(([key]) => key === id)) return;
+      function chooseCommand(id, label) {
+        const command = availableCommands().find(([key]) => key === id);
+        if (command?.[1] !== label) return;
         if (id === "finish") {
           $("palette").hidden = true;
           $("confirmEnd").hidden = false;
@@ -2366,9 +2376,8 @@
         $("palette").hidden = false;
         $("confirmEnd").hidden = true;
         query.value = "";
-        query.removeAttribute("aria-activedescendant");
         menu.showModal();
-        listCommands();
+        listCommands(true);
       }
       function dismissCommands() {
         menu.close();
@@ -2421,7 +2430,7 @@
           $("keys").textContent = "⌘K";
         $("commands").hidden = false;
         $("commands").onclick = openCommands;
-        query.oninput = listCommands;
+        query.oninput = () => listCommands(true);
         $("dismiss").onclick = $("cancelEnd").onclick = dismissCommands;
         menu.oncancel = (e) => {
           e.preventDefault();
@@ -2432,7 +2441,7 @@
           finish();
         };
         // A grade, retry or microphone permission can arrive while searching.
-        new MutationObserver(listCommands).observe($("main"), {
+        new MutationObserver(() => listCommands()).observe($("main"), {
           childList: true,
           subtree: true,
           attributes: true,

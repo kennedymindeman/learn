@@ -1344,10 +1344,21 @@ def test_review_microphone(conn, fake, monkeypatch):
                 page.keyboard.press("Alt+m")
                 page.wait_for_selector("#mic[aria-pressed=true]")
                 page.wait_for_timeout(550)
+                pending = []
+                page.route("**/transcribe", pending.append, times=1)
                 with page.expect_request("**/transcribe") as request:
                     page.keyboard.press("Alt+m")
                 assert "/steps/" not in request.value.url
+                page.keyboard.press("Control+k")
+                expect(page.get_by_role("option", selected=True)).to_contain_text(
+                    "Cancel dictation"
+                )
+                pending[0].continue_()
                 expect(page.locator("#askq")).to_have_value("right")
+                assert page.get_by_role("option", selected=True).count() == 0
+                page.keyboard.press("Enter")
+                expect(page.get_by_role("combobox")).to_be_focused()
+                page.keyboard.press("Escape")
                 assert page.evaluate("track.readyState") == "ended"
                 page.keyboard.press("Enter")
                 page.wait_for_selector("#help .told >> text=Here is why.")
