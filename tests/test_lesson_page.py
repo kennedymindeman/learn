@@ -11,7 +11,7 @@ from conftest import lesson_json
 from fsrs import Rating
 from playwright.sync_api import expect, sync_playwright
 
-from learn import api, cli, lessons, llm, speech, store
+from learn import api, cli, lessons, llm, session, speech, store
 
 CALLERS_GUESS = {
     "options": [
@@ -143,6 +143,101 @@ def test_learn_serve_has_no_page_that_runs_a_session(lesson):
         plain = r.read()
     with urllib.request.urlopen(f"{base}/lessons/{lesson_id}/page?session=1") as r:
         assert r.read() == plain  # the read-through page; ?session= changes nothing
+
+
+def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
+    base = lesson[0]
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        response = page.goto(f"{base}/?session=42&token=x#step=3")
+        assert response.status == 200
+        assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+        page.reload()
+        expect(page.get_by_role("heading")).to_have_text("1 review due")
+        assert not conn.execute("SELECT * FROM sessions").fetchall()
+        page.get_by_role("button", name="Start review").click()
+        page.fill("#answer", "the right answer")
+        page.press("#answer", "Enter")
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        page.click("#finish")
+        expect(page.locator("#card")).to_contain_text("Session ended.")
+        assert [
+            r[0] for r in conn.execute("SELECT ended_at IS NOT NULL FROM sessions")
+        ] == [1]
+        page.goto(base)
+        expect(page.get_by_role("heading")).to_have_text("No reviews due")
+        page.get_by_role("button", name="Start review").click()
+        expect(page.locator("#q")).to_be_visible()  # unfinished lesson
+        browser.close()
+
+
+@pytest.mark.parametrize("missed", [False, True])
+def test_home_counts_the_review_left_at_finish(
+    lesson, one_review, conn, monkeypatch, missed
+):
+    monkeypatch.setattr(session, "DAILY_REVIEW_CAP", 1)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.goto(lesson[0])
+        start = page.get_by_role("button", name="Start review")
+        start.click()
+        page.wait_for_selector("#answer")
+        # A card still open in another tab must not count twice.
+        with urllib.request.urlopen(lesson[0]) as r:
+            assert b'"reviews_due": 0' in r.read()
+        if missed:
+            page.fill("#answer", "wrong")
+            page.press("#answer", "Enter")
+            expect(page.locator(".grade strong")).to_have_text("Incorrect")
+        page.click("#finish")
+        expect(page.locator("#card")).to_contain_text("Session ended.")
+        page.reload()
+        assert page.get_by_role("heading").inner_text() == "1 review due"
+        assert (
+            conn.execute("SELECT count(*) FROM steps WHERE retry = 1").fetchone()[0]
+            == 0
+        )
+        start.click()
+        expect(page.locator("#q")).to_contain_text("Question?")
+        browser.close()
+
+
+def test_home_includes_pending_review_retries_beyond_the_cap(
+    lesson, one_review, conn, monkeypatch
+):
+    monkeypatch.setattr(session, "DAILY_REVIEW_CAP", 1)
+    sid = session.start(conn)
+    step = session.next_step(conn, sid)
+    session.submit(conn, sid, step["step_id"], "wrong")
+    session.drain()
+    session.end(conn, sid)
+    session.recover(conn)  # applies the missed answer and queues the retry
+    assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1").fetchone()[0] == 1
+    with urllib.request.urlopen(lesson[0]) as r:
+        assert b'"reviews_due": 1' in r.read()
+
+
+def test_home_recovers_from_lost_start_without_resending(lesson, conn):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.goto(lesson[0])
+
+        def lose_reply(route):
+            route.fetch()
+            route.abort()
+
+        page.route("**/sessions", lose_reply)
+        page.get_by_role("button", name="Start review").dblclick()
+        page.get_by_role("link", name="Reload").click()
+        expect(page.get_by_role("button", name="Start review")).to_be_enabled()
+        assert conn.execute("SELECT count(*) FROM sessions").fetchone()[0] == 1
+        assert not conn.execute(
+            "SELECT * FROM steps WHERE served_at IS NOT NULL"
+        ).fetchall()
+        browser.close()
 
 
 def test_old_guesses_are_skipped_as_sessions_skip_them(lesson, conn):

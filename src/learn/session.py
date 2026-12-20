@@ -264,26 +264,67 @@ def _due(conn) -> list:
     return [c for c in store.due_cards(conn) if c["id"] not in busy]
 
 
+def _reviews_on_restart(conn) -> tuple[int, int, int]:
+    """Preview what recover() will return to the queue without changing any session."""
+    unanswered = slots = retries = 0
+    midnight = store.midnight(conn)
+    for row in conn.execute(
+        "SELECT s.served_at, s.retry, a.id AS attempt_id, a.final"
+        " FROM steps s LEFT JOIN attempts a ON a.step_id = s.id"
+        " WHERE s.served_at IS NOT NULL AND s.done_at IS NULL"
+        " AND s.lesson_id IS NULL AND s.item_id IS NULL AND s.card_id IS NOT NULL"
+        " AND s.session_id NOT IN (SELECT session_id FROM book_sessions)"
+        " AND s.session_id IN (SELECT id FROM sessions WHERE ended_at IS NOT NULL"
+        " OR coalesce(last_seen_at, created_at) <= ?)",
+        (_cutoff(),),
+    ):
+        if row["attempt_id"] is not None:
+            if row["final"] == Rating.Again:
+                retries += 1
+        elif row["retry"]:
+            retries += 1
+        else:
+            unanswered += 1
+            if row["served_at"] >= midnight:
+                slots += 1
+    return unanswered, slots, retries
+
+
+def _workload(conn, *, restarting=False) -> tuple[int, int]:
+    """Review questions due within today's cap and unfinished lesson retries."""
+    due = len(_due(conn))
+    slots = DAILY_REVIEW_CAP - _reviews_served_today(conn)
+    retries = 0
+    if restarting:
+        unanswered, released, retries = _reviews_on_restart(conn)
+        due += unanswered
+        slots += released
+    reviews = min(due, max(0, slots)) + retries
+    # Include retries queued after their session ended. Lesson retries have an item.
+    lesson_retries, review_retries = conn.execute(
+        "SELECT count(item_id), count(*) - count(item_id) FROM steps WHERE retry = 1"
+        f" AND served_at IS NULL AND {_OPEN_RETRY}",
+        (_cutoff(),),
+    ).fetchone()
+    return reviews + review_retries, lesson_retries
+
+
+def reviews_due(conn) -> int:
+    """Reviews within today's cap plus retries, which don't use the cap."""
+    reviews, _ = _workload(conn, restarting=True)
+    return reviews
+
+
 def estimate(conn) -> dict:
     """Minutes of due reviews (within today's cap) and of unfinished lessons. Never counts."""
     q = question_seconds(conn)
-    reviews = min(
-        len(_due(conn)), max(0, DAILY_REVIEW_CAP - _reviews_served_today(conn))
-    )
+    reviews, lesson_retries = _workload(conn)
     lesson = sum(
         q if r[0] == "question" else EXPLAIN_SECONDS
         for r in conn.execute(
             "SELECT kind FROM steps WHERE lesson_id IS NOT NULL AND served_at IS NULL"
         )
     )
-    # Retries waiting, even ones queued after their session ended: a lesson card's with
-    # its lesson, a review's with reviews.
-    lesson_retries, review_retries = conn.execute(
-        "SELECT count(item_id), count(*) - count(item_id) FROM steps WHERE retry = 1"
-        f" AND served_at IS NULL AND {_OPEN_RETRY}",
-        (_cutoff(),),
-    ).fetchone()
-    reviews += review_retries
     lesson += lesson_retries * q
     return {
         "review_minutes": math.ceil(reviews * q / 60),

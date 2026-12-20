@@ -158,6 +158,15 @@
       .card p + p {
         margin-top: 0.6rem;
       }
+      .home {
+        padding: clamp(1.25rem, 5vw, 3rem);
+      }
+      .home h1 {
+        margin: 0 0 1.75rem;
+        font-size: clamp(1.75rem, 5vw, 2.75rem);
+        line-height: 1.2;
+        letter-spacing: -0.03em;
+      }
       .ex {
         margin: 0 0 1rem;
         padding-bottom: 0.8rem;
@@ -965,7 +974,7 @@
       $("next").onclick = () => go(i + 1);
       $("back").onclick = () => go(i - 1);
       document.addEventListener("keydown", (e) => {
-        if (RUN) return;
+        if (RUN || HOME) return;
         if (e.key === "ArrowRight" && !$("next").disabled) $("next").click();
         if (e.key === "ArrowLeft" && !$("back").disabled) $("back").click();
       });
@@ -973,9 +982,12 @@
       // ---------- a running session: only a session's own server sends DATA.session ----------
       // Each card comes from the session API, as the iPhone app gets it; answers are graded there,
       // the same way for every client. A lesson step keeps its item's glossary, example and diagram.
-      // That server refuses any request without the token this page's URL carries.
+      // Only CLI sessions read a token. The homepage ignores the URL and waits for a click.
       const RUN = DATA.session != null;
-      const TOKEN = new URLSearchParams(location.search).get("token") || "";
+      const HOME = DATA.reviews_due != null;
+      const TOKEN = RUN
+        ? new URLSearchParams(location.search).get("token") || ""
+        : "";
       const BYSTEP = new Map(DATA.steps.map((s) => [s.step_id, s]));
       const REASONS = {
         unknown: "I don't know the answer",
@@ -2002,7 +2014,37 @@
         else if (!e.ctrlKey && !e.metaKey) $("next").click();
       }
 
-      if (RUN) {
+      function home() {
+        const due = DATA.reviews_due;
+        document.querySelector("nav.steps").style.display = "none";
+        $("title").textContent = "Learn";
+        $("main").classList.add("solo");
+        $("card").classList.add("home");
+        $("card").innerHTML = `
+          <p class="kicker">Today</p>
+          <h1>${due || "No"} ${due === 1 ? "review" : "reviews"} due</h1>
+          <nav class="steps"><button class="go primary" id="start">Start review</button></nav>`;
+        $("start").onclick = startReview;
+      }
+
+      async function startReview() {
+        $("start").disabled = true;
+        $("start").textContent = "Starting…";
+        try {
+          const session = await post("/sessions");
+          sid = session.session_id;
+        } catch {
+          $("card").innerHTML =
+            '<p>Learn could not confirm the review started. <a href="/">Reload</a> to check what is due and try again.</p>';
+          return;
+        }
+        $("card").classList.remove("home");
+        $("card").textContent = "Loading…";
+        document.querySelector("nav.steps").style.display = "";
+        runSession();
+      }
+
+      function runSession() {
         document.addEventListener("keydown", reviewKey);
         document.addEventListener("visibilitychange", () => {
           if (document.hidden && mic) endMic(mic, "Dictation canceled.");
@@ -2026,7 +2068,11 @@
             ? advance()
             : look(view + 1 < hist.length ? view + 1 : null);
         advance();
-      } else {
+      }
+
+      if (HOME) home();
+      else if (RUN) runSession();
+      else {
         const m = location.hash.match(/step=(\d+)/);
         i = m ? Math.min(+m[1], Math.max(steps.length - 1, 0)) : 0;
         render();

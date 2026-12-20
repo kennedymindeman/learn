@@ -15,6 +15,7 @@ from importlib.metadata import version
 from learn import lessons, llm, lookups, reading, session, speech, store, streak
 
 ROUTES = []
+HOME_ROUTES = []
 # Pages that drive a session as soon as they load: served only by a session's own server
 # (`learn lesson`, `learn review`), behind its token, never by `learn serve`.
 SESSION_ROUTES = []
@@ -27,6 +28,7 @@ def route(method, pattern, ctype="application/json", table=ROUTES):
     def wrap(fn):
         table.append((method, re.compile(f"^{pattern}$"), fn, ctype))
         return fn
+
     return wrap
 
 
@@ -36,24 +38,29 @@ def post_lesson(conn, body):
     {"continue_from": id} instead teaches the pieces that lesson left over. A client's
     "request_id" makes a resent request return the lesson it began."""
     lesson = body.get("continue_from")
-    if "continue_from" in body and (not isinstance(lesson, int) or isinstance(lesson, bool)):
+    if "continue_from" in body and (
+        not isinstance(lesson, int) or isinstance(lesson, bool)
+    ):
         raise ValueError("continue_from must be a lesson id")
     token = body.get("request_id")
     if token is not None and not isinstance(token, str):
         raise ValueError("request_id must be a string")
     if "continue_from" in body:
-        lesson_id, new = lessons.begin_once(conn, continue_from=body["continue_from"],
-                                            token=token)
+        lesson_id, new = lessons.begin_once(
+            conn, continue_from=body["continue_from"], token=token
+        )
     else:
         if not isinstance(body.get("target"), str) or not body["target"].strip():
             raise ValueError("target is required")
         if not isinstance(body.get("context", ""), str):
             raise ValueError("context must be a string")
-        lesson_id, new = lessons.begin_once(conn, body["target"], body.get("context", ""),
-                                            token=token)
+        lesson_id, new = lessons.begin_once(
+            conn, body["target"], body.get("context", ""), token=token
+        )
     if not new:  # a resent request, another device: the lesson already begun
-        status = conn.execute("SELECT status FROM lessons WHERE id = ?",
-                              (lesson_id,)).fetchone()[0]
+        status = conn.execute(
+            "SELECT status FROM lessons WHERE id = ?", (lesson_id,)
+        ).fetchone()[0]
         return 200, {"lesson_id": lesson_id, "status": status}
     path = store.db_path_of(conn)
     threading.Thread(target=_generate, args=(path, lesson_id), daemon=True).start()
@@ -72,44 +79,86 @@ def _generate(path, lesson_id):
 
 @route("GET", r"/lessons/(\d+)")
 def get_lesson(conn, body, lesson_id):
-    row = conn.execute("SELECT id, status, error FROM lessons WHERE id = ?",
-                       (int(lesson_id),)).fetchone()
+    row = conn.execute(
+        "SELECT id, status, error FROM lessons WHERE id = ?", (int(lesson_id),)
+    ).fetchone()
     if row is None:
         raise KeyError(lesson_id)
-    return 200, {"lesson_id": row["id"], "status": row["status"], "error": row["error"],
-                 "leftover_pieces": lessons.leftover_pieces(conn, row["id"]),
-                 "follow_up": lessons.follow_up_of(conn, row["id"]),
-                 "opens": session.opens(conn, row["id"])}
+    return 200, {
+        "lesson_id": row["id"],
+        "status": row["status"],
+        "error": row["error"],
+        "leftover_pieces": lessons.leftover_pieces(conn, row["id"]),
+        "follow_up": lessons.follow_up_of(conn, row["id"]),
+        "opens": session.opens(conn, row["id"]),
+    }
 
 
 def lesson_page(conn, lesson_id):
     """What the lesson page shows: GET /lessons/{id}, the title, the items and the steps in
     order. A question step carries its card; a guess's body holds its {options, answer}."""
     out = get_lesson(conn, {}, lesson_id)[1]
-    out["title"] = conn.execute("SELECT target FROM lessons WHERE id = ?",
-                                (lesson_id,)).fetchone()[0]
-    if "items" not in out:  # a lesson from before items had a running example and glossary
-        out["items"] = [{"item_id": r["id"], "title": r["title"], "kind": r["kind"]}
-                        | ({"diagram": r["diagram"]} if r["diagram"] else {})
-                        for r in conn.execute("SELECT id, title, kind, diagram FROM items"
-                                              " WHERE lesson_id = ? ORDER BY idx", (lesson_id,))]
+    out["title"] = conn.execute(
+        "SELECT target FROM lessons WHERE id = ?", (lesson_id,)
+    ).fetchone()[0]
+    if (
+        "items" not in out
+    ):  # a lesson from before items had a running example and glossary
+        out["items"] = [
+            {"item_id": r["id"], "title": r["title"], "kind": r["kind"]}
+            | ({"diagram": r["diagram"]} if r["diagram"] else {})
+            for r in conn.execute(
+                "SELECT id, title, kind, diagram FROM items"
+                " WHERE lesson_id = ? ORDER BY idx",
+                (lesson_id,),
+            )
+        ]
     out["steps"] = []
-    for r in conn.execute("SELECT s.*, c.prompt, c.kind AS type, c.options, c.answer,"
-                          " c.explanation, c.source_url, c.source_span FROM steps s"
-                          " LEFT JOIN cards c ON c.id = s.card_id WHERE s.lesson_id = ?"
-                          " ORDER BY s.pos", (lesson_id,)):
+    for r in conn.execute(
+        "SELECT s.*, c.prompt, c.kind AS type, c.options, c.answer,"
+        " c.explanation, c.source_url, c.source_span FROM steps s"
+        " LEFT JOIN cards c ON c.id = s.card_id WHERE s.lesson_id = ?"
+        " ORDER BY s.pos",
+        (lesson_id,),
+    ):
         if session._old_guess(conn, r):  # sessions skip these too
             continue
-        step = {"step_id": r["id"], "item_id": r["item_id"], "final_block": bool(r["final_block"]),
-                "kind": r["kind"], "body": r["body"]}
+        step = {
+            "step_id": r["id"],
+            "item_id": r["item_id"],
+            "final_block": bool(r["final_block"]),
+            "kind": r["kind"],
+            "body": r["body"],
+        }
         if r["diagram"]:  # this card's own diagram, shown over its item's
             step["diagram"] = r["diagram"]
         if r["kind"] == "question":
-            step |= {k: r[k] for k in ("prompt", "type", "answer", "explanation",
-                                       "source_url", "source_span")}
+            step |= {
+                k: r[k]
+                for k in (
+                    "prompt",
+                    "type",
+                    "answer",
+                    "explanation",
+                    "source_url",
+                    "source_span",
+                )
+            }
             step["options"] = json.loads(r["options"] or "null")
         out["steps"].append(step)
     return out
+
+
+@route("GET", "/", table=HOME_ROUTES)
+def home(conn, body):
+    return _page(
+        {
+            "title": "Learn",
+            "items": [],
+            "steps": [],
+            "reviews_due": session.reviews_due(conn),
+        }
+    )
 
 
 @route("GET", r"/lessons/(\d+)/page")
@@ -122,20 +171,33 @@ def get_lesson_page(conn, body, lesson_id):
 def run_lesson_page(conn, body, lesson_id):
     """The lesson page running session ?session=id: answers, grades and "I don't get
     this", through the session endpoints below."""
-    return _page(lesson_page(conn, int(lesson_id)) | {"session": int(body["session"]),
-                                                      "glossary": store.glossary(conn)})
+    return _page(
+        lesson_page(conn, int(lesson_id))
+        | {"session": int(body["session"]), "glossary": store.glossary(conn)}
+    )
 
 
 @route("GET", "/review/page", table=SESSION_ROUTES)
 def run_review_page(conn, body):
     """The lesson page running session ?session=id, which has no lesson of its own: due
     reviews, then unfinished lesson cards."""
-    return _page({"title": "Review", "items": [], "steps": [], "session": int(body["session"]),
-                  "glossary": store.glossary(conn)})
+    return _page(
+        {
+            "title": "Review",
+            "items": [],
+            "steps": [],
+            "session": int(body["session"]),
+            "glossary": store.glossary(conn),
+        }
+    )
 
 
 def _page(data):
-    page = resources.files("learn").joinpath("lesson_page.html").read_text(encoding="utf-8")
+    page = (
+        resources.files("learn")
+        .joinpath("lesson_page.html")
+        .read_text(encoding="utf-8")
+    )
     return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
@@ -150,8 +212,14 @@ def post_card(conn, body):
     if not isinstance(units, list) or not all(isinstance(u, str) for u in units):
         raise ValueError("idea_units must be a list of strings")
     units = lessons.approved_units(body["prompt"], body["answer"], units)
-    cid = store.add_approved_card(conn, body["prompt"], body["answer"], body["source"], units,
-                                  str(body.get("notes", "")))
+    cid = store.add_approved_card(
+        conn,
+        body["prompt"],
+        body["answer"],
+        body["source"],
+        units,
+        str(body.get("notes", "")),
+    )
     if cid is None:
         raise LookupError("a card with this source and prompt already exists")
     return 201, {"card_id": cid}
@@ -164,14 +232,18 @@ def post_card_edit(conn, body, card_id):
     card = store.get_card(conn, int(card_id))
     if card is None:
         raise KeyError(card_id)
-    body = {k: v for k, v in body.items() if k != "timezone"}  # every endpoint takes one
+    body = {
+        k: v for k, v in body.items() if k != "timezone"
+    }  # every endpoint takes one
     if not body or set(body) - set(store.EDITABLE):
         raise ValueError(f"send one or more of {', '.join(store.EDITABLE)}")
     # A field sent back unchanged isn't an edit. He edits a book card as he sees it, in his
     # copy's numbering: unchanged text keeps its stored chapter tokens, and an edit gets its
     # chapter labels back as tokens, so store.edit_card compares like with like.
     shown = reading.shown(conn, card)
-    seen = dict(shown, **{f: json.loads(shown[f] or "null") for f in ("options", "idea_units")})
+    seen = dict(
+        shown, **{f: json.loads(shown[f] or "null") for f in ("options", "idea_units")}
+    )
     body = {f: v for f, v in body.items() if v != seen[f]}
     if shown is not card:  # a book card
         body = reading.stored(conn, card, body)
@@ -183,13 +255,21 @@ def post_card_edit(conn, body, card_id):
             if not strings(v) and not (f == "options" and v is None):
                 raise ValueError(f"{f} must be a list of strings")
         elif not isinstance(v, str) or f in ("prompt", "answer") and not v.strip():
-            raise ValueError(f"{f} must be a{' non-empty' * (f in ('prompt', 'answer'))} string")
+            raise ValueError(
+                f"{f} must be a{' non-empty' * (f in ('prompt', 'answer'))} string"
+            )
     if body.get("kind", card["kind"]) not in ("free", "exact", "mc"):
         raise ValueError("kind must be free, exact or mc")
     if body.get("kind", card["kind"]) == "mc":
-        options = body["options"] if "options" in body else json.loads(card["options"] or "null")
+        options = (
+            body["options"]
+            if "options" in body
+            else json.loads(card["options"] or "null")
+        )
         if body.get("answer", card["answer"]) not in (options or []):
-            raise ValueError("a multiple-choice card's answer must be one of its options")
+            raise ValueError(
+                "a multiple-choice card's answer must be one of its options"
+            )
     reset = store.edit_card(conn, int(card_id), **body)
     return 200, {"card_id": card["id"], "version": card["version"] + 1, "reset": reset}
 
@@ -204,8 +284,11 @@ def get_cards(conn, body):
     # Literal: % and _ in the query are escaped, not wildcards.
     q = "%" + re.sub(r"([\\%_])", r"\\\1", body.get("q", "")) + "%"
     limit = int(body.get("limit", 50))
-    rows = conn.execute("SELECT * FROM cards WHERE prompt LIKE ? ESCAPE '\\' OR answer LIKE ?"
-                        " ESCAPE '\\' ORDER BY id DESC LIMIT ?", (q, q, limit))
+    rows = conn.execute(
+        "SELECT * FROM cards WHERE prompt LIKE ? ESCAPE '\\' OR answer LIKE ?"
+        " ESCAPE '\\' ORDER BY id DESC LIMIT ?",
+        (q, q, limit),
+    )
     return 200, {"cards": [_card(reading.shown(conn, r)) for r in rows]}
 
 
@@ -219,15 +302,20 @@ def get_one_card(conn, body, card_id):
 
 
 def _card(r):
-    return {"card_id": r["id"], **{k: r[k] for k in CARD_FIELDS},
-            "options": json.loads(r["options"] or "null")}
+    return {
+        "card_id": r["id"],
+        **{k: r[k] for k in CARD_FIELDS},
+        "options": json.loads(r["options"] or "null"),
+    }
 
 
 @route("GET", "/concepts")
 def get_concepts(conn, body):
     """His concepts and their state (known, learnable or unprobed); ?state= picks one."""
-    rows = conn.execute("SELECT name, state FROM concepts WHERE ? IN ('', state) ORDER BY name",
-                        (body.get("state", ""),))
+    rows = conn.execute(
+        "SELECT name, state FROM concepts WHERE ? IN ('', state) ORDER BY name",
+        (body.get("state", ""),),
+    )
     return 200, {"concepts": [dict(r) for r in rows]}
 
 
@@ -257,7 +345,9 @@ def _save_term(conn, term_id, body, new):
         raise ValueError("term and definition are required")
     for f, v in body.items():
         if f == "aliases":
-            if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+            if not isinstance(v, list) or not all(
+                isinstance(x, str) and x.strip() for x in v
+            ):
                 raise ValueError("aliases must be a list of non-empty strings")
             body[f] = [x.strip() for x in v]
         elif not isinstance(v, str) or f != "example" and not v.strip():
@@ -272,7 +362,7 @@ def _save_term(conn, term_id, body, new):
 
 @route("POST", r"/steps/(\d+)/confusing")
 def post_confusing(conn, body, step_id):
-    """"I don't get this" on an explanation card or a question: flags it for rewrite and
+    """ "I don't get this" on an explanation card or a question: flags it for rewrite and
     answers with titled sections. A question first takes {"reason": r}, one of
     lessons.REASONS, and gets that reason's fix (lessons.confused). "unknown" before he
     answers records a miss and answers with it as "submitted", like POST .../attempts,
@@ -280,7 +370,11 @@ def post_confusing(conn, body, step_id):
     builds a slower take on a section; {"question": text} answers what he still asks.
     Sections carry their kind; a card offered carries "answer" and "idea_units".
     confusion_id names the reply for POST /confusions/{id}/helped and .../card."""
-    deeper, question, reason = body.get("deeper"), body.get("question"), body.get("reason")
+    deeper, question, reason = (
+        body.get("deeper"),
+        body.get("question"),
+        body.get("reason"),
+    )
     for v in (deeper, question):
         if v is not None and (not isinstance(v, str) or not v.strip()):
             raise ValueError("deeper and question must be non-empty strings")
@@ -290,17 +384,28 @@ def post_confusing(conn, body, step_id):
         raise ValueError(f"reason must be one of {', '.join(lessons.REASONS)}")
     missed = reason == "unknown" and session.dont_know(conn, int(step_id))
     try:
-        cid, sections = lessons.confused(conn, int(step_id), deeper and deeper.strip(),
-                                         question and question.strip(), reason)
+        cid, sections = lessons.confused(
+            conn,
+            int(step_id),
+            deeper and deeper.strip(),
+            question and question.strip(),
+            reason,
+        )
     except Exception as e:
         if not missed:
             raise
         # The miss is recorded: the app must still get it, and the answer, to show.
-        return 200, {"confusion_id": None, "sections": [], "submitted": missed,
-                     "error": str(e) if isinstance(e, LookupError)
-                     else "Couldn't explain it further. Try again."}
+        return 200, {
+            "confusion_id": None,
+            "sections": [],
+            "submitted": missed,
+            "error": str(e)
+            if isinstance(e, LookupError)
+            else "Couldn't explain it further. Try again.",
+        }
     return 200, {"confusion_id": cid, "sections": sections} | (
-        {"submitted": missed} if missed else {})
+        {"submitted": missed} if missed else {}
+    )
 
 
 @route("POST", r"/steps/(\d+)/transcribe", ctype="audio/wav")
@@ -318,7 +423,7 @@ def post_transcribe_any(conn, body):
 
 @route("POST", r"/confusions/(\d+)/helped")
 def post_helped(conn, body, confusion_id):
-    """"This helped" on version {"index": n} of a reply: kept once for a rewrite."""
+    """ "This helped" on version {"index": n} of a reply: kept once for a rewrite."""
     if not isinstance(body.get("index"), int) or isinstance(body["index"], bool):
         raise ValueError("index (int) is required")
     lessons.helped(conn, int(confusion_id), body["index"])
@@ -353,8 +458,9 @@ def post_bookmark(conn, body, book_id):
     passed."""
     if not isinstance(body.get("join", False), bool):
         raise ValueError("join must be true or false")
-    return 200, reading.move_bookmark(conn, int(book_id), body.get("chapter"),
-                                      body.get("join", False))
+    return 200, reading.move_bookmark(
+        conn, int(book_id), body.get("chapter"), body.get("join", False)
+    )
 
 
 @route("POST", r"/books/(\d+)/lookups")
@@ -367,7 +473,9 @@ def post_lookup(conn, body, book_id):
     if not isinstance(body.get("word"), str) or not body["word"].strip():
         raise ValueError("word is required")
     session = body.get("session")
-    if session is not None and (not isinstance(session, int) or isinstance(session, bool)):
+    if session is not None and (
+        not isinstance(session, int) or isinstance(session, bool)
+    ):
         raise ValueError("session must be a session id")
     return 201, lookups.lookup(conn, int(book_id), body["word"].strip(), session)
 
@@ -379,12 +487,18 @@ def post_accept_lookup(conn, body, lookup_id):
     it answers 200 with the card it made. 409 with "card_id" when another lookup of the
     word is already a card."""
     definition = body.get("definition")
-    if definition is not None and (not isinstance(definition, str) or not definition.strip()):
+    if definition is not None and (
+        not isinstance(definition, str) or not definition.strip()
+    ):
         raise ValueError("definition must be a non-empty string")
     cid, new = lookups.accept(conn, int(lookup_id), definition and definition.strip())
     card = reading.shown(conn, store.get_card(conn, cid))
-    return 201 if new else 200, {"card_id": cid, "prompt": card["prompt"], "answer": card["answer"],
-                 "explanation": card["explanation"]}
+    return 201 if new else 200, {
+        "card_id": cid,
+        "prompt": card["prompt"],
+        "answer": card["answer"],
+        "explanation": card["explanation"],
+    }
 
 
 @route("POST", "/sessions")
@@ -393,16 +507,22 @@ def post_session(conn, body):
     replaces, section = body.get("replaces"), body.get("section")
     if replaces is not None and not isinstance(replaces, int):
         raise ValueError("replaces must be a session id")
-    if section is not None and (not isinstance(section, int) or isinstance(section, bool)):
+    if section is not None and (
+        not isinstance(section, int) or isinstance(section, bool)
+    ):
         raise ValueError("section must be a book section id")
-    return 201, {"session_id": session.start(conn, replaces, section)} | session.estimate(conn)
+    return 201, {
+        "session_id": session.start(conn, replaces, section)
+    } | session.estimate(conn)
 
 
 @route("GET", r"/sessions/(\d+)")
 def get_session(conn, body, sid):
     """Whether the server has the session, and whether it ended. Gone (a reset database),
     404 with an error of its own, NO_SESSION, so the app can tell it from any other 404."""
-    row = conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (int(sid),)).fetchone()
+    row = conn.execute(
+        "SELECT ended_at FROM sessions WHERE id = ?", (int(sid),)
+    ).fetchone()
     if row is None:
         return 404, {"error": NO_SESSION}
     return 200, {"session_id": int(sid), "ended": row["ended_at"] is not None}
@@ -424,19 +544,25 @@ def get_attempts(conn, body):
 @route("POST", r"/sessions/(\d+)/next")
 def post_next(conn, body, sid):
     step = session.next_step(conn, int(sid))
-    if step is None:  # a break_waiting break serves more once a grade or another break lets it
+    if (
+        step is None
+    ):  # a break_waiting break serves more once a grade or another break lets it
         waiting = reading.section_of(conn, int(sid)) and {
-            "break_waiting": reading.waiting(conn, int(sid))}
+            "break_waiting": reading.waiting(conn, int(sid))
+        }
         return 200, {"done": True} | (waiting or {}) | session.estimate(conn)
     return 200, step | {"lesson_bar": session.step_lesson_bar(conn, step["step_id"])}
 
 
 @route("POST", r"/sessions/(\d+)/attempts")
 def post_attempt(conn, body, sid):
-    if not isinstance(body.get("step_id"), int) or not isinstance(body.get("answer"), str):
+    if not isinstance(body.get("step_id"), int) or not isinstance(
+        body.get("answer"), str
+    ):
         raise ValueError("step_id (int) and answer (string) are required")
-    return 201, session.submit(conn, int(sid), body["step_id"], body["answer"],
-                               body.get("client") or {})
+    return 201, session.submit(
+        conn, int(sid), body["step_id"], body["answer"], body.get("client") or {}
+    )
 
 
 @route("GET", r"/attempts/(\d+)")
@@ -461,7 +587,9 @@ def post_grade(conn, body, aid):
 @route("GET", "/progress")
 def get_progress(conn, body):
     return 200, streak.progress(conn) | session.estimate(conn) | {
-        "lesson_bar": session.lesson_bar(conn), "budget": session.budget(conn)}
+        "lesson_bar": session.lesson_bar(conn),
+        "budget": session.budget(conn),
+    }
 
 
 @route("GET", "/today")
@@ -502,7 +630,7 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 def make_handler(path, allowed_hosts, token=None):
     """With `token`, a session's own server: it adds SESSION_ROUTES and refuses every
     request that doesn't carry the token, so no other page or process can use it."""
-    routes = SESSION_ROUTES + ROUTES if token else ROUTES
+    routes = (SESSION_ROUTES if token else HOME_ROUTES) + ROUTES
 
     class Handler(BaseHTTPRequestHandler):
         def _dispatch(self, method):
@@ -511,7 +639,9 @@ def make_handler(path, allowed_hosts, token=None):
                 return self._send(403, {"error": "unknown Host"})
             # The target as sent: self.path has a leading // already made one /.
             target = self.requestline.split()[1]
-            if not target.startswith("/") or target.startswith("//"):  # absolute-form, //host
+            if not target.startswith("/") or target.startswith(
+                "//"
+            ):  # absolute-form, //host
                 return self._send(404, {"error": "not found"})
             url = urllib.parse.urlsplit(self.path)
             for r in routes:
@@ -521,7 +651,9 @@ def make_handler(path, allowed_hosts, token=None):
                     break
             else:
                 match = None
-            if token and not self._has_token(url, page=bool(match) and r in SESSION_ROUTES):
+            if token and not self._has_token(
+                url, page=bool(match) and r in SESSION_ROUTES
+            ):
                 return self._send(403, {"error": "missing or wrong token"})
             if not match:
                 return self._send(404, {"error": "not found"})
@@ -537,15 +669,21 @@ def make_handler(path, allowed_hosts, token=None):
             # Every POST, even an empty one: a cross-site form can't send these types.
             if method == "POST" and ctype != want:
                 return self._send(415, {"error": f"send Content-Type: {want}"})
-            conn = store.connect(path)  # one connection per request: the server is threaded
+            conn = store.connect(
+                path
+            )  # one connection per request: the server is threaded
             try:
                 body = self.rfile.read(length)
                 if want == "application/json":
                     body = json.loads(body or b"{}")
                     if not isinstance(body, dict):
                         raise ValueError("body must be a JSON object")
-                if method == "GET":  # an older app's ?timezone= and X-Timezone: never stored
-                    body = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query))
+                if (
+                    method == "GET"
+                ):  # an older app's ?timezone= and X-Timezone: never stored
+                    body = dict(
+                        urllib.parse.parse_qsl(urllib.parse.urlsplit(self.path).query)
+                    )
                 # Only a JSON request other than a GET sets the timezone: any page can make
                 # the browser send a GET (an <img>), but not that without a CORS preflight.
                 elif ctype == "application/json":
@@ -558,16 +696,26 @@ def make_handler(path, allowed_hosts, token=None):
             except KeyError:
                 status, out = 404, {"error": "not found"}
             except session.Answered as e:
-                status, out = 409, {"error": str(e), "attempt_id": e.attempt_id, "answered": True}
+                status, out = (
+                    409,
+                    {"error": str(e), "attempt_id": e.attempt_id, "answered": True},
+                )
             except session.NeedsGrade as e:
                 status, out = 409, {"error": str(e), "attempt_id": e.attempt_id}
             except lookups.Exists as e:
                 status, out = 409, {"error": str(e), "card_id": e.card_id}
-            except LookupError as e:  # a valid request that doesn't fit the session's state
+            except (
+                LookupError
+            ) as e:  # a valid request that doesn't fit the session's state
                 status, out = 409, {"error": str(e)}
-            except (ValueError, OverflowError) as e:  # Overflow: an id too big for SQLite
+            except (
+                ValueError,
+                OverflowError,
+            ) as e:  # Overflow: an id too big for SQLite
                 status, out = 400, {"error": str(e)}
-            except llm.Unavailable as e:  # its message is for him; its cause, for the log
+            except (
+                llm.Unavailable
+            ) as e:  # its message is for him; its cause, for the log
                 self.log_error("upstream failure")
                 traceback.print_exc()  # not in log_error, which escapes the newlines
                 status, out = 502, {"error": str(e)}
@@ -589,9 +737,14 @@ def make_handler(path, allowed_hosts, token=None):
             html = isinstance(out, str)  # a page; every other reply is JSON
             data = out.encode() if html else json.dumps(out).encode()
             self.send_response(status)
-            self.send_header("Content-Type",
-                             "text/html; charset=utf-8" if html else "application/json")
+            self.send_header(
+                "Content-Type",
+                "text/html; charset=utf-8" if html else "application/json",
+            )
             self.send_header("Content-Length", str(len(data)))
+            if html and urllib.parse.urlsplit(self.path).path == "/":
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 
@@ -615,5 +768,6 @@ def make_server(host="127.0.0.1", port=8765, path=None, allowed_hosts=()):
     lessons.fail_unfinished(conn, why="interrupted by a server restart; start it again")
     session.recover(conn)  # grades lost to a restart are redone
     conn.close()
-    return ThreadingHTTPServer((host, port), make_handler(path, LOCAL_HOSTS | {host,
-                                                                            *allowed_hosts}))
+    return ThreadingHTTPServer(
+        (host, port), make_handler(path, LOCAL_HOSTS | {host, *allowed_hosts})
+    )
