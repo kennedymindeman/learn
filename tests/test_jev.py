@@ -63,9 +63,9 @@ def trial(tmp_path, monkeypatch):
     return provider
 
 
-def submit(conn, answer, ideas=IDEAS):
+def submit(conn, answer, ideas=IDEAS, source="private source", item_id=None):
     cid = store.add_card(conn, "What changes?", "Same interface, different implementation.",
-                         "private source", idea_units=ideas, explanation="private explanation")
+                         source, idea_units=ideas, explanation="private explanation", item_id=item_id)
     store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10),
                         origin="lesson")
     sid = session.start(conn)
@@ -109,9 +109,20 @@ def test_correction_on_the_first_open_poll(conn, fake, trial, monkeypatch, choic
 
 
 @pytest.mark.parametrize("problem", ["alternate", "hint", "malformed", "contradiction", "model",
-                                     "low", "inconsistent", "mixed", "review", "error"])
+                                     "low", "inconsistent", "mixed", "review", "error",
+                                     "no evidence", "possible hint", "duplicate", "oversize"])
 def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
-    if problem == "alternate":
+    if problem == "no evidence":
+        trial.result["answers"]["hint0"]["noul"] = 0
+    elif problem == "possible hint":
+        trial.result = reply("wrong", 0, 0)
+        trial.result["answers"]["hint0"]["noul"] = 1
+    elif problem in ("duplicate", "oversize"):
+        raw = trial.read()
+        bad = (raw.replace(b'"review":', b'"review":{"noul":1},"review":')
+               if problem == "duplicate" else raw.ljust(65536) + b"{}")
+        trial.read = lambda size: bad[:size]
+    elif problem == "alternate":
         trial.result = reply("wrong", 0, 0)
         trial.result["answers"]["alternate"]["noul"] = .8
     elif problem == "hint":
@@ -134,6 +145,17 @@ def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
     fb = session.poll_feedback(conn, submit(conn, "close"))
     assert len(trial.requests) == len(fake.prompts) == 1
     assert fb["final"] == "hard" and fb["probe"]["status"] == "open"
+
+
+@pytest.mark.parametrize("source", ["lesson 1: split", "A book", "linked", "duplicate ideas"])
+def test_ineligible_scheduled_reviews(conn, fake, trial, source):
+    conn.execute("INSERT INTO books VALUES (1,'book','A book','author','','straight','[]','')")
+    conn.execute("INSERT INTO lessons VALUES (1,'topic','','','ready',NULL)")
+    conn.execute("INSERT INTO items VALUES (1,1,1,'item','conceptual','done',NULL)")
+    ideas = ["A unit.", "a UNIT"] if source == "duplicate ideas" else IDEAS
+    aid = submit(conn, "right", ideas, source, 1 if source == "linked" else None)
+    assert session.poll_feedback(conn, aid)["final"] == "good"
+    assert not trial.requests
 
 
 @pytest.mark.parametrize("slow", ["connect", "getresponse"])

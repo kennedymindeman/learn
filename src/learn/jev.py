@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fsrs import Rating
 
-from learn import checks
+from learn import checks, grading
 
 CONFIG = Path.home() / ".config"
 MODEL = "jev-1.16.0"
@@ -121,6 +121,8 @@ def _proposal(questions, result, ideas):
     units = [scores[f"u{i}"] for i in range(len(ideas))]
     if confidence < .90 or scores["review"] > .15 or any(.1 < u < .9 for u in units):
         return None
+    if len(ideas) > 1 and not _consistent_hints(scores, units):
+        return None
     marks = [{"unit": idea, "present": score >= .9} for idea, score in zip(ideas, units)]
     grade = _decide(choice, confidence, scores, marks)
     if grade is None:
@@ -128,6 +130,14 @@ def _proposal(questions, result, ideas):
     rating, note = grade
     return {"model": MODEL, "prompt_version": "jev-v1", "proposed": rating,
             "reason": note, "idea_units": marks, "other_reading": None}
+
+
+def _consistent_hints(scores, units):
+    for i, unit in enumerate(units):
+        evidence = scores[f"hint{i}"]
+        if (unit >= .9 and evidence < .8) or (unit <= .1 and evidence > .2):
+            return False
+    return True
 
 
 def _decide(choice, confidence, scores, marks):
@@ -141,11 +151,17 @@ def _decide(choice, confidence, scores, marks):
                 and scores["contradiction"] >= .98):
             return Rating.Again, "Correction: " + "; ".join(missing)
     elif choice == "partial" and stated and missing and scores["alternate"] >= .60:
-        if scores["contradiction"] <= .10 and all(
-                scores[f"hint{i}"] <= .20 for i, m in enumerate(marks) if not m["present"]):
+        if scores["contradiction"] <= .10:
             right = "; ".join(stated).rstrip(". ")
             return Rating.Hard, "Right: " + right + ". Missing: " + "; ".join(missing)
     return None
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key in Jev response")
+    return obj
 
 
 def _ask(marker, request, deadline):
@@ -168,7 +184,10 @@ def _ask(marker, request, deadline):
         response = conn.getresponse()
         if response.status != 200:
             raise http.client.HTTPException("Jev request failed")
-        return json.loads(response.read(65536))
+        raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("oversized Jev response")
+        return json.loads(raw, object_pairs_hook=_unique)
     finally:
         conn.close()
 
@@ -188,6 +207,8 @@ def grade(card, given):
     ideas = json.loads(card["idea_units"])
     if (not isinstance(ideas, list) or not 1 <= len(ideas) <= checks.MAX_IDEA_UNITS
             or not all(isinstance(u, str) and u.strip() for u in ideas)):
+        return None
+    if len({grading._norm(u) for u in ideas} - {""}) != len(ideas):
         return None
     deadline = time.monotonic() + WAIT_SECONDS
     proposal = None

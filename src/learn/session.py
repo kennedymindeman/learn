@@ -785,11 +785,15 @@ def _trial_review(conn, card, att):
     if (card["kind"] != "free" or not card["fsrs_card"] or card["version"] != att["card_version"]
             or att["grade_tries"] != 1 or att["final"] is not None):
         return False
+    # A split card retains the source even when it loses its item or book link.
+    if card["item_id"] is not None or card["source"].startswith("lesson "):
+        return False
     return conn.execute(
         "SELECT 1 FROM steps s WHERE s.id = ? AND s.card_id = ? AND s.lesson_id IS NULL"
+        " AND NOT EXISTS (SELECT 1 FROM books WHERE title = ?)"
         " AND s.retry = 0 AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = s.card_id)"
         " AND NOT EXISTS (SELECT 1 FROM book_card_state WHERE card_id = s.card_id)",
-        (att["step_id"], card["id"])).fetchone() is not None
+        (att["step_id"], card["id"], card["source"])).fetchone() is not None
 
 
 def _grade_job(path, aid):
