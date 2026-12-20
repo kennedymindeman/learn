@@ -183,6 +183,7 @@ struct Feedback: Codable, Equatable {
     var answer: String?
     var reference: String?
     var explanation: String
+    var incomplete: Bool?
 
     /// The grader's well-formed marks.
     var marks: [IdeaUnit] { (ideaUnits ?? []).filter { !$0.unit.isEmpty } }
