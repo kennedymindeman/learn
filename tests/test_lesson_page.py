@@ -524,6 +524,7 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
             page.click("text=I don't know the answer")
             page.wait_for_selector("#help .told >> text=Why that's the answer")
             page.wait_for_selector(".grade strong:text('Incorrect')")
+            page.click("#tutor")
             page.click("#dgt")
             page.click("text=This is obvious to me")
             page.click("#help .told >> text=Add to reviews")
@@ -654,6 +655,8 @@ def test_keyboard_review(conn, fake, monkeypatch):
         assert "idea" not in page.inner_text(".grade")
         assert "ok" not in page.inner_text(".grade")
         assert page.locator(".grade button").count() == 1
+        assert "Ask tutor" in page.inner_text(".grade button")
+        assert page.locator("#correct, [data-grade]").count() == 0
         page.keyboard.press("Enter")
         page.wait_for_selector("#answer:focus")
         page.keyboard.type("wrong")
@@ -662,7 +665,29 @@ def test_keyboard_review(conn, fake, monkeypatch):
         assert page.inner_text(".grade strong") == "Incorrect"
         assert "missing the mechanism" in page.inner_text(".grade")
         page.keyboard.press("Alt+c")
-        assert page.inner_text(".grade strong") == "Correct"
+        assert page.inner_text(".grade strong") == "Incorrect"
+        assert page.locator("#correct, [data-grade], #dgt").count() == 0
+        page.keyboard.press("Alt+t")
+        page.wait_for_selector("#askq:focus", timeout=3000)
+        assert "Enter for next card" not in page.inner_text(".grade")
+        page.keyboard.type("Why?")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#next:focus")
+        assert not page.locator("#help .told").count()
+        page.keyboard.press("Alt+t")
+        page.keyboard.press("Shift+Enter")
+        assert page.input_value("#askq") == "Why?\n"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#help .told >> text=Here is why.")
+        assert page.inner_text(".grade strong") == "Incorrect"
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#next:focus")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        assert open_card(conn)["retry"]
+        page.keyboard.type("right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -670,11 +695,16 @@ def test_keyboard_review(conn, fake, monkeypatch):
     assert [
         tuple(r)
         for r in conn.execute("SELECT proposed,final FROM attempts ORDER BY id")
-    ] == [(Rating.Hard, Rating.Hard), (Rating.Again, Rating.Good)]
+    ] == [
+        (Rating.Hard, Rating.Hard),
+        (Rating.Again, Rating.Again),
+        (Rating.Hard, Rating.Hard),
+    ]
+    assert conn.execute("SELECT asked FROM confusions").fetchone()[0] == "Why?"
     second = json.loads(
-        conn.execute("SELECT client FROM attempts ORDER BY id DESC LIMIT 1").fetchone()[
-            0
-        ]
+        conn.execute(
+            "SELECT client FROM attempts ORDER BY id LIMIT 1 OFFSET 1"
+        ).fetchone()[0]
     )[0]
     assert (
         second["rendered_at"]
@@ -733,16 +763,15 @@ def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
         page.keyboard.press("Enter")
         page.wait_for_selector(".grade strong")
         assert page.inner_text(".grade strong") == (
-            "Correct" if reading else "Not quite"
+            "Correct" if reading else "Incorrect"
         )
         if not reading:
             assert page.inner_text(".grade").count("Missing: Y") == 1
             assert "not marked as stated" not in page.inner_text(".grade")
             page.click(".grade summary")
         assert (reading or "not marked as stated: Y") in page.inner_text(".grade")
-        assert ("Mark incorrect" if reading else "Mark correct") in page.inner_text(
-            "#correct"
-        )
+        assert "Ask tutor" in page.inner_text("#tutor")
+        assert page.locator("#correct, [data-grade]").count() == 0
         page.locator("#next").press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -772,8 +801,8 @@ def test_review_note_keeps_one_short_correction(
     def drive(page):
         page.fill("#answer", "wrong")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Not quite')")
-        assert page.inner_text(".grade > p").strip() == f"Not quite {visible}".strip()
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert page.inner_text(".grade > p").strip() == f"Incorrect {visible}".strip()
         page.click(".grade summary")
         assert note.strip() in page.inner_text(".grade")
         page.click("#next")
@@ -830,7 +859,7 @@ def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch
         page.keyboard.press("Enter")
         page.fill("#probeans", "right")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Not quite')")
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert "Missing: Y" in page.inner_text(".grade")
         assert fake.probe not in page.inner_text(".grade")
         page.keyboard.press("Enter")
@@ -840,8 +869,11 @@ def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch
 
 
 @pytest.mark.parametrize("button", ["next", "finish"])
-def test_undo_after_lost_grade_reply(one_review, conn, monkeypatch, button):
+def test_lost_timing_reply_never_changes_a_grade(one_review, conn, monkeypatch, button):
     def lose_reply(route):
+        body = route.request.post_data_json
+        assert body.get("grade") is None
+        assert body["client"]["graded_at"] >= body["client"]["revealed_at"]
         route.fetch()
         route.abort()
 
@@ -854,7 +886,7 @@ def test_undo_after_lost_grade_reply(one_review, conn, monkeypatch, button):
         with page.expect_response("**/attempts/*"):
             page.click("#" + button)
         expect(page.locator("#" + button)).to_be_enabled()
-        assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Again
+        assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
         page.keyboard.press("Alt+c")
         assert page.inner_text(".grade strong") == "Correct"
         page.click("#" + button)
@@ -1011,6 +1043,33 @@ def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
     )
 
 
+def test_tutor_retry_keeps_question_and_grade(one_review, monkeypatch):
+    def drive(page):
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.click("#tutor")
+        page.route("**/confusing", lambda route: route.abort(), times=1)
+        page.keyboard.type("Why?")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#retry")
+        expect(page.locator("#askq")).to_have_value("Why?")
+        page.click("#retry")
+        page.wait_for_selector("#help .told >> text=Here is why.")
+        expect(page.locator("#askq")).to_have_value("")
+        assert page.inner_text(".grade strong") == "Correct"
+        page.keyboard.press("Escape")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+
+
 def test_help_excludes_a_second_submission(one_review, monkeypatch):
     def drive(page):
         pending, answers = [], []
@@ -1025,7 +1084,14 @@ def test_help_excludes_a_second_submission(one_review, monkeypatch):
         pending[0].continue_()
         page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert not answers
+        page.unroute("**/attempts")
         page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Incorrect"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        page.keyboard.type("right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -1084,6 +1150,27 @@ def test_review_microphone(conn, fake, monkeypatch):
                 page.keyboard.type(" idea")
             page.keyboard.press("Enter")
             page.wait_for_selector(".grade strong:text-is('Correct')")
+            if not edit:
+                page.keyboard.press("Alt+t")
+                page.keyboard.press("Alt+m")
+                page.wait_for_selector("#mic[aria-pressed=true]")
+                page.wait_for_timeout(550)
+                with page.expect_request("**/transcribe") as request:
+                    page.keyboard.press("Alt+m")
+                assert "/steps/" not in request.value.url
+                expect(page.locator("#askq")).to_have_value("right")
+                assert page.evaluate("track.readyState") == "ended"
+                page.keyboard.press("Enter")
+                page.wait_for_selector("#help .told >> text=Here is why.")
+                page.wait_for_selector("#askq:focus")
+                page.keyboard.press("Alt+m")
+                page.wait_for_selector("#mic[aria-pressed=true]")
+                page.keyboard.press("Escape")
+                page.keyboard.type("Could you give an example?")
+                page.keyboard.press("Enter")
+                expect(page.locator("#help .told")).to_have_count(2)
+                page.keyboard.press("Escape")
+                page.wait_for_selector("#next:focus")
             page.keyboard.press("Enter")
         for action in ("cancel", "fail", "empty"):
             page.wait_for_selector("#answer:focus")
@@ -1125,6 +1212,9 @@ def test_review_microphone(conn, fake, monkeypatch):
     )
     assert "first_input_at" not in second
     assert len(interrupted) == 3
+    assert [
+        row[0] for row in conn.execute("SELECT asked FROM confusions ORDER BY id")
+    ] == ["right", "Could you give an example?"]
     for row in interrupted:
         client = json.loads(row["client"])[0]
         assert client["input_mode"] == "typed" and "first_input_at" not in client
@@ -1160,6 +1250,7 @@ def test_cancel_microphone_and_continue_after_failure(conn, fake, monkeypatch):
         page.keyboard.type("no idea")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Couldn't check this answer")
+        assert page.locator("#correct, #tutor").count() == 0
         assert page.locator("#next").is_enabled()
         page.keyboard.press("Enter")
         page.wait_for_selector("#answer:focus")
@@ -1203,15 +1294,16 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
         asked.append(card["id"])
         if len(asked) > 2:  # retries: answered right
             return False
-        if len(asked) == 1:  # graded Good, marked incorrect
+        if len(asked) == 1:  # asking the tutor does not change the grade
             page.fill("#answer", "the right answer: callers look it up on the module")
             page.click("#submit")
             page.wait_for_selector(".grade strong:text-is('Correct')")
-            page.click("#correct")
-            assert page.inner_text(".grade strong") == "Incorrect"
-            page.click("#correct")
+            page.click("#tutor")
+            page.fill("#askq", "Could you give an example?")
+            page.click("#ask")
+            page.wait_for_selector("#help .told >> text=Here is why.")
             assert page.inner_text(".grade strong") == "Correct"
-            page.click("#correct")
+            assert page.locator("#correct, [data-grade]").count() == 0
         else:  # "I don't know" is a miss, asked again later in the session
             page.click("#dgt")
             page.click("text=I don't know the answer")
@@ -1231,7 +1323,7 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
         for r in conn.execute("SELECT * FROM review_logs WHERE origin = 'review'")
     }
     assert logs == {
-        first: (Rating.Good, Rating.Again),
+        first: (Rating.Good, Rating.Good),
         second: (Rating.Again, Rating.Again),
     }
     assert (
@@ -1258,7 +1350,7 @@ def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
         page.keyboard.press("Enter")
         page.fill("#probeans", "a minute")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Not quite')")
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert page.inner_text("#q").count(unit) == 1
         assert reference in page.inner_text("#q")
         assert fake.probe not in page.inner_text("#q")
@@ -1273,9 +1365,10 @@ def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
         page.keyboard.press("Space")
         expect(page.locator(".grade .said")).not_to_be_visible()
         page.keyboard.press("Alt+c")
-        assert page.inner_text(".grade strong") == "Correct"
-        page.keyboard.press("Alt+c")
-        assert page.inner_text(".grade strong") == "Not quite"
+        assert page.inner_text(".grade strong") == "Incorrect"
+        page.keyboard.press("Alt+t")
+        page.wait_for_selector("#askq:focus")
+        page.keyboard.press("Escape")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -1321,7 +1414,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         page.wait_for_selector("text=One quick follow-up first")
         assert page.locator("#q").inner_text().count(fake.probe) == 1
         assert (
-            page.locator("#correct").count() == 0
+            page.locator("#correct, #tutor").count() == 0
             and page.locator("#next").is_disabled()
         )
         # The reference states the idea asked about: it waits until the follow-up is answered.
@@ -1341,7 +1434,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.route("**/probe", lose_the_reply)
             page.fill("#probeans", "hard")
             page.click("#probesend")
-            page.wait_for_selector(".grade strong:text-is('Not quite')")
+            page.wait_for_selector(".grade strong:text-is('Incorrect')")
             page.click(".grade summary")
             assert (
                 page.locator(".units li.miss").inner_text()
