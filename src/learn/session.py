@@ -1252,6 +1252,9 @@ def _grade_job(path, aid):
             g = _rate_recall(conn, card, att, g)
             proposed = g["proposed"] and int(g["proposed"])
             probe = grading.probe(card, att["answer"], g)
+            if probe:
+                # A later edit must not erase requirements the first grader skipped.
+                probe["required"] = json.loads(card["idea_units"])
             note = _review_note(conn, card, att, g, probe)
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade, and
@@ -1727,8 +1730,11 @@ def _attempt_ideas(conn, card, att):
         return marks, [], False
     # An explanation edit leaves the original requirements intact. If the
     # requirements changed, use only the ideas recorded with this attempt.
+    probe = json.loads(att["probe"] or "{}")
     units = json.loads(card["idea_units"])
-    if (
+    if "required" in probe:
+        units = probe["required"]
+    elif (
         card["version"] != att["card_version"]
         and conn.execute(
             "SELECT 1 FROM card_versions WHERE card_id = ? AND version > ?"

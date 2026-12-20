@@ -61,3 +61,27 @@ def test_follow_up_keeps_the_requirements_from_before_an_edit(conn, fake):
     session.drain()
     assert session.feedback(conn, aid)["final"] == "good"
     assert "new requirement" not in fake.prompts[-1]
+
+
+def test_edit_during_follow_up_preserves_an_unmarked_requirement(
+    conn, fake, monkeypatch
+):
+    def skip_last(prompt):
+        result, model = fake(prompt)
+        if "idea_units" in result:
+            result["idea_units"].pop()
+        return result, model
+
+    monkeypatch.setattr(llm, "ask", skip_last)
+    units = TREE_UNITS + ["how to change the grouping"]
+    sid, aid, cid = close_answer(conn, units)
+    store.edit_card(conn, cid, idea_units=units + ["new requirement"])
+    session.answer_probe(conn, aid, "right")
+    session.drain()
+    fb = session.feedback(conn, aid)
+    assert fb["final"] == "hard" and fb["incomplete"]
+    assert fb["idea_units"][-1] == {"unit": units[-1], "present": False}
+    assert units[-1] in fake.prompts[-1] and "new requirement" not in fake.prompts[-1]
+    assert (
+        session.next_step(conn, sid) is None and review_rating(conn, cid) == Rating.Hard
+    )
