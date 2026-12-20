@@ -967,8 +967,8 @@ def check_questions(items, context, existing_prompts, log, pages=None):
                             context=f"Context:\n{context}" if context else "",
                             question=json.dumps(q),
                         ),
-                        lambda r, n_cards=len(item["cards"]): (
-                            validate_question(r["question"], n_cards),
+                        lambda r, item=item: (
+                            validate_question(r["question"], len(item["cards"])),
                             r["question"],
                         )[1],
                     )
