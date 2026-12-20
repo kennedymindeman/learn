@@ -1,0 +1,49 @@
+name: PR formatting
+on: pull_request
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Check web files and documentation
+        run: >-
+          git diff --no-renames --diff-filter=AM --name-only -z --line-prefix=./ "$BASE...HEAD" --
+          '*.js' '*.mjs' '*.cjs' '*.jsx' '*.ts' '*.tsx' '*.html' '*.css' '*.scss' '*.json' '*.jsonc' '*.md' '*.yml' '*.yaml'
+          | xargs -0 -r npx --yes prettier@3.10.3 --check
+      - name: Check Python
+        run: >-
+          git diff --no-renames --diff-filter=AM --name-only -z --line-prefix=./ "$BASE...HEAD" --
+          '*.py' '*.pyi'
+          | xargs -0 -r uvx ruff@0.17.8 format --check --diff
+      - name: Check TOML
+        run: >-
+          git diff --no-renames --diff-filter=AM --name-only -z --line-prefix=./ "$BASE...HEAD" --
+          '*.toml'
+          | xargs -0 -r uvx taplo@0.9.3 format --check
+      - name: Check shell scripts
+        run: >-
+          git diff --no-renames --diff-filter=AM --name-only -z --line-prefix=./ "$BASE...HEAD" --
+          '*.sh' '*.bash'
+          | xargs -0 -r uvx --from shfmt-py==4.3.0 shfmt -d
+      - name: Check Swift
+        run: >-
+          git diff --no-renames --diff-filter=AM --name-only -z --line-prefix=./ "$BASE...HEAD" --
+          '*.swift'
+          | xargs -0 -r swift format format --in-place
+      - run: git diff --exit-code -- '*.swift'
