@@ -242,15 +242,17 @@ Build on that explanation: slower, step by step, one small idea per step, at mos
 {anchor} {guard}
 Reply with only a JSON object: {{"explanation": "..."}}"""
 
-CONFUSED_ASK = """Answer his question about a card. The learner, an experienced software engineer,
-said "I don't get this" about the card below and still asks: {question}
+CONFUSED_ASK = """Answer his question about a card. The learner still asks: {question}
 {context}
 
-Explanations of it he has seen:
+Earlier questions and explanations on this card:
 {seen}
 
+If he questions the grade, check his reasoning fairly. You can explain a mistake
+in the grading, but you cannot change the grade.
 Answer his question directly in the first sentence. Stop there if that answers it.
-Use at most 120 words. {guard}
+Use at most two short sentences unless he asks for more detail. Give only the
+examples he asks for. Skip study tips and follow-up questions. {guard}
 Reply with only a JSON object: {{"explanation": "..."}}"""
 
 UNITS_PROMPT = (
@@ -1426,6 +1428,19 @@ def _build(conn, lesson_id):
             )
 
 
+def _tutor_grade(conn, card, att):
+    """Use the same missing ideas as the review page. Hard alone can mean either result."""
+    from learn import session  # session imports this module
+
+    if att["final"] == Rating.Again:
+        return "failed"
+    if att["final"] == Rating.Hard:
+        _, incomplete = session._feedback_marks(conn, card, att)
+        if incomplete:
+            return "failed"
+    return "passed"
+
+
 def _confused_about(conn, step):
     """What "I don't get this" on a step is about: its mode, the attempt once graded, what
     the model needs to know, and the answer no reply may give away (before answering)."""
@@ -1486,12 +1501,14 @@ def _confused_about(conn, step):
     if att["final"] is None and not guess:
         raise LookupError("wait for the grade first")
     verdict = (
-        "a guess before reading, not graded"
-        if guess
-        else "failed"
-        if att["final"] == Rating.Again
-        else "passed"
+        "a guess before reading, not graded" if guess else _tutor_grade(conn, card, att)
     )
+    follow_up = ""
+    if att["probe_answer"] and att["probe_result"]:
+        follow_up = (
+            f"\nFollow-up: {json.loads(att['probe'])['question']}"
+            f"\nHis reply: {att['probe_answer']}"
+        )
     return (
         "feedback",
         att["id"],
@@ -1501,6 +1518,7 @@ def _confused_about(conn, step):
             f"Explanation he was shown: {card['explanation'] or '(none)'}\n"
             f"His answer: {att['answer']}\nGrade: {verdict}"
             + (f" ({att['reason']})" if att["reason"] else "")
+            + follow_up
         ),
     )
 
@@ -1660,10 +1678,13 @@ def confused(
         titles = {"deeper": "Step by step"}
     elif question:
         seen = [
-            s["text"]
+            f"Question: {s['title']}\nTutor: {s['text']}"
+            if s.get("kind") == "answer"
+            else s["text"]
             for (r,) in conn.execute(
-                "SELECT reply FROM confusions WHERE flag_id = ? AND reply IS NOT NULL ORDER BY id",
-                (flag,),
+                "SELECT reply FROM confusions WHERE flag_id = ? AND step_id = ?"
+                " AND reply IS NOT NULL ORDER BY id",
+                (flag, step_id),
             )
             for s in json.loads(r)
         ]
