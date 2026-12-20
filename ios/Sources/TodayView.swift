@@ -242,8 +242,8 @@ struct TodayView: View {
             HStack(spacing: 12) {
                 IconTile(symbol: "hand.raised", fg: .text1)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Answers to grade").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.text1)
-                    Text("The grader couldn't finish some answers. Grade them to bring their cards back.")
+                    Text("Cards to revisit").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.text1)
+                    Text("The grader couldn't check some answers. Continue to see those cards again.")
                         .font(.system(size: 13)).foregroundStyle(Color.text2).multilineTextAlignment(.leading)
                 }
                 Spacer()

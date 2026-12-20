@@ -7,6 +7,8 @@ final class FakeAPI: SessionAPI {
     var submits: [Result<Submitted, Error>] = []
     var feedbacks: [Int: Feedback] = [:]
     var grades: [Feedback] = []
+    var sentGrades: [String] = []
+    var lostGradeReply = false
     var lessons: [Int: LessonStatus] = [:]
     var ungraded: [Ungraded] = []
     var calls: [String] = []
@@ -49,6 +51,11 @@ final class FakeAPI: SessionAPI {
     }
     func grade(_ attempt: Int, _ grade: String, client: [String: Any]) async throws -> Feedback {
         calls.append("grade \(attempt)")
+        sentGrades.append(grade)
+        if lostGradeReply {
+            feedbacks[attempt] = grades.removeFirst()
+            throw URLError(.networkConnectionLost)
+        }
         return grades.removeFirst()
     }
     func editCard(_ id: Int, _ fields: [String: String]) async throws {}
@@ -425,6 +432,22 @@ final class SessionModelTests: XCTestCase {
         XCTAssertEqual(m.step?.stepId, 7)
     }
 
+    func testEarlierFailuresRetryUnlessAlreadyResolved() async {
+        for recovered in [false, true] {
+            let api = FakeAPI()
+            let m = model(api, on: question(step: 3, card: 5))
+            m.snap?.ungraded = [Ungraded(attemptId: 4, prompt: "Q", answer: "a", reference: "R", explanation: "E", note: nil)]
+            var fb = feedback(4, final: recovered ? "good" : nil)
+            fb.needsGrade = !recovered
+            fb.gradeStatus = recovered ? "done" : "failed"
+            api.feedbacks[4] = fb
+            api.grades = [feedback(4, final: "again")]
+            await m.gradeLater(4)
+            XCTAssertEqual(api.sentGrades, recovered ? [] : ["again"])
+            XCTAssertEqual(m.snap?.ungraded, [])
+        }
+    }
+
     func testASecondTapWhileBusyIsIgnored() async {
         let api = FakeAPI()
         let m = model(api, on: question(step: 3, card: 5), draft: "x")
@@ -432,6 +455,97 @@ final class SessionModelTests: XCTestCase {
         await m.submit("x")
         await m.next()
         XCTAssertEqual(api.calls, [])
+    }
+
+    func testCorrectionsRestoreTheOriginalRating() {
+        for grade in ["good", "easy", "hard", "again"] {
+            var fb = feedback(7, final: grade)
+            XCTAssertEqual(fb.correction, grade == "again" ? "good" : "again")
+            fb.final = fb.correction
+            XCTAssertEqual(fb.correction, grade)
+        }
+        var partial = feedback(7, final: "hard")
+        partial.ideaUnits = [IdeaUnit(unit: "Missing idea", present: false)]
+        XCTAssertTrue(partial.incomplete)
+        XCTAssertEqual(partial.correction, "good")
+        partial.final = "good"
+        XCTAssertFalse(partial.incomplete)
+        XCTAssertEqual(partial.correction, "hard")
+        XCTAssertNil(feedback(7, final: nil).correction)
+    }
+
+    func testFailedGradeContinuesWithoutARatingEvenIfTheReplyIsLost() async {
+        for failureBeforeNext in [true, false] {
+            let api = FakeAPI()
+            var failed = feedback(8, final: nil)
+            failed.gradeStatus = "failed"
+            failed.needsGrade = true
+            api.feedbacks[8] = failed
+            api.grades = [feedback(8, final: "again")]
+            api.nexts = [.success(question(step: 7, card: 6))]
+            let m = model(api, on: question(step: 3, card: 5))
+            m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
+            if failureBeforeNext {
+                m.snap?.feedback = failed
+                api.lostGradeReply = true
+            } else {
+                api.nexts.insert(.failure(APIError.needsGrade(8)), at: 0)
+            }
+            await m.next()
+            XCTAssertNil(m.error)
+            XCTAssertEqual(api.sentGrades, ["again"])
+            XCTAssertEqual(m.step?.stepId, 7)
+            XCTAssertEqual(m.snap?.gradesPending, [])
+        }
+    }
+
+    func testTypedRecallAndInterruptedRecall() async {
+        for interruption in ["none", "background", "help", "restored"] {
+            let api = FakeAPI()
+            api.nexts = [.success(question(step: 3, card: 5))]
+            api.submits = [submitted()]
+            let m = SessionModel(client: api, recorder: FakeRecorder())
+            await m.begin()
+            m.setDraft("answer")
+            switch interruption {
+            case "background": m.scene(.background); m.scene(.active)
+            case "help": m.snap?.tried = ["unclear"]
+            case "restored": await m.begin()
+            default: break
+            }
+            await m.submit("answer")
+            XCTAssertEqual(api.lastClient["first_input_at"] != nil, interruption == "none")
+            XCTAssertNotNil(api.lastClient["recall_end_at"])
+            XCTAssertEqual(api.lastClient["recall_end_at"] as? Double, api.lastClient["submitted_at"] as? Double)
+            await m.end()
+        }
+    }
+
+    func testMicrophoneTimingEndsBeforeTranscriptionUnlessEdited() async throws {
+        for edited in [false, true] {
+            let api = FakeAPI()
+            api.nexts = [.success(question(step: 3, card: 5))]
+            api.transcribes = [.success("spoken answer")]
+            api.submits = [submitted()]
+            let m = SessionModel(client: api, recorder: FakeRecorder())
+            await m.begin()
+            await m.toggleMic()
+            let recording = monotonic()
+            await m.toggleMic()
+            let transcribed = monotonic()
+            if edited { m.setDraft("spoken answer edited") }
+            await m.submit(m.snap!.draft)
+            let end = try XCTUnwrap(api.lastClient["recall_end_at"] as? Double)
+            if edited {
+                XCTAssertNil(api.lastClient["first_input_at"])
+                XCTAssertEqual(end, api.lastClient["submitted_at"] as? Double)
+            } else {
+                XCTAssertLessThanOrEqual(try XCTUnwrap(api.lastClient["first_input_at"] as? Double), recording)
+                XCTAssertGreaterThanOrEqual(end, recording)
+                XCTAssertLessThanOrEqual(end, transcribed)
+            }
+            await m.end()
+        }
     }
 
     /// The server counts a review once he moves on from a graded answer (not when the grade

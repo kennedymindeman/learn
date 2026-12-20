@@ -177,6 +177,7 @@ private struct BottomButton: View {
 
     var body: some View {
         Button(title, action: action)
+            .keyboardShortcut(.rightArrow, modifiers: .command)
             .buttonStyle(PrimaryButtonStyle())
             .disabled(disabled)
             .accessibilityIdentifier(id)
@@ -612,6 +613,7 @@ private struct QuestionView: View {
                     }
                     if let error = model.error, model.retryReason == nil { ErrorNote(text: error).padding(.top, 10) }
                     Button("Check answer") { Task { await model.submit(answer) } }
+                        .keyboardShortcut(.return, modifiers: .command)
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
                                   || model.mic != .idle)
@@ -761,6 +763,7 @@ private struct MicButton: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
+        .keyboardShortcut("m", modifiers: .option)
         .disabled(model.mic == .starting || model.mic == .transcribing || model.busy)
         .accessibilityIdentifier(model.mic == .idle ? "mic" : model.mic == .starting ? "micStarting"
                                  : model.mic == .recording ? "micStop" : "transcribing")
@@ -977,11 +980,12 @@ private struct FeedbackView: View {
 
     var feedback: Feedback? { snap?.feedback }
     var final: String? { feedback?.final }
-    var wrong: Bool { final == "again" }
-    var pending: Bool { final == nil }
+    var wrong: Bool { final == "again" || feedback?.incomplete == true }
+    var failed: Bool { feedback?.needsGrade == true && final == nil }
+    var pending: Bool { final == nil && !failed }
     /// "I don't know the answer" graded a pass by hand: "That's it" beside "I don't know"
     /// would read as a joke.
-    var regradedMiss: Bool { !wrong && !pending && snap?.answer == SessionModel.dontKnow && feedback?.proposed == "again" }
+    var regradedMiss: Bool { !wrong && final != nil && snap?.answer == SessionModel.dontKnow && feedback?.proposed == "again" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1023,24 +1027,23 @@ private struct FeedbackView: View {
             .scrollDismissesKeyboard(.interactively)
             .scrollIndicatorsFlash(onAppear: true)
             .sensoryFeedback(trigger: final) { old, new in
-                guard let new else { return nil }
+                guard new != nil else { return nil }
                 if old != nil { return .selection }  // he changed the grade
-                return new == "again" ? .error : .success
+                return wrong ? .error : .success
             }
             // Its slot is kept while the grade is on its way, so the grade arriving doesn't
             // shrink the scroll area and move what's in it.
             DontGetIt(model: model, snap: snap).padding(.top, 8)
                 .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
-            BottomButton(title: "Continue", id: "continue",
-                         disabled: model.busy || feedback?.needsGrade == true && final == nil) {
+            BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
                 Task { await model.next() }
             }
         }
     }
 
     var footnote: String? {
-        if feedback?.needsGrade == true, final == nil { return "The grader didn't finish this one. Pick a grade to move on." }
-        if wrong { return step.lessonBar != nil ? "You'll see this one again before the lesson ends." : "You'll see this one again in a few cards." }
+        if failed { return "The grader didn't finish. Continue to see this card again." }
+        if final == "again" { return step.lessonBar != nil ? "You'll see this one again before the lesson ends." : "You'll see this one again in a few cards." }
         if pending { return "Your grade arrives in a moment. You can move on now; it applies when it lands." }
         return nil
     }
@@ -1048,7 +1051,10 @@ private struct FeedbackView: View {
     @ViewBuilder var verdict: some View {
         HStack(spacing: 10) {
             ZStack {
-                if pending {
+                if failed {
+                    Image(systemName: "arrow.clockwise").frame(width: 32, height: 32)
+                        .background(Color.s2, in: Circle())
+                } else if pending {
                     ProgressView().tint(.text2).frame(width: 32, height: 32)
                         .background(Color.s2, in: Circle())
                 } else {
@@ -1061,21 +1067,21 @@ private struct FeedbackView: View {
             }
             .frame(width: 32, height: 32)
             // One label that swaps at once: two words fading over each other read as garble.
-            Text(pending ? (feedback?.needsGrade == true ? "Grade it yourself" : "Checking your answer")
+            Text(failed ? "Couldn't check this answer" : pending ? "Checking your answer"
                  : wrong ? "Not quite" : regradedMiss ? "Graded as known" : "That's it")
                 .contentTransition(.identity)
         }
         .font(.system(size: 20, weight: .bold))
-        .foregroundStyle(pending || regradedMiss ? Color.text2 : wrong ? .coral : .sage)
+        .foregroundStyle(pending || failed || regradedMiss ? Color.text2 : wrong ? .coral : .sage)
         .accessibilityIdentifier("verdict")
     }
 
     var mine: some View {
         AnswerBox(label: "Your answer", text: snap?.answer ?? "",
-                  fill: pending ? .s1 : wrong ? .coralBg : .sageBg,
-                  stroke: pending ? .line : wrong ? .coralLine : .sageLine,
-                  labelColor: pending ? .text2 : wrong ? .coral : .sage,
-                  units: feedback?.marks ?? [])
+                  fill: final == nil ? .s1 : wrong ? .coralBg : .sageBg,
+                  stroke: final == nil ? .line : wrong ? .coralLine : .sageLine,
+                  labelColor: final == nil ? .text2 : wrong ? .coral : .sage,
+                  units: wrong ? feedback?.marks ?? [] : [])
     }
 
     /// Wrong pick coral, right answer sage, the rest faded.
@@ -1133,51 +1139,29 @@ private struct AnswerBox: View {
     }
 }
 
-/// Again / Hard / Good / Easy. The proposed grade applies by itself; one tap overrides it.
+/// Leave the automatic rating alone unless the learner explicitly corrects it.
 struct GradeControl: View {
     var feedback: Feedback?
-    /// No grade will arrive: he picks one.
-    var manual = false
     var pick: (String) -> Void
-    static let grades = ["again", "hard", "good", "easy"]
 
     var body: some View {
-        let final = feedback?.final
+        let correction = feedback?.correction
+        let changed = feedback?.proposed != feedback?.final && feedback?.final != nil
         HStack {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Grade").font(.system(size: 13)).foregroundStyle(Color.text3)
-                Text(caption).font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text1)
-                    .contentTransition(.identity)  // one step, like the verdict: two words fading over each other read as garble
-                    .accessibilityIdentifier("gradeCaption")
-            }
+            Text(changed ? "You changed it" : correction == nil ? "Waiting" : feedback?.needsGrade == true ? "Knew it?" : "Wrong result?")
+                .font(.system(size: 14)).foregroundStyle(Color.text2)
+                .contentTransition(.identity)
+                .accessibilityIdentifier("gradeCaption")
             Spacer()
-            HStack(spacing: 2) {
-                ForEach(Self.grades, id: \.self) { g in
-                    let on = g == final
-                    Button { pick(g) } label: {
-                        Text(g.capitalized).font(.system(size: 14, weight: .semibold))
-                            .frame(minWidth: 54, minHeight: 44)
-                            .foregroundStyle(on ? (g == "again" ? Color.coral : .sage) : .text2)
-                            .background(on ? (g == "again" ? Color.coralBg : .sageBg) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(on ? (g == "again" ? Color.coralLine : .sageLine) : .clear))
-                    }
-                    .accessibilityIdentifier("grade.\(g)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
+            Button(changed ? "Undo" : correction == nil ? "Change result" : correction == "good" ? "Mark correct" : "Mark incorrect") {
+                if let correction { pick(correction) }
             }
-            .padding(3)
-            .background(Color.s2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .buttonStyle(QuietButtonStyle(color: .text2))
+            .keyboardShortcut("k", modifiers: [.command, .shift])
+            .disabled(correction == nil)
+            .accessibilityIdentifier("correctVerdict")
         }
-        .padding(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 6))
-        .card()
-    }
-
-    var caption: String {
-        guard let fb = feedback, fb.final != nil else { return manual || feedback?.needsGrade == true ? "Pick one" : "Waiting" }
-        if fb.proposed != nil, fb.final != fb.proposed { return "You changed it" }
-        return "Tap to change"
+        .padding(.horizontal, 4)
     }
 }
 
@@ -1340,8 +1324,7 @@ private struct DoneView: View {
     }
 }
 
-/// An answer the grader gave up on after he moved on. Its card stays out of reviews
-/// until he grades it here.
+/// An earlier failed attempt. Continue queues it for another review.
 private struct UngradedView: View {
     @ObservedObject var model: SessionModel
     var item: Ungraded
@@ -1353,10 +1336,10 @@ private struct UngradedView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "hand.raised").font(.system(size: 14, weight: .bold))
                             .frame(width: 32, height: 32).background(Color.s2, in: Circle())
-                        Text("Grade it yourself")
+                        Text("Couldn't check this answer")
                     }
                     .font(.system(size: 20, weight: .bold)).foregroundStyle(Color.text2)
-                    Text("The grader couldn't finish this earlier answer. It comes back to your reviews once you grade it.")
+                    Text("The grader couldn't finish this earlier answer. Continue to see the card again.")
                         .font(.system(size: 13)).foregroundStyle(Color.text3)
                     Text(RichText.inline(item.prompt)).font(.system(size: 15)).foregroundStyle(Color.text2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1369,11 +1352,17 @@ private struct UngradedView: View {
                         }
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
                     }
-                    GradeControl(feedback: nil, manual: true) { g in Task { await model.gradeLater(item.attemptId, g) } }
+                    Button("Mark correct") { Task { await model.gradeLater(item.attemptId, "good") } }
+                        .buttonStyle(QuietButtonStyle(color: .text2))
+                        .keyboardShortcut("k", modifiers: [.command, .shift])
+                        .accessibilityIdentifier("correctVerdict")
                         .disabled(model.busy)
                     if let error = model.error { ErrorNote(text: error) }
                 }
                 .padding(.horizontal, 16).padding(.top, 10)
+            }
+            BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+                Task { await model.gradeLater(item.attemptId) }
             }
         }
     }

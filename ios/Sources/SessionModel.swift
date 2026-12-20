@@ -2,6 +2,17 @@ import Foundation
 import OSLog
 import SwiftUI
 
+extension Feedback {
+    var incomplete: Bool { final == "hard" && marks.contains { !$0.present } }
+
+    /// A single reversible correction. Restore the original rating, even on an easy pass.
+    var correction: String? {
+        if let proposed, let final, final != proposed { return proposed }
+        if needsGrade || final == "again" || incomplete { return "good" }
+        return final == nil ? nil : "again"
+    }
+}
+
 /// Everything on screen in a session, saved after every change so a relaunch lands
 /// back on the same card with the same draft or feedback.
 struct Snapshot: Codable, Equatable {
@@ -11,7 +22,7 @@ struct Snapshot: Codable, Equatable {
     var draft = ""
     /// Unsent drafts by card id: a card served again gets its draft back.
     var drafts: [Int: String] = [:]
-    /// Answers waiting for his grade, shown before the next card.
+    /// Earlier grading failures, shown before the next card.
     var ungraded: [Ungraded] = []
     /// Attempts he moved on from before their grade arrived: an Again queues a retry.
     var gradesPending: [Int] = []
@@ -89,6 +100,8 @@ final class SessionModel: ObservableObject {
     @Published private var failed: (step: Int, reason: String)?
     var client: any SessionAPI
     private var timing: [String: Any] = [:]
+    private var interrupted = false
+    private var recordingEndedAt: Double?
     private var events: [[String: Any]] = []
     private var polling: Int?
     private var overrides = 0  // a poll reply sent before the latest override is stale
@@ -142,6 +155,7 @@ final class SessionModel: ObservableObject {
         if let s = snap, s.step != nil {
             if let aid = s.submitted?.attemptId { poll(aid) }
             markRendered()
+            interrupted = true  // restored card, original reading time unknown
         } else if snap != nil {
             // Started, but its first card never arrived (offline, a relaunch): ask the same
             // session again, so a break stays that section's break.
@@ -166,17 +180,18 @@ final class SessionModel: ObservableObject {
         await loadUngraded()
     }
 
-    /// Answers the grader gave up on after he moved on; their cards stay out of the queue
-    /// until he grades them. The one on screen is graded there instead.
+    /// Earlier failed attempts. The current card already handles its own failure.
     func loadUngraded() async {
         guard let list = try? await client.needsGrade() else { return }
         let here = snap?.submitted?.attemptId
         update { $0.ungraded = list.filter { $0.attemptId != here } }
     }
 
-    func gradeLater(_ attempt: Int, _ grade: String) async {
+    func gradeLater(_ attempt: Int, _ grade: String? = nil) async {
+        guard !busy else { return }
         await run {
-            _ = try await self.client.grade(attempt, grade, client: [:])
+            if let grade { _ = try await self.saveGrade(attempt, grade) }
+            else { _ = try await self.resolveFailure(attempt) }
             self.update { $0.ungraded.removeAll { $0.attemptId == attempt } }
             await Reminder.check(self.client)
             if self.done { try await self.advance() }  // an Again queued a retry
@@ -217,8 +232,12 @@ final class SessionModel: ObservableObject {
         await loadUngraded()  // a re-grade begun at session start may have failed since
     }
 
-    private func advance() async throws {
+    private func advance(retryFailure: Bool = true) async throws {
         guard let sid = snap?.sessionId else { return }
+        if let fb = snap?.feedback, fb.needsGrade, fb.final == nil, snap?.submitted?.attemptId == fb.attemptId {
+            let saved = try await resolveFailure(fb.attemptId)
+            update { $0.feedback = saved }
+        }
         do {
             let step = try await client.next(sid)
             polling = nil
@@ -246,9 +265,13 @@ final class SessionModel: ObservableObject {
             }
             markRendered()
         } catch APIError.needsGrade(let aid) {
-            let fb = try await client.feedback(aid)
+            // A pending grade failed as Continue was pressed. Resolve it once.
+            guard retryFailure, snap?.submitted?.attemptId == aid else {
+                throw APIError.status(409, "Couldn't save this answer. Try Continue again.")
+            }
+            let fb = try await resolveFailure(aid)
             update { $0.feedback = fb }
-            throw APIError.needsGrade(aid)
+            try await advance(retryFailure: false)
         } catch APIError.status(404, let text) {
             try await lost(sid, APIError.status(404, text))
         }
@@ -267,6 +290,7 @@ final class SessionModel: ObservableObject {
 
     func setDraft(_ text: String) {
         micNote = nil
+        if mic != .idle || recordingEndedAt != nil { interrupted = true }
         if timing["first_input_at"] == nil, !text.isEmpty { timing["first_input_at"] = monotonic() }
         if let old = snap?.draft, text.count < old.count { timing["edits", default: 0] = (timing["edits"] as? Int ?? 0) + 1 }
         update {
@@ -279,13 +303,19 @@ final class SessionModel: ObservableObject {
     }
 
     func submit(_ answer: String) async {
-        guard !busy, let s = snap, let stepId = s.step?.stepId else { return }
+        guard !busy, mic == .idle, let s = snap, s.submitted == nil, let stepId = s.step?.stepId else { return }
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         var client = timing
-        client["submitted_at"] = monotonic()
+        let submittedAt = monotonic()
+        client["submitted_at"] = submittedAt
         client["device"] = deviceModel
         let heard = s.step?.cardId.flatMap { s.spoken?[$0] }
+        client["recall_end_at"] = recordingEndedAt ?? submittedAt
+        if interrupted || !events.isEmpty || s.tried != nil || s.reworded != nil || s.retellings != nil {
+            client["first_input_at"] = nil
+            client["recall_end_at"] = submittedAt
+        }
         client["input_mode"] = s.step?.type == "mc" ? "tap" : heard.map { Self.stillSpoken(text, $0) } == true ? "whisper" : "keyboard"
         client["events"] = events
         await run {
@@ -344,22 +374,39 @@ final class SessionModel: ObservableObject {
     }
 
     func override(_ grade: String) async {
-        guard let aid = snap?.submitted?.attemptId else { return }
+        guard !busy, let aid = snap?.submitted?.attemptId else { return }
         await run {
-            // Continue and the grade buttons are disabled while this is in flight, so the
-            // answer is for the card still on screen.
-            self.overrides += 1
-            let fb = try await self.client.grade(aid, grade, client: ["graded_at": monotonic()])
+            let fb = try await self.saveGrade(aid, grade)
             // The help already on the card (why, a card offered, slower takes) stays: it is
             // about the question, not the grade.
             self.update { $0.feedback = fb }  // not animated: run() sets busy right after
         }
     }
 
+    private func saveGrade(_ aid: Int, _ grade: String) async throws -> Feedback {
+        let current = snap?.submitted?.attemptId == aid
+        if current { overrides += 1 }
+        do {
+            return try await client.grade(aid, grade, client: current ? ["graded_at": monotonic()] : [:])
+        } catch {
+            // The server may have applied the correction before the reply was lost.
+            guard let saved = try? await client.feedback(aid), saved.final == grade else { throw error }
+            return saved
+        }
+    }
+
+    /// A saved failure can already have been resolved by the server or another device.
+    private func resolveFailure(_ aid: Int) async throws -> Feedback {
+        let latest = try await client.feedback(aid)
+        guard latest.needsGrade, latest.final == nil else { return latest }
+        return try await saveGrade(aid, "again")
+    }
+
     // MARK: - Speaking an answer
 
     /// Tap to start recording, tap again to stop and send it to Whisper.
     func toggleMic() async {
+        guard !busy, snap?.submitted == nil else { return }
         micNote = nil
         switch mic {
         case .idle:
@@ -372,13 +419,21 @@ final class SessionModel: ObservableObject {
                     _ = recorder.stop()
                     return
                 }
+                if timing["first_input_at"] == nil { timing["first_input_at"] = monotonic() }
+                else { interrupted = true }
                 mic = .recording
             } catch {
                 if mic == .starting { mic = .idle }
                 self.error = error.localizedDescription
             }
         case .recording:
+            let stopped = monotonic()
+            let recordedStep = step?.stepId
             await transcribe(recorder.stop())
+            if recordedStep == step?.stepId {
+                if error == nil, micNote == nil, snap?.draft.isEmpty == false { recordingEndedAt = stopped }
+                else { interrupted = true }
+            }
         case .starting, .transcribing:
             break
         }
@@ -497,6 +552,7 @@ final class SessionModel: ObservableObject {
     private func confusing(_ key: String, _ body: [String: String],
                            apply: @escaping (inout Snapshot, (sections: [Retelling], submitted: Submitted?, feedback: Feedback?)) -> Void) async -> Bool {
         guard explaining == nil, let stepId = step?.stepId else { return false }
+        interrupted = true
         pending = (stepId, key)
         error = nil
         defer { if pending?.step == stepId { pending = nil } }
@@ -567,6 +623,8 @@ final class SessionModel: ObservableObject {
 
     private func markRendered() {
         timing = ["rendered_at": monotonic()]
+        recordingEndedAt = nil
+        interrupted = snap?.draft.isEmpty == false || snap?.step?.retry == true
         events = []
     }
 

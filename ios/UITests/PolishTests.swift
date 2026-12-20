@@ -92,7 +92,7 @@ final class PolishTests: XCTestCase {
         let deadline = Date().addingTimeInterval(180)
         while Date() < deadline {
             if text("earlier answer").exists {  // a grade that failed earlier: grade it to go on
-                el("grade.good").tap()
+                el("correctVerdict").tap()
                 continue
             }
             guard el("checkAnswer").waitForExistence(timeout: 2) else { continue }
@@ -362,7 +362,7 @@ final class PolishTests: XCTestCase {
         // down. Read from the Grade buttons: a plain container's accessibility frame skips
         // straight to where it ends, a button's follows it. One query a round, until it has
         // moved and for a while after.
-        let grade = el("grade.again")
+        let grade = el("correctVerdict")
         let before = grade.frame.minY
         var latest = before
         let graded = trace(0.8, { latest = grade.frame.minY; return latest }, until: { abs(latest - before) > 1 }) {}
@@ -414,7 +414,7 @@ final class PolishTests: XCTestCase {
         }
         XCTAssertNotNil(settledAt, "the grade never arrived")
         XCTAssertEqual(doubled, [], "a status line showed two strings at once")
-        XCTAssertEqual(captions.firstMatch.label, "Tap to change")
+        XCTAssertEqual(captions.firstMatch.label, "Wrong result?")
         let leftover = app.staticTexts.matching(NSPredicate(format: "label == 'Checking your answer' OR label == 'Waiting'"))
         XCTAssertEqual(leftover.count, 0)
         var seen = 0
@@ -439,7 +439,7 @@ final class PolishTests: XCTestCase {
         let deadline = Date().addingTimeInterval(240)
         while !(reworded && contrast && book), Date() < deadline {
             if text("earlier answer").exists {  // a grade that failed earlier: grade it to go on
-                el("grade.good").tap()
+                el("correctVerdict").tap()
                 continue
             }
             guard el("checkAnswer").waitForExistence(timeout: 2) else {
@@ -548,7 +548,7 @@ final class PolishTests: XCTestCase {
         XCTAssertTrue(el("reference").exists)
         wait(el("offeredCard"))
         shot("\(tag)07-dont-know-miss")
-        el("grade.good").tap()
+        el("correctVerdict").tap()
         wait(text("Graded as known"))
         XCTAssertFalse(text("That's it").exists)
         XCTAssertTrue(el("offeredCard").exists)  // the help stays through the regrade

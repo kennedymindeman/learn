@@ -215,8 +215,9 @@ final class FlowTests: XCTestCase {
         shot("67-today-answers-to-grade")
         el("gradeAnswers").tap()
         wait(text("earlier answer"))
-        shot("68-grade-it-yourself")
-        el("grade.good").tap()
+        shot("68-review-again")
+        XCTAssertTrue(el("continue").isEnabled)
+        el("correctVerdict").tap()
         wait(el("done"))
         shot("69-after-grading")
         el("backToToday").tap()
@@ -702,7 +703,7 @@ final class FlowTests: XCTestCase {
         }
         wait(el("continue"))
         XCTAssertTrue(el("guessRight").exists)
-        XCTAssertFalse(el("grade.good").exists)  // not scored: no grade
+        XCTAssertFalse(el("correctVerdict").exists)  // not scored: no grade
         shot(first ? "71-guess-tapped-wrong" : "74-guess-tapped-right")
         if first {
             relaunch()
@@ -837,9 +838,17 @@ final class FlowTests: XCTestCase {
             shot("14-review-free-pending")
             wait(text("That's it"))
             shot("15-review-free-graded")
-            el("grade.hard").tap()
+            for grade in ["again", "hard", "good", "easy"] {
+                XCTAssertFalse(el("grade.\(grade)").exists)
+            }
+            XCTAssertTrue(el("continue").isEnabled)
+            XCTAssertEqual(el("correctVerdict").label, "Mark incorrect")
+            el("correctVerdict").tap()
             wait(text("You changed it"))
+            wait(text("Not quite"))
             shot("16-review-free-overridden")
+            el("correctVerdict").tap()
+            wait(text("That's it"))
             el("continue").tap()
         case ("Your test does", true):
             shot("30-question-empty")
@@ -911,8 +920,9 @@ final class FlowTests: XCTestCase {
             check()
             wait(text("didn't finish"))
             shot("50-needs-grade")
-            el("grade.good").tap()
-            wait(text("Tap to change"))
+            XCTAssertTrue(el("continue").isEnabled)
+            el("correctVerdict").tap()
+            wait(text("You changed it"))
             shot("51-needs-grade-picked")
             el("continue").tap()
         case ("Why prefer", true):
