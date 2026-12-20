@@ -251,7 +251,8 @@ Earlier questions and explanations on this card:
 If he questions the grade, check his reasoning fairly. You can explain a mistake
 in the grading, but you cannot change the grade.
 Answer his question directly in the first sentence. Stop there if that answers it.
-Use at most 120 words. {guard}
+Use at most two short sentences unless he asks for more detail. Give only the
+examples he asks for. Skip study tips and follow-up questions. {guard}
 Reply with only a JSON object: {{"explanation": "..."}}"""
 
 UNITS_PROMPT = (

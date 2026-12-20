@@ -56,6 +56,7 @@ def test_tutor_sees_the_follow_up_and_previous_exchange(http, conn, fake):
     assert status == 200
     assert fake.probe in fake.prompts[-1] and "I guessed Y" in fake.prompts[-1]
     assert "Grade: failed" in fake.prompts[-1]
+    assert "at most two short sentences" in fake.prompts[-1]
     assert http("POST", path, {"question": "Can you give an example?"})[0] == 200
     prompt = fake.prompts[-1]
     assert prompt.index(question) < prompt.index(reply["sections"][0]["text"])
