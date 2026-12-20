@@ -853,6 +853,34 @@ def test_finish_stays_disabled_when_grade_arrives(one_review, monkeypatch):
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
 
+def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
+    def drive(page):
+        page.click("#dgt")
+        page.click("text=The question is unclear")
+        page.wait_for_selector("#help .told >> text=Asked another way")
+        page.route("**/attempts", lambda route: route.abort(), times=2)
+        page.route("**/helped", lambda route: route.abort(), times=1)
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#resend")
+        page.click("text=This helped")
+        page.wait_for_selector("#note:text('Failed to fetch')", timeout=3000)
+        assert page.is_visible("#resend")
+        page.focus("#resend")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+
+
 def test_help_excludes_a_second_submission(one_review, monkeypatch):
     def drive(page):
         pending, answers = [], []

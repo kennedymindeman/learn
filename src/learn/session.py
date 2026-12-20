@@ -1568,18 +1568,29 @@ def _set_grade(conn, aid, grade, client):
     return {"rescheduled": rescheduled} if rescheduled is not None else {}
 
 
-def _feedback_marks(card, att):
+def _feedback_marks(conn, card, att):
     """Include required ideas the grader skipped, without changing the stored marks."""
     marks = json.loads(att["idea_units"] or "null")
     if (
         att["proposed"] != Rating.Hard
         or att["other_reading"]
         or card["kind"] != "free"
-        or card["version"] != att["card_version"]
         or marks is None
     ):
         return marks, False
-    required = grading._required(json.loads(card["idea_units"]), marks)
+    # An explanation edit leaves the original requirements intact. If the
+    # requirements changed, use only the ideas recorded with this attempt.
+    units = json.loads(card["idea_units"])
+    if (
+        card["version"] != att["card_version"]
+        and conn.execute(
+            "SELECT 1 FROM card_versions WHERE card_id = ? AND version > ?"
+            " AND json_type(content, '$.idea_units') IS NOT NULL LIMIT 1",
+            (att["card_id"], att["card_version"]),
+        ).fetchone()
+    ):
+        units = []
+    required = grading._required(units, marks)
     missing = grading._unmarked(required, marks)
     named = {grading._norm(m["unit"]) for m in marks}
     for unit in missing:
@@ -1604,7 +1615,7 @@ def _view(conn, att) -> dict:
             "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)
         ).fetchone()
     )
-    marks, incomplete = _feedback_marks(card, att)
+    marks, incomplete = _feedback_marks(conn, card, att)
     name = lambda r: r is not None and Rating(r).name.lower() or None
     return {
         "attempt_id": att["id"],

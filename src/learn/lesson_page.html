@@ -506,6 +506,7 @@
         color: var(--accent);
         font-size: 0.95rem;
       }
+      #retryAnswer:empty,
       #note:empty {
         display: none;
       }
@@ -526,6 +527,7 @@
       </div>
       <div class="right">
         <p id="note" role="status"></p>
+        <p id="retryAnswer" role="status"></p>
         <div class="card" id="card" aria-live="polite"></div>
         <nav class="steps">
           <button class="go" id="back">Back</button>
@@ -1566,11 +1568,12 @@
         }
       }
       function retryRequest(message) {
-        $("note").innerHTML =
+        $("retryAnswer").innerHTML =
           `${esc(message)} <button class="act" id="resend">Try again</button>`;
+        $("resend").focus();
         return new Promise((resolve) => {
           $("resend").onclick = () => {
-            $("note").textContent = "";
+            $("retryAnswer").textContent = "";
             resolve();
           };
         });

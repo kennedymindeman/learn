@@ -34,4 +34,6 @@ def test_feedback_identifies_omitted_and_renamed_ideas(
     if incomplete:
         assert "Y" in feedback["note"]
         assert {"unit": "Y", "present": False} in feedback["idea_units"]
+    store.edit_card(conn, cid, explanation="An updated explanation.")
+    assert session.feedback(conn, aid)["incomplete"] is incomplete
     assert session.set_grade(conn, aid, "good")["final"] == "good"
