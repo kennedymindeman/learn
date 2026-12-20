@@ -501,21 +501,52 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(api.calls, [])
   }
 
-  func testCorrectionsRestoreTheOriginalRating() {
+  func testServerReportsMissingIdeasEvenWhenAllReturnedMarksArePositive() throws {
+    let wire = """
+      {"attempt_id":7,"grade_status":"done","proposed":"hard","final":"hard",
+       "needs_grade":false,"applied":false,"incomplete":true,"explanation":"",
+       "idea_units":[{"unit":"X","present":true}]}
+      """
+    var fb = try APIClient.decoder.decode(Feedback.self, from: Data(wire.utf8))
+    XCTAssertTrue(fb.isIncomplete)
+    XCTAssertEqual(fb.verdict, "Incorrect")
+    fb.incomplete = false
+    fb.ideaUnits = [IdeaUnit(unit: "Missing under one reading", present: false)]
+    XCTAssertEqual(fb.verdict, "Correct")
+  }
+
+  func testAskTutorFromFeedbackKeepsAnswerAndGrade() async {
+    let api = FakeAPI()
+    let m = model(api, on: question(step: 3, card: 5))
+    let original = feedback(7, final: "again")
+    m.snap?.submitted = Submitted(attemptId: 7, reference: "R", explanation: "E")
+    m.snap?.feedback = original
+    api.nexts = [.success(question(step: 4, card: 6))]
+    api.beforeConfusingReply = { [weak m] in await m?.next() }
+    api.confusings = [
+      [way("Y was missing.", "answer", 4, 0)], [way("For example.", "answer", 5, 0)],
+    ]
+    let first = await m.ask("What did I miss?")
+    let second = await m.ask("Show me an example.")
+    XCTAssertTrue(first && second)
+    XCTAssertEqual(m.step?.stepId, 3)
+    XCTAssertEqual(m.snap?.submitted?.attemptId, 7)
+    XCTAssertEqual(m.snap?.feedback, original)
+    XCTAssertEqual(m.snap?.asked?.map(\.text), ["Y was missing.", "For example."])
+    XCTAssertEqual(api.calls, ["confusing 3 What did I miss?", "confusing 3 Show me an example."])
+    XCTAssertTrue(api.sentGrades.isEmpty)
+  }
+
+  func testOnlyTwoVerdictsAcrossAllRatings() {
     for grade in ["good", "easy", "hard", "again"] {
-      var fb = feedback(7, final: grade)
-      XCTAssertEqual(fb.correction, grade == "again" ? "good" : "again")
-      fb.final = fb.correction
-      XCTAssertEqual(fb.correction, grade)
+      let fb = feedback(7, final: grade)
+      XCTAssertEqual(fb.verdict, grade == "again" ? "Incorrect" : "Correct")
     }
     var partial = feedback(7, final: "hard")
     partial.ideaUnits = [IdeaUnit(unit: "Missing idea", present: false)]
-    XCTAssertTrue(partial.incomplete)
-    XCTAssertEqual(partial.correction, "good")
+    XCTAssertEqual(partial.verdict, "Incorrect")
     partial.final = "good"
-    XCTAssertFalse(partial.incomplete)
-    XCTAssertEqual(partial.correction, "hard")
-    XCTAssertNil(feedback(7, final: nil).correction)
+    XCTAssertEqual(partial.verdict, "Correct")
   }
 
   func testMissingMarksAndAlternateReadings() {
@@ -523,30 +554,24 @@ final class SessionModelTests: XCTestCase {
     fb.ideaUnits = [IdeaUnit(unit: "X", present: true)]
     for note in ["1 of 2 ideas; not marked as stated: Y.", "1 of 2 ideas. Missing Y."] {
       fb.note = note
-      XCTAssertTrue(fb.incomplete)
-      XCTAssertEqual(fb.correction, "good")
+      XCTAssertEqual(fb.verdict, "Incorrect")
     }
     fb.note = "2 of 2 ideas. Accurate, but uncertain."
-    XCTAssertFalse(fb.incomplete)
+    XCTAssertEqual(fb.verdict, "Correct")
     fb.ideaUnits?.append(IdeaUnit(unit: "Y", present: false))
     for prefix in ["", "1 of 2 ideas. "] {
       fb.note = prefix + "Right under another reading: X is enough."
-      XCTAssertFalse(fb.incomplete)
-      XCTAssertEqual(fb.correction, "again")
+      XCTAssertEqual(fb.verdict, "Correct")
     }
   }
 
-  func testUndoAfterAFailedGradeRestoresMarkCorrect() {
+  func testWaitingAndFailedGradesHaveNoVerdict() {
     var fb = feedback(8, final: nil)
+    fb.gradeStatus = "pending"
+    XCTAssertNil(fb.verdict)
     fb.gradeStatus = "failed"
     fb.needsGrade = true
-    fb.final = fb.correction
-    fb.needsGrade = false
-    XCTAssertTrue(fb.corrected)
-    XCTAssertEqual(fb.correction, "again")
-    fb.final = fb.correction
-    XCTAssertFalse(fb.corrected)
-    XCTAssertEqual(fb.correction, "good")
+    XCTAssertNil(fb.verdict)
   }
 
   func testLostCorrectionShowsTheRecoveredGradeEvenIfItDiffers() async {

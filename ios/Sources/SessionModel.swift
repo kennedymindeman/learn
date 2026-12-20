@@ -3,8 +3,9 @@ import OSLog
 import SwiftUI
 
 extension Feedback {
-  var incomplete: Bool {
+  var isIncomplete: Bool {
     guard final == "hard" else { return false }
+    if let incomplete { return incomplete }
     let note = note ?? ""
     let parts = note.split(separator: " ", maxSplits: 3)
     // Older servers give the counts in the note but can omit missing units from the marks.
@@ -17,13 +18,9 @@ extension Feedback {
     return !note.hasPrefix("Right under another reading:") && marks.contains { !$0.present }
   }
 
-  var corrected: Bool { final != nil && final != (proposed ?? "again") }
-
-  /// A single reversible correction. Restore the original rating, even on an easy pass.
-  var correction: String? {
-    if corrected { return proposed ?? "again" }
-    if needsGrade || final == "again" || incomplete { return "good" }
-    return final == nil ? nil : "again"
+  var verdict: String? {
+    guard let final else { return nil }
+    return final == "again" || isIncomplete ? "Incorrect" : "Correct"
   }
 }
 
@@ -246,6 +243,7 @@ final class SessionModel: ObservableObject {
   /// Move on: the grade, pending or not, applies on the server once it exists.
   func next() async {
     guard !busy else { return }  // a second tap while one is in flight
+    guard explaining != "ask" || snap?.submitted == nil else { return }
     if let fb = snap?.feedback, fb.needsGrade,
       deferUntilRead(fb.attemptId, { await self.next() })
     {
@@ -664,7 +662,7 @@ final class SessionModel: ObservableObject {
   /// "What's still unclear?": true once answered.
   func ask(_ question: String) async -> Bool {
     let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !q.isEmpty else { return false }
+    guard !busy, !q.isEmpty else { return false }
     return await confusing("ask", ["question": q]) { $0.asked = ($0.asked ?? []) + $1.sections }
   }
 
