@@ -9,38 +9,79 @@ from datetime import timedelta
 import pytest
 from conftest import lesson_json
 from fsrs import Rating
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
-from learn import api, cli, lessons, store
+from learn import api, cli, lessons, llm, speech, store
 
-CALLERS_GUESS = {"options": ["Callers that go through the math module",
-                             "Earlier from-imports of sqrt", "Callers running in another thread"],
-                 "answer": "Earlier from-imports of sqrt"}
-HOSTILE = '<img src=x onerror="document.title=\'pwned\'">'
-DIAGRAM = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">'
-           '<rect x="4" y="4" width="80" height="40" rx="6" fill="#1c1c1f" stroke="#6cc795"/>'
-           '<text x="44" y="30" fill="#ebebe8" font-size="14" text-anchor="middle">f</text></svg>')
+CALLERS_GUESS = {
+    "options": [
+        "Callers that go through the math module",
+        "Earlier from-imports of sqrt",
+        "Callers running in another thread",
+    ],
+    "answer": "Earlier from-imports of sqrt",
+}
+HOSTILE = "<img src=x onerror=\"document.title='pwned'\">"
+DIAGRAM = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">'
+    '<rect x="4" y="4" width="80" height="40" rx="6" fill="#1c1c1f" stroke="#6cc795"/>'
+    '<text x="44" y="30" fill="#ebebe8" font-size="14" text-anchor="middle">f</text></svg>'
+)
 # The shape GET /lessons/{id} gives each item once items carry a running example and a
 # glossary; the page must also render items with neither, and with or without a diagram.
 EXTRAS = [
-    {"example": {"setup": "Two names, `f` and `g`, start out bound to the same function.",
-                 "code": "def f(): return 1\ng = f", "values": [{"expr": "g()", "value": "1"}]},
-     "glossary": [{"key": "binding", "term": "Binding", "aliases": ["bound"],
-                   "definition": "A name's link to an object. A [[rebind|rebinding]] replaces it.",
-                   "example": ""},
-                  {"key": "rebind", "term": "Rebinding", "aliases": ["rebind"],
-                   "definition": "Pointing an existing name at a new object.",
-                   "example": "`f = g` rebinds `f`."},
-                  # A term that is also an HTML entity name must not match inside "&amp;".
-                  {"key": "amp", "term": "amp", "aliases": [],
-                   "definition": "An amplifier.", "example": ""}],
-     "diagram": DIAGRAM},
-    {"example": {"setup": "A test patches math.sqrt.", "code": "import math\nmath.sqrt = lambda x: 0",
-                 "values": []},
-     "glossary": []},
-    {"example": None,
-     "glossary": [{"key": "wrapper", "term": "Wrapper", "aliases": [],
-                   "definition": "A function that adds behavior around another.", "example": ""}]},
+    {
+        "example": {
+            "setup": "Two names, `f` and `g`, start out bound to the same function.",
+            "code": "def f(): return 1\ng = f",
+            "values": [{"expr": "g()", "value": "1"}],
+        },
+        "glossary": [
+            {
+                "key": "binding",
+                "term": "Binding",
+                "aliases": ["bound"],
+                "definition": "A name's link to an object. A [[rebind|rebinding]] replaces it.",
+                "example": "",
+            },
+            {
+                "key": "rebind",
+                "term": "Rebinding",
+                "aliases": ["rebind"],
+                "definition": "Pointing an existing name at a new object.",
+                "example": "`f = g` rebinds `f`.",
+            },
+            # A term that is also an HTML entity name must not match inside "&amp;".
+            {
+                "key": "amp",
+                "term": "amp",
+                "aliases": [],
+                "definition": "An amplifier.",
+                "example": "",
+            },
+        ],
+        "diagram": DIAGRAM,
+    },
+    {
+        "example": {
+            "setup": "A test patches math.sqrt.",
+            "code": "import math\nmath.sqrt = lambda x: 0",
+            "values": [],
+        },
+        "glossary": [],
+    },
+    {
+        "example": None,
+        "glossary": [
+            {
+                "key": "wrapper",
+                "term": "Wrapper",
+                "aliases": [],
+                "definition": "A function that adds behavior around another.",
+                "example": "",
+            }
+        ],
+    },
 ]
 
 
@@ -50,19 +91,24 @@ def lesson(conn, fake, monkeypatch):
     inject markup, served over HTTP. Returns the page URL and its data."""
     data = lesson_json()
     data["items"][1]["questions"][1] |= {"pre": True, "guess": CALLERS_GUESS}
-    data["items"][0]["cards"][1] += (f" Even {HOSTILE} stays text. Bass & treble. See"
-                                     f" https://example.com/{'a' * 120} for more."
-                                     "\n\n```\ng = f\nf = h\n```")
+    data["items"][0]["cards"][1] += (
+        f" Even {HOSTILE} stays text. Bass & treble. See"
+        f" https://example.com/{'a' * 120} for more."
+        "\n\n```\ng = f\nf = h\n```"
+    )
     fake.lesson = data
     lesson_id = lessons.create(conn, "monkey patching")
     plain = api.get_lesson
 
     def with_extras(conn, body, lesson_id):
         status, out = plain(conn, body, lesson_id)
-        items = conn.execute("SELECT id, title FROM items WHERE lesson_id = ? ORDER BY idx",
-                             (int(lesson_id),)).fetchall()
-        out["items"] = [{"item_id": r["id"], "title": r["title"]} | x
-                        for r, x in zip(items, EXTRAS)]
+        items = conn.execute(
+            "SELECT id, title FROM items WHERE lesson_id = ? ORDER BY idx",
+            (int(lesson_id),),
+        ).fetchall()
+        out["items"] = [
+            {"item_id": r["id"], "title": r["title"]} | x for r, x in zip(items, EXTRAS)
+        ]
         return status, out
 
     monkeypatch.setattr(api, "get_lesson", with_extras)
@@ -101,22 +147,33 @@ def test_learn_serve_has_no_page_that_runs_a_session(lesson):
 
 def test_old_guesses_are_skipped_as_sessions_skip_them(lesson, conn):
     _, lesson_id, data = lesson
-    first = conn.execute("SELECT pos, item_id FROM steps WHERE lesson_id = ? AND kind = 'explain'"
-                         " ORDER BY pos LIMIT 1", (lesson_id,)).fetchone()
-    later = conn.execute("SELECT card_id FROM steps WHERE lesson_id = ? AND item_id = ?"
-                         " AND card_id IS NOT NULL ORDER BY pos DESC LIMIT 1",
-                         (lesson_id, first["item_id"])).fetchone()[0]
-    with conn:  # a free-recall ask right before its item's first card, asked again later
-        conn.execute("INSERT INTO steps (lesson_id, pos, kind, card_id, item_id)"
-                     " VALUES (?, ?, 'question', ?, ?)",
-                     (lesson_id, first["pos"] - 0.5, later, first["item_id"]))
+    first = conn.execute(
+        "SELECT pos, item_id FROM steps WHERE lesson_id = ? AND kind = 'explain'"
+        " ORDER BY pos LIMIT 1",
+        (lesson_id,),
+    ).fetchone()
+    later = conn.execute(
+        "SELECT card_id FROM steps WHERE lesson_id = ? AND item_id = ?"
+        " AND card_id IS NOT NULL ORDER BY pos DESC LIMIT 1",
+        (lesson_id, first["item_id"]),
+    ).fetchone()[0]
+    with (
+        conn
+    ):  # a free-recall ask right before its item's first card, asked again later
+        conn.execute(
+            "INSERT INTO steps (lesson_id, pos, kind, card_id, item_id)"
+            " VALUES (?, ?, 'question', ?, ?)",
+            (lesson_id, first["pos"] - 0.5, later, first["item_id"]),
+        )
     assert api.lesson_page(conn, lesson_id)["steps"] == data["steps"]
 
 
 def test_the_page_shows_a_lesson_from_before_examples(conn, fake):
     lesson_id = lessons.create(conn, "monkey patching")
     out = api.lesson_page(conn, lesson_id)
-    assert [it["title"] for it in out["items"]] == [it["title"] for it in lesson_json()["items"]]
+    assert [it["title"] for it in out["items"]] == [
+        it["title"] for it in lesson_json()["items"]
+    ]
     assert out["title"] == "monkey patching" and out["status"] == "ready"
     guess_free = [s for s in out["steps"] if s["kind"] == "question"]
     assert all(s["prompt"] and s["answer"] for s in guess_free)
@@ -125,7 +182,9 @@ def test_the_page_shows_a_lesson_from_before_examples(conn, fake):
 @pytest.mark.parametrize("size", [(1280, 900), (390, 844)])
 def test_every_card_renders_without_errors(lesson, size):
     base, lesson_id, data = lesson
-    cards = len(data["steps"]) + sum(bool(x["example"]) for x in EXTRAS)  # plus setup cards
+    cards = len(data["steps"]) + sum(
+        bool(x["example"]) for x in EXTRAS
+    )  # plus setup cards
     errors, seen, layouts, did, sources = [], [], set(), set(), []
     with sync_playwright() as p:
         browser = p.chromium.launch()
@@ -156,7 +215,9 @@ def test_every_card_renders_without_errors(lesson, size):
                 did.add("guess")
                 assert page.locator("#card .after").is_visible()
                 assert page.locator(".opts button.right").count() == 1
-            if page.locator("#card .term").count():  # hover opens a tip; a term in it nests one
+            if page.locator(
+                "#card .term"
+            ).count():  # hover opens a tip; a term in it nests one
                 page.hover("#card .term >> nth=0")
                 assert page.locator(".tip").count() == 1
                 did.add("tip")
@@ -177,7 +238,9 @@ def test_every_card_renders_without_errors(lesson, size):
     assert len(seen) == cards and seen[0].startswith("The example")
     assert layouts == {True, False}  # beside a diagram, and full width without one
     assert any(HOSTILE.split()[0] in t for t in seen)  # shown as text, never as markup
-    assert any("Bass & treble" in t for t in seen) and not any("&amp;" in t for t in seen)
+    assert any("Bass & treble" in t for t in seen) and not any(
+        "&amp;" in t for t in seen
+    )
     assert sources and all("No source recorded" in t or "Source:" in t for t in sources)
 
 
@@ -203,8 +266,14 @@ def test_a_card_shows_its_own_diagram_over_its_items(lesson, conn, tmp_path):
     """Item 0 has a diagram on every card; one card of item 1, which has none, gets its own."""
     base, lesson_id, data = lesson
     items = [it["item_id"] for it in data["items"]]
-    first0, first1 = (next(s["step_id"] for s in data["steps"] if s["item_id"] == i
-                           and s["kind"] == "explain") for i in items[:2])
+    first0, first1 = (
+        next(
+            s["step_id"]
+            for s in data["steps"]
+            if s["item_id"] == i and s["kind"] == "explain"
+        )
+        for i in items[:2]
+    )
     svg = tmp_path / "own.svg"
     svg.write_text(STEP_DIAGRAM)
     with pytest.raises(SystemExit) as done:
@@ -220,7 +289,8 @@ def test_a_card_shows_its_own_diagram_over_its_items(lesson, conn, tmp_path):
             img = page.locator("#fig img")
             src = img.get_attribute("src") if img.count() else ""
             figs.setdefault(page.locator("#meta").inner_text(), []).append(
-                "step-only" if "step-only" in src else "item" if src else None)
+                "step-only" if "step-only" in src else "item" if src else None
+            )
             if page.locator(".reveal").count():
                 page.click(".reveal")
             if page.locator(".opts button").count():
@@ -232,16 +302,21 @@ def test_a_card_shows_its_own_diagram_over_its_items(lesson, conn, tmp_path):
     by_item = list(figs.values())
     # Item 0: its own diagram on one card, the item's on the rest. Item 1: its own diagram
     # on one card, none on the rest.
-    assert by_item[0].count("step-only") == 1 and by_item[0].count("item") == len(by_item[0]) - 1
+    assert (
+        by_item[0].count("step-only") == 1
+        and by_item[0].count("item") == len(by_item[0]) - 1
+    )
     assert by_item[1].count("step-only") == 1 and "item" not in by_item[1]
 
 
 def test_attach_diagram_stores_svg_on_a_step_or_an_item(conn, fake, tmp_path, capsys):
     lesson_id = lessons.create(conn, "monkey patching")
-    item = conn.execute("SELECT id FROM items WHERE lesson_id = ? ORDER BY idx", (lesson_id,)
-                        ).fetchone()[0]
-    step = conn.execute("SELECT id FROM steps WHERE lesson_id = ? ORDER BY pos DESC",
-                        (lesson_id,)).fetchone()[0]
+    item = conn.execute(
+        "SELECT id FROM items WHERE lesson_id = ? ORDER BY idx", (lesson_id,)
+    ).fetchone()[0]
+    step = conn.execute(
+        "SELECT id FROM steps WHERE lesson_id = ? ORDER BY pos DESC", (lesson_id,)
+    ).fetchone()[0]
     svg = tmp_path / "d.svg"
     svg.write_text(DIAGRAM)
     assert cli.attach_diagram(svg, None, item, conn) == 0
@@ -252,9 +327,12 @@ def test_attach_diagram_stores_svg_on_a_step_or_an_item(conn, fake, tmp_path, ca
     assert next(s for s in out["steps"] if s["step_id"] == step)["diagram"] == DIAGRAM
 
     bad = tmp_path / "bad.svg"
-    for text, error in [("<html><body/></html>", "root is <html>"), ("not xml", "not an SVG"),
-                        ("<svg><rect/></svg>", "root is <svg>"),  # no xmlns: never renders
-                        (DIAGRAM, "no step 9999")]:
+    for text, error in [
+        ("<html><body/></html>", "root is <html>"),
+        ("not xml", "not an SVG"),
+        ("<svg><rect/></svg>", "root is <svg>"),  # no xmlns: never renders
+        (DIAGRAM, "no step 9999"),
+    ]:
         bad.write_text(text)
         capsys.readouterr()
         assert cli.attach_diagram(bad, 9999, None, conn) == 1
@@ -264,19 +342,31 @@ def test_attach_diagram_stores_svg_on_a_step_or_an_item(conn, fake, tmp_path, ca
 
 def test_an_old_database_gains_the_diagram_columns(tmp_path):
     import sqlite3
+
     path = tmp_path / "old.db"
     old = sqlite3.connect(path)
-    old.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL,"
-                " idx INTEGER NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,"
-                " completed_at TEXT)")
-    old.execute("CREATE TABLE steps (id INTEGER PRIMARY KEY, lesson_id INTEGER,"
-                " session_id INTEGER, pos INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL)")
+    old.execute(
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, lesson_id INTEGER NOT NULL,"
+        " idx INTEGER NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL,"
+        " completed_at TEXT)"
+    )
+    old.execute(
+        "CREATE TABLE steps (id INTEGER PRIMARY KEY, lesson_id INTEGER,"
+        " session_id INTEGER, pos INTEGER NOT NULL DEFAULT 0, kind TEXT NOT NULL)"
+    )
     old.execute("INSERT INTO items VALUES (1, 1, 0, 'x', 'code', NULL)")
     old.commit()
     old.close()
     conn = store.connect(path)
-    assert tuple(conn.execute("SELECT * FROM items").fetchone()) == (1, 1, 0, "x", "code",
-                                                                     None, None)
+    assert tuple(conn.execute("SELECT * FROM items").fetchone()) == (
+        1,
+        1,
+        0,
+        "x",
+        "code",
+        None,
+        None,
+    )
     assert "diagram" in {r[1] for r in conn.execute("PRAGMA table_info(steps)")}
 
 
@@ -294,9 +384,11 @@ STATE = """() => {
 
 def open_card(conn):
     """The card on screen, as the database has it."""
-    return conn.execute("SELECT s.id, s.retry, s.kind AS step_kind, c.kind, c.answer"
-                        " FROM steps s LEFT JOIN cards c ON c.id = s.card_id WHERE s.served_at"
-                        " IS NOT NULL ORDER BY s.served_at DESC, s.id DESC").fetchone()
+    return conn.execute(
+        "SELECT s.id, s.retry, s.kind AS step_kind, c.kind, c.answer"
+        " FROM steps s LEFT JOIN cards c ON c.id = s.card_id WHERE s.served_at"
+        " IS NOT NULL ORDER BY s.served_at DESC, s.id DESC"
+    ).fetchone()
 
 
 def in_browser(monkeypatch, argv, size, drive, expected=()):
@@ -325,32 +417,44 @@ def in_browser(monkeypatch, argv, size, drive, expected=()):
 def step_through(page, conn, on_card):
     """Answer every card until the session is done: `on_card(page, card)` may act on a
     card first and return True to say it answered it; otherwise the right answer is given."""
-    while (state := page.wait_for_function(STATE, timeout=30_000).json_value()) != "done":
+    while (
+        state := page.wait_for_function(STATE, timeout=30_000).json_value()
+    ) != "done":
         card = open_card(conn)
         if state in ("free", "pick", "next") and on_card(page, card, state):
             continue
         if state == "free":
-            page.fill("#answer", card["answer"] if card["kind"] == "exact" else "the right idea")
+            page.fill(
+                "#answer",
+                card["answer"] if card["kind"] == "exact" else "the right idea",
+            )
             page.click("#submit")
         elif state == "pick":
             options = page.locator(".opts button")
-            right = options.filter(has_text=card["answer"]) if card["kind"] == "mc" else options
+            right = (
+                options.filter(has_text=card["answer"])
+                if card["kind"] == "mc"
+                else options
+            )
             right.first.click()
         else:
-            assert not page.evaluate("document.documentElement.scrollWidth > innerWidth")
+            assert not page.evaluate(
+                "document.documentElement.scrollWidth > innerWidth"
+            )
             page.click("#next")
 
 
 def stopped(url):
     """Nothing listens there any more: the connection fails, not just the request."""
     with pytest.raises(urllib.error.URLError) as e:
-        urllib.request.urlopen(f"{url.split('/lessons')[0].split('/review')[0]}/version",
-                               timeout=2)
+        urllib.request.urlopen(
+            f"{url.split('/lessons')[0].split('/review')[0]}/version", timeout=2
+        )
     return not isinstance(e.value, urllib.error.HTTPError)
 
 
 def told_other_ways(page):
-    """"I don't get this" on an explanation card: three other ways, one marked as helping,
+    """ "I don't get this" on an explanation card: three other ways, one marked as helping,
     a slower take on it, then his own question answered."""
     page.click("#dgt")
     page.wait_for_selector("#help .told >> nth=2")
@@ -368,23 +472,32 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     seen = set()
 
     def on_card(page, card, state):
-        if not seen:  # every free question gets its own diagram, shown again on its retry
-            for (step_id,) in conn.execute("SELECT s.id FROM steps s JOIN cards c ON c.id ="
-                                           " s.card_id WHERE s.lesson_id = 1 AND c.kind = 'free'"
-                                           " AND s.diagram IS NULL").fetchall():
+        if (
+            not seen
+        ):  # every free question gets its own diagram, shown again on its retry
+            for (step_id,) in conn.execute(
+                "SELECT s.id FROM steps s JOIN cards c ON c.id ="
+                " s.card_id WHERE s.lesson_id = 1 AND c.kind = 'free'"
+                " AND s.diagram IS NULL"
+            ).fetchall():
                 store.set_diagram(conn, "steps", step_id, DIAGRAM)
             seen.add("diagrams")
         if card["retry"] and card["kind"] == "free":
             assert page.locator("#fig img").count() == 1
             seen.add("retry diagram")
-        if state == "pick" and page.locator("#q .kicker").inner_text().startswith("Guess"):
+        if state == "pick" and page.locator("#q .kicker").inner_text().startswith(
+            "Guess"
+        ):
             seen.add("guess")  # not graded: the right option, then on
             # `learn lesson` shows the first guess's why line too, not only the read-through (#49)
             assert page.locator("#q .hint", has_text="Guessing before").count() == 1
             page.click(f".opts button >> text={CALLERS_GUESS['options'][0]}")
-            assert page.locator(".opts button.right").inner_text() == CALLERS_GUESS["answer"]
+            assert (
+                page.locator(".opts button.right").inner_text()
+                == CALLERS_GUESS["answer"]
+            )
             page.wait_for_selector("text=The next cards say why.")
-            assert page.locator(".grades").count() == 0
+            assert page.locator(".grade").count() == 0
             return True
         if card["step_kind"] == "explain" and "explain" not in seen:
             seen.add("explain")
@@ -399,16 +512,18 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
             page.wait_for_selector("#help .told >> text=Asked another way")
             page.fill("#answer", "no idea, something about imports")
             page.click("#submit")
-            page.wait_for_selector("text=Graded again.")
+            page.wait_for_selector(".grade strong:text('Incorrect')")
             assert page.locator(".units li.miss").count() >= 1
             page.click("#next")
             return True
-        if "unknown" not in seen:  # "I don't know": the answer, why, then a contrast case
+        if (
+            "unknown" not in seen
+        ):  # "I don't know": the answer, why, then a contrast case
             seen.add("unknown")
             page.click("#dgt")
             page.click("text=I don't know the answer")
             page.wait_for_selector("#help .told >> text=Why that's the answer")
-            page.wait_for_selector("text=Graded again.")
+            page.wait_for_selector(".grade strong:text('Incorrect')")
             page.click("#dgt")
             page.click("text=This is obvious to me")
             page.click("#help .told >> text=Add to reviews")
@@ -417,8 +532,12 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
             return True
         return False
 
-    url = in_browser(monkeypatch, ["lesson", "monkey patching"], (1280, 900),
-                     lambda page: step_through(page, conn, on_card))
+    url = in_browser(
+        monkeypatch,
+        ["lesson", "monkey patching"],
+        (1280, 900),
+        lambda page: step_through(page, conn, on_card),
+    )
     assert "/lessons/1/page?session=" in url and stopped(url)
     assert seen == {"diagrams", "retry diagram", "guess", "explain", "wrong", "unknown"}
     modes = [r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")]
@@ -426,15 +545,30 @@ def test_a_whole_lesson_runs_in_the_browser(conn, fake, monkeypatch):
     assert conn.execute("SELECT count(*) FROM helped").fetchone()[0] == 1
     # Every lesson card graduated, the two misses after their retries, and the contrast
     # card he added was reviewed in the same session.
-    assert conn.execute("SELECT count(*) FROM cards WHERE item_id IS NOT NULL"
-                        " AND fsrs_card IS NULL").fetchone()[0] == 0
-    assert conn.execute("SELECT count(*) FROM review_logs WHERE origin = 'review'"
-                        ).fetchone()[0] == 1
-    assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM cards WHERE item_id IS NOT NULL AND fsrs_card IS NULL"
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM review_logs WHERE origin = 'review'"
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[
+            0
+        ]
+        == 0
+    )
 
 
 @pytest.mark.parametrize("size", [(1280, 900), (390, 844)])
-def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatch, size):
+def test_back_rereads_earlier_cards_without_changing_them(
+    conn, fake, monkeypatch, size
+):
     """Back in a session shows the cards already done, read-only; Next walks forward and
     returns to the open card as it was; Finish ends the session from there."""
     seen = []
@@ -443,25 +577,37 @@ def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatc
         seen.append(card["id"])
         answered = conn.execute("SELECT count(*) FROM attempts").fetchone()[0]
         if state != "free" or answered < 2 or "looked" in seen:
-            if "looked" in seen and answered >= 4:  # Finish works while looking back too
+            if (
+                "looked" in seen and answered >= 4
+            ):  # Finish works while looking back too
                 page.click("#back")
                 page.click("#finish")
                 return True
             return False
         seen.append("looked")
         page.fill("#answer", "half typed")
-        here, note = page.locator("#card").inner_text(), page.locator("#note").inner_text()
+        here, note = (
+            page.locator("#card").inner_text(),
+            page.locator("#note").inner_text(),
+        )
         logs = conn.execute("SELECT * FROM review_logs").fetchall()
-        assert page.locator("#back").is_enabled() and page.locator("#finish").is_visible()
+        assert (
+            page.locator("#back").is_enabled() and page.locator("#finish").is_visible()
+        )
         texts = []
         while page.locator("#back").is_enabled():
             page.click("#back")
             texts.append(page.locator("#card").inner_text())
             assert "Looking back" in page.locator("#note").inner_text()
-            assert page.locator("#card button:enabled, #card textarea:enabled").count() == 0
+            assert (
+                page.locator("#card button:enabled, #card textarea:enabled").count()
+                == 0
+            )
             assert page.locator("#help").inner_text() == ""
         assert len(texts) >= 3 and len(set(texts)) == len(texts) and here not in texts
-        assert any("Your answer" in t for t in texts)  # an answered question, as answered
+        assert any(
+            "Your answer" in t for t in texts
+        )  # an answered question, as answered
         for t in reversed(texts[:-1]):  # Next walks forward through them again
             page.click("#next")
             assert page.locator("#card").inner_text() == t
@@ -473,17 +619,450 @@ def test_back_rereads_earlier_cards_without_changing_them(conn, fake, monkeypatc
         assert conn.execute("SELECT * FROM review_logs").fetchall() == logs
         return False
 
-    url = in_browser(monkeypatch, ["lesson", "monkey patching"], size,
-                     lambda page: step_through(page, conn, on_card))
+    url = in_browser(
+        monkeypatch,
+        ["lesson", "monkey patching"],
+        size,
+        lambda page: step_through(page, conn, on_card),
+    )
     assert "looked" in seen and stopped(url)
-    assert conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[0] == 0
+    assert (
+        conn.execute("SELECT count(*) FROM sessions WHERE ended_at IS NULL").fetchone()[
+            0
+        ]
+        == 0
+    )
+
+
+def test_keyboard_review(conn, fake, monkeypatch):
+    t0 = store.now() - timedelta(days=10)
+    for prompt in ("First?", "Second?"):
+        cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
+        store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
+    fake.stage2 = "hard"  # a correct answer even with this internal rating
+
+    def drive(page):
+        page.wait_for_selector("#answer:focus")
+        page.keyboard.type("right")
+        page.keyboard.press("Shift+Enter")
+        assert page.input_value("#answer") == "right\n"
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong", timeout=2500)
+        assert page.inner_text(".grade strong") == "Correct"
+        assert "Hard" not in page.inner_text(".grade")
+        assert "Good" not in page.inner_text(".grade")
+        assert page.locator(".grade button").count() == 1
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        page.keyboard.type("wrong")
+        page.keyboard.press("Control+Enter")
+        page.wait_for_selector(".grade strong")
+        assert page.inner_text(".grade strong") == "Incorrect"
+        assert "missing the mechanism" in page.inner_text(".grade")
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Correct"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert [
+        tuple(r)
+        for r in conn.execute("SELECT proposed,final FROM attempts ORDER BY id")
+    ] == [(Rating.Hard, Rating.Hard), (Rating.Again, Rating.Good)]
+    second = json.loads(
+        conn.execute("SELECT client FROM attempts ORDER BY id DESC LIMIT 1").fetchone()[
+            0
+        ]
+    )[0]
+    assert (
+        second["rendered_at"]
+        <= second["first_input_at"]
+        <= second["recall_end_at"]
+        == second["submitted_at"]
+    )
+    assert second["input_mode"] == "typed"
+
+
+def test_keyboard_choice(conn, fake, monkeypatch):
+    cid = store.add_card(
+        conn, "Which is second?", "B", "src", kind="mc", options=["A", "B", "C"]
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+    def drive(page):
+        page.wait_for_selector(".opts button")
+        page.keyboard.press("2")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert tuple(conn.execute("SELECT answer,final FROM attempts").fetchone()) == (
+        "B",
+        Rating.Hard,
+    )
+
+
+@pytest.fixture
+def one_review(conn, fake):
+    cid = store.add_card(conn, "Question?", "A", "src", idea_units=["X", "Y"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+
+@pytest.mark.parametrize("reading", [None, "A refers to the first item."])
+def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
+    def omitted(prompt):
+        out, model = fake(prompt)
+        if reading:
+            out.update(verdict="close", has_other_reading=True, other_reading=reading)
+            out["idea_units"][1]["present"] = False
+        else:
+            out["idea_units"][1]["unit"] = "Z"
+        return out, model
+
+    monkeypatch.setattr(llm, "ask", omitted)
+
+    def drive(page):
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong")
+        assert page.inner_text(".grade strong") == (
+            "Correct" if reading else "Not quite"
+        )
+        assert (reading or "not marked as stated: Y") in page.inner_text(".grade")
+        assert ("Mark incorrect" if reading else "Mark correct") in page.inner_text(
+            "#correct"
+        )
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+@pytest.mark.parametrize("button", ["next", "finish"])
+def test_undo_after_lost_grade_reply(one_review, conn, monkeypatch, button):
+    def lose_reply(route):
+        route.fetch()
+        route.abort()
+
+    def drive(page):
+        page.route("**/grade", lose_reply, times=1)
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        page.keyboard.press("Alt+c")
+        with page.expect_response("**/attempts/*"):
+            page.click("#" + button)
+        expect(page.locator("#" + button)).to_be_enabled()
+        assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Again
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Correct"
+        page.click("#" + button)
+        page.wait_for_selector("text=You can close this tab.")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
+
+
+def test_lost_submission_recovers_saved_answer(one_review, monkeypatch):
+    submitted = []
+
+    def record(route):
+        submitted.append(route.request.post_data_json)
+        if len(submitted) == 1:
+            # An earlier answer landed on this step and the reply was lost.
+            route.fetch(post_data=submitted[0] | {"answer": "wrong"})
+            route.abort()
+        else:
+            route.continue_()
+
+    def drive(page):
+        page.route("**/attempts", record)
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong", timeout=5000)
+        assert "wrong" in page.inner_text(".yours")
+        assert page.inner_text(".grade strong") == "Incorrect"
+        page.click("#finish")
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={
+            "Failed to load resource: net::ERR_FAILED",
+            "Failed to load resource: the server responded with a status of 409 (Conflict)",
+        },
+    )
+    assert submitted == [submitted[0]] * 2
+
+
+def test_unverified_grade_cannot_advance(one_review, conn, monkeypatch):
+    replies = iter(
+        [
+            '{"grade_status":',
+            "{}",
+            '{"attempt_id":1,"grade_status":"done"}',
+            '{"attempt_id":-1,"grade_status":"done","final":"again"}',
+        ]
+    )
+
+    def drive(page):
+        page.route(
+            "**/attempts/*", lambda route: route.fulfill(body=next(replies)), times=4
+        )
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong", timeout=5000)
+        assert page.inner_text(".grade strong") == "Correct"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
+
+
+def test_finish_stays_disabled_when_grade_arrives(one_review, monkeypatch):
+    def drive(page):
+        grade, end = [], []
+        page.route("**/attempts/*", lambda route: grade.append(route))
+        page.route("**/end", lambda route: end.append(route))
+        page.fill("#answer", "right")
+        with page.expect_request("**/attempts/*"):
+            page.keyboard.press("Enter")
+        with page.expect_request("**/end"):
+            page.click("#finish")
+        grade[0].continue_()
+        page.wait_for_selector(".grade strong")
+        assert page.is_disabled("#finish") and page.is_disabled("#next")
+        end[0].continue_()
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
+    def drive(page):
+        page.click("#dgt")
+        page.click("text=The question is unclear")
+        page.wait_for_selector("#help .told >> text=Asked another way")
+        page.route("**/attempts", lambda route: route.abort(), times=2)
+        page.route("**/helped", lambda route: route.abort(), times=1)
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#resend")
+        page.click("text=This helped")
+        page.wait_for_selector("#note:text('Failed to fetch')", timeout=3000)
+        assert page.is_visible("#resend")
+        page.focus("#resend")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+
+
+def test_help_excludes_a_second_submission(one_review, monkeypatch):
+    def drive(page):
+        pending, answers = [], []
+        page.route("**/confusing", lambda route: pending.append(route))
+        page.route("**/attempts", lambda route: answers.append(route))
+        page.fill("#answer", "right")
+        page.click("#dgt")
+        with page.expect_request("**/confusing"):
+            page.click("text=I don't know the answer")
+        page.keyboard.press("Enter")
+        assert page.is_disabled("#submit") and page.is_disabled("#finish")
+        pending[0].continue_()
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert not answers
+        page.keyboard.press("Alt+c")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+def test_review_microphone(conn, fake, monkeypatch):
+    """A synthetic tone through MediaRecorder, WAV conversion and the real session endpoint."""
+    for prompt in ("First?", "Second?", "Third?", "Fourth?", "Fifth?"):
+        cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
+        store.record_review(
+            conn,
+            cid,
+            Rating.Good,
+            "",
+            at=store.now() - timedelta(days=10),
+            origin="lesson",
+        )
+
+    def heard(samples, prompt):
+        assert len(samples) >= 3200
+        return [
+            {
+                "text": "right",
+                "start": 0,
+                "end": 0.25,
+                "compression_ratio": 1,
+                "no_speech_prob": 0,
+                "avg_logprob": 0,
+            }
+        ]
+
+    monkeypatch.setattr(speech, "whisper", heard)
+
+    def drive(page):
+        page.set_default_timeout(5000)
+        page.wait_for_selector("#answer:focus")
+        page.evaluate("""() => {
+            navigator.mediaDevices.getUserMedia = async () => {
+                const audio = new AudioContext(), tone = audio.createOscillator();
+                const dest = audio.createMediaStreamDestination();
+                tone.connect(dest); tone.start();
+                window.track = dest.stream.getAudioTracks()[0];
+                return dest.stream;
+            };
+        }""")
+        for edit in (False, True):
+            page.wait_for_selector("#answer:focus")
+            page.keyboard.press("Alt+m")
+            page.wait_for_selector("#mic[aria-pressed=true]")
+            page.wait_for_timeout(550)  # record longer than the 200 ms silence gate
+            page.keyboard.press("Alt+m")
+            expect(page.locator("#answer")).to_have_value("right")
+            assert page.evaluate("track.readyState") == "ended"
+            if edit:
+                page.keyboard.type(" idea")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.keyboard.press("Enter")
+        for action in ("cancel", "fail", "empty"):
+            page.wait_for_selector("#answer:focus")
+            page.keyboard.press("Alt+m")
+            page.wait_for_selector("#mic[aria-pressed=true]")
+            if action == "cancel":
+                page.keyboard.press("Escape")
+            else:
+                page.wait_for_timeout(550)
+                reply = {"text": ""} if action == "empty" else {"error": "Failed"}
+                page.route(
+                    "**/transcribe",
+                    lambda route, *, body=reply: route.fulfill(json=body),
+                    times=1,
+                )
+                page.keyboard.press("Alt+m")
+                page.wait_for_selector("#answer:not([readonly])")
+                assert (
+                    "Didn't hear" if action == "empty" else "Couldn't transcribe"
+                ) in page.inner_text("#micNote")
+            page.keyboard.type("right")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    one, two, *interrupted = conn.execute(
+        "SELECT answer,client FROM attempts ORDER BY id"
+    ).fetchall()
+    assert (one["answer"], two["answer"]) == ("right", "right idea")
+    first, second = [json.loads(a["client"])[0] for a in (one, two)]
+    assert first["input_mode"] == second["input_mode"] == "voice"
+    assert (
+        first["rendered_at"]
+        <= first["first_input_at"]
+        < first["recall_end_at"]
+        < first["submitted_at"]
+    )
+    assert "first_input_at" not in second
+    assert len(interrupted) == 3
+    for row in interrupted:
+        client = json.loads(row["client"])[0]
+        assert client["input_mode"] == "typed" and "first_input_at" not in client
+
+
+def test_cancel_microphone_and_continue_after_failure(conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Question?", "A", "src", idea_units=["idea"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+    def failed(prompt):
+        raise RuntimeError("upstream failure")
+
+    monkeypatch.setattr(llm, "ask", failed)
+
+    def drive(page):
+        page.set_default_timeout(5000)
+        page.wait_for_selector("#answer:focus")
+        page.evaluate("""() => navigator.mediaDevices.getUserMedia = () =>
+            new Promise(resolve => {window.grant = resolve})""")
+        page.keyboard.press("Alt+m")
+        page.keyboard.press("Escape")
+        page.evaluate(
+            """() => grant({getTracks: () => [{stop: () => window.stopped = true}]})"""
+        )
+        assert page.evaluate("window.stopped") is True
+        page.evaluate(
+            "() => navigator.mediaDevices.getUserMedia = () => Promise.reject(new Error())"
+        )
+        page.keyboard.press("Alt+m")
+        page.wait_for_selector("text=Microphone unavailable")
+        page.keyboard.type("no idea")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Couldn't check this answer")
+        assert page.locator("#next").is_enabled()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        assert open_card(conn)["retry"]
+        page.keyboard.press("Alt+b")
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Couldn't check this answer"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        for _ in range(10):
+            if page.locator("#finish:focus").count():
+                break
+            page.keyboard.press("Tab")
+        assert page.locator("#finish:focus").count()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert tuple(conn.execute("SELECT proposed,final FROM attempts").fetchone()) == (
+        None,
+        Rating.Again,
+    )
 
 
 def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     t0 = store.now() - timedelta(days=3)
-    for prompt in ("Why does a patched module attribute reach every caller?",
-                   "What does a def statement bind?"):
-        cid = store.add_card(conn, prompt, f"Answer to: {prompt}", "src", idea_units=["u"])
+    for prompt in (
+        "Why does a patched module attribute reach every caller?",
+        "What does a def statement bind?",
+    ):
+        cid = store.add_card(
+            conn, prompt, f"Answer to: {prompt}", "src", idea_units=["u"]
+        )
         store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
     first, second = [r[0] for r in conn.execute("SELECT id FROM cards ORDER BY id")]
     asked = []
@@ -492,28 +1071,47 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
         if state != "free":
             return False
         asked.append(card["id"])
-        if len(asked) > 2:  # the retry: answered right
+        if len(asked) > 2:  # retries: answered right
             return False
-        if len(asked) == 1:  # graded Good, changed to Easy
+        if len(asked) == 1:  # graded Good, marked incorrect
             page.fill("#answer", "the right answer: callers look it up on the module")
             page.click("#submit")
-            page.wait_for_selector("text=Graded good.")
-            page.click(".grades >> text=Easy")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.click("#correct")
+            assert page.inner_text(".grade strong") == "Incorrect"
+            page.click("#correct")
+            assert page.inner_text(".grade strong") == "Correct"
+            page.click("#correct")
         else:  # "I don't know" is a miss, asked again later in the session
             page.click("#dgt")
             page.click("text=I don't know the answer")
-            page.wait_for_selector("text=Graded again.")
+            page.wait_for_selector(".grade strong:text-is('Incorrect')")
         page.click("#next")
         return True
 
-    url = in_browser(monkeypatch, ["review"], (390, 844),
-                     lambda page: step_through(page, conn, on_card))
+    url = in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        lambda page: step_through(page, conn, on_card),
+    )
     assert "/review/page?session=" in url and stopped(url)
-    logs = {r["card_id"]: (r["proposed_rating"], r["rating"]) for r in conn.execute(
-        "SELECT * FROM review_logs WHERE origin = 'review'")}
-    assert logs == {first: (Rating.Good, Rating.Easy), second: (Rating.Again, Rating.Again)}
-    assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?"
-                        " AND done_at IS NOT NULL", (second,)).fetchone()[0] == 1
+    logs = {
+        r["card_id"]: (r["proposed_rating"], r["rating"])
+        for r in conn.execute("SELECT * FROM review_logs WHERE origin = 'review'")
+    }
+    assert logs == {
+        first: (Rating.Good, Rating.Again),
+        second: (Rating.Again, Rating.Again),
+    }
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM steps WHERE retry = 1 AND card_id = ?"
+            " AND done_at IS NOT NULL",
+            (second,),
+        ).fetchone()[0]
+        == 1
+    )
 
 
 def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatch):
@@ -522,17 +1120,26 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
     missing (Hard), even when the follow-up's reply is lost and the page reads the
     attempt back."""
     t0 = store.now() - timedelta(days=3)
-    for prompt in ("Why does a type -> item ID -> setting folder tree fight you?",
-                   "Why does a patched module attribute reach every caller?"):
-        cid = store.add_card(conn, prompt, f"Answer to: {prompt}", "src",
-                             idea_units=["the tree fixes one grouping order", "regrouping"])
+    for prompt in (
+        "Why does a type -> item ID -> setting folder tree fight you?",
+        "Why does a patched module attribute reach every caller?",
+    ):
+        cid = store.add_card(
+            conn,
+            prompt,
+            f"Answer to: {prompt}",
+            "src",
+            idea_units=["the tree fixes one grouping order", "regrouping"],
+        )
         store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
     first, second = [r[0] for r in conn.execute("SELECT id FROM cards ORDER BY id")]
     # Named in the first card's answer: its tooltip waits for the reference, follow-up included.
     store.save_term(conn, term="Folder tree", definition="Directories nested by key.")
     seen = []
 
-    def lose_the_reply(route):  # the server gets the request; the page never gets its answer
+    def lose_the_reply(
+        route,
+    ):  # the server gets the request; the page never gets its answer
         route.fetch()
         route.abort()
 
@@ -544,52 +1151,82 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         page.click("#submit")
         page.wait_for_selector("text=One quick follow-up first")
         assert page.locator("#q").inner_text().count(fake.probe) == 1
-        assert page.locator(".grades").count() == 0 and page.locator("#next").is_disabled()
+        assert (
+            page.locator("#correct").count() == 0
+            and page.locator("#next").is_disabled()
+        )
         # The reference states the idea asked about: it waits until the follow-up is answered.
-        assert page.locator("#q .after").count() == 0 and "Answer to:" not in page.content()
+        assert (
+            page.locator("#q .after").count() == 0
+            and "Answer to:" not in page.content()
+        )
         if len(seen) == 1:
             assert page.locator("#q .term").count() == 0
             page.fill("#probeans", "right: easy, it already groups by type")
-            page.click("#probesend")
-            page.wait_for_selector("text=Graded good.")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
             assert page.locator("#q .term").first.inner_text() == "folder tree"
             assert page.locator(".units li.miss").count() == 0
         else:
             page.route("**/probe", lose_the_reply)
             page.fill("#probeans", "hard")
             page.click("#probesend")
-            page.wait_for_selector("text=Graded hard.")
-            assert page.locator(".units li.miss").inner_text() == "the tree fixes one grouping order"
+            page.wait_for_selector(".grade strong:text-is('Not quite')")
+            assert (
+                page.locator(".units li.miss").inner_text()
+                == "the tree fixes one grouping order"
+            )
             assert page.locator("#note").inner_text() == ""  # it landed: no error shown
         assert "Follow-up:" in page.locator("#q .said").inner_text()
         assert page.locator("#probeans").count() == 0  # one follow-up per card
         page.click("#next")
         return True
 
-    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card),
-               expected={"Failed to load resource: net::ERR_FAILED"})
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        lambda page: step_through(page, conn, on_card),
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
     assert seen == [first, second]
-    logs = {r["card_id"]: r["rating"] for r in conn.execute(
-        "SELECT * FROM review_logs WHERE origin = 'review'")}
+    logs = {
+        r["card_id"]: r["rating"]
+        for r in conn.execute("SELECT * FROM review_logs WHERE origin = 'review'")
+    }
     assert logs == {first: Rating.Good, second: Rating.Hard}
-    assert [r[0] for r in conn.execute("SELECT probe_result FROM attempts ORDER BY id")] == [
-        "right", "wrong"]
-
+    assert [
+        r[0] for r in conn.execute("SELECT probe_result FROM attempts ORDER BY id")
+    ] == ["right", "wrong"]
 
 
 def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monkeypatch):
-    cid = store.add_card(conn, "Why does a closure see the loop's last value, by Conway's law?",
-                         "It looks the variable up when called", "src", idea_units=["u"])
-    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
-                        origin="lesson")
+    cid = store.add_card(
+        conn,
+        "Why does a closure see the loop's last value, by Conway's law?",
+        "It looks the variable up when called",
+        "src",
+        idea_units=["u"],
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3), origin="lesson"
+    )
     # Shares most of the answer's longer words: it would give the answer away.
-    late = store.save_term(conn, term="Late binding", definition="Looks a variable up once"
-                           " called.")
-    store.save_term(conn, term="Closure", definition="A function bundled with what it captured;"
-                    f" see late binding, and [[g{late}|this]].")
+    late = store.save_term(
+        conn, term="Late binding", definition="Looks a variable up once called."
+    )
+    store.save_term(
+        conn,
+        term="Closure",
+        definition="A function bundled with what it captured;"
+        f" see late binding, and [[g{late}|this]].",
+    )
     store.save_term(conn, term="Loop", definition="Code that repeats.")
-    store.save_term(conn, term="Conway's law", definition="Systems mirror the teams that build"
-                    " them.")
+    store.save_term(
+        conn,
+        term="Conway's law",
+        definition="Systems mirror the teams that build them.",
+    )
     seen = []
 
     def on_card(page, card, state):
@@ -599,9 +1236,13 @@ def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monke
         def look():  # the question's terms, and the terms inside closure's tip
             page.mouse.move(0, 0)
             page.hover("#q .term >> text=closure")
-            seen.append((page.locator("#q .term").all_inner_texts(),
-                         page.locator(".tip").inner_text(),
-                         page.locator(".tip .term").all_inner_texts()))
+            seen.append(
+                (
+                    page.locator("#q .term").all_inner_texts(),
+                    page.locator(".tip").inner_text(),
+                    page.locator(".tip .term").all_inner_texts(),
+                )
+            )
 
         look()
         page.fill("#answer", "the right answer: it looks it up late")
@@ -611,7 +1252,12 @@ def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monke
         page.click("#next")
         return True
 
-    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        lambda page: step_through(page, conn, on_card),
+    )
     (q, tip, in_tip), (_, _, in_tip_after) = seen
     assert q == ["closure", "loop", "Conway's law"]
     # The answer's term stays plain until it shows, named or linked.
@@ -619,24 +1265,39 @@ def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monke
     assert in_tip_after == ["late binding", "this"]
 
 
-def test_a_term_edited_mid_review_never_shows_its_old_spoiling_definition(conn, fake,
-                                                                           monkeypatch):
+def test_a_term_edited_mid_review_never_shows_its_old_spoiling_definition(
+    conn, fake, monkeypatch
+):
     """The page loaded the term's old definition, which gives both answers away; it is
     edited while the first card is open, so the server no longer hides it on the second."""
-    for prompt, answer in [("What does a mutex guard?", "Shared state"),
-                           ("What does a mutex do while held?", "Blocks other threads")]:
+    for prompt, answer in [
+        ("What does a mutex guard?", "Shared state"),
+        ("What does a mutex do while held?", "Blocks other threads"),
+    ]:
         cid = store.add_card(conn, prompt, answer, "src", idea_units=["u"])
-        store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
-                            origin="lesson")
-    mutex = store.save_term(conn, term="Mutex", definition="A lock that guards shared state:"
-                            " while held it blocks other threads.")
+        store.record_review(
+            conn,
+            cid,
+            Rating.Good,
+            "",
+            at=store.now() - timedelta(days=3),
+            origin="lesson",
+        )
+    mutex = store.save_term(
+        conn,
+        term="Mutex",
+        definition="A lock that guards shared state:"
+        " while held it blocks other threads.",
+    )
     seen = []
 
     def on_card(page, card, state):
         if state != "free" or len(seen) == 2:
             return False
         if not seen:
-            store.save_term(conn, mutex, definition="A lock one thread holds at a time.")
+            store.save_term(
+                conn, mutex, definition="A lock one thread holds at a time."
+            )
             seen.append(None)
             return False
         page.mouse.move(0, 0)
@@ -644,18 +1305,34 @@ def test_a_term_edited_mid_review_never_shows_its_old_spoiling_definition(conn, 
         seen.append((card["answer"], page.locator(".tip").inner_text()))
         return False
 
-    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        lambda page: step_through(page, conn, on_card),
+    )
     answer, tip = seen[1]
     assert answer.lower() not in tip.lower() and "one thread holds at a time" in tip
 
 
-def test_a_term_ending_in_a_period_at_the_answers_end_stays_plain(conn, fake, monkeypatch):
-    cid = store.add_card(conn, "Is the Fed the central bank of Canada or of the U.S.?",
-                         "The U.S.", "src", idea_units=["u"])
-    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3),
-                        origin="lesson")
-    store.save_term(conn, term="U.S.", definition="United States of America, whose central"
-                    " bank is the Fed.")
+def test_a_term_ending_in_a_period_at_the_answers_end_stays_plain(
+    conn, fake, monkeypatch
+):
+    cid = store.add_card(
+        conn,
+        "Is the Fed the central bank of Canada or of the U.S.?",
+        "The U.S.",
+        "src",
+        idea_units=["u"],
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=3), origin="lesson"
+    )
+    store.save_term(
+        conn,
+        term="U.S.",
+        definition="United States of America, whose central bank is the Fed.",
+    )
     store.save_term(conn, term="Fed", definition="A central bank.")
     seen = []
 
@@ -670,6 +1347,11 @@ def test_a_term_ending_in_a_period_at_the_answers_end_stays_plain(conn, fake, mo
         page.click("#next")
         return True
 
-    in_browser(monkeypatch, ["review"], (390, 844), lambda page: step_through(page, conn, on_card))
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        lambda page: step_through(page, conn, on_card),
+    )
     # Plain text until the answer shows; then the page tooltips it like any term.
     assert seen == [["Fed"], ["Fed", "U.S."]]
