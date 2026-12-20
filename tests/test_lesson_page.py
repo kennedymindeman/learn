@@ -671,10 +671,12 @@ def test_keyboard_review(conn, fake, monkeypatch):
         page.wait_for_selector("#askq:focus", timeout=3000)
         assert "Enter for next card" not in page.inner_text(".grade")
         page.keyboard.type("Why?")
+        assert page.is_disabled("#next") and page.is_disabled("#finish")
         page.keyboard.press("Escape")
         page.wait_for_selector("#next:focus")
         assert not page.locator("#help .told").count()
         page.keyboard.press("Alt+t")
+        assert page.is_disabled("#next")
         page.keyboard.press("Shift+Enter")
         assert page.input_value("#askq") == "Why?\n"
         page.keyboard.press("Enter")

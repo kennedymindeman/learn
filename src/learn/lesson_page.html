@@ -1193,7 +1193,7 @@
       function canGo() {
         if (view !== null) return; // look() set the buttons
         // Not while a request for this card is out: its answer would land on the wrong card.
-        const blocked = !!mic || locked();
+        const blocked = !!mic || locked() || !!(cur.tutor && cur.askDraft);
         $("finish").disabled = blocked;
         $("back").disabled = blocked || !hist.length;
         $("next").disabled = blocked || !ready();
@@ -1736,6 +1736,7 @@
         if (locked() || mic) return;
         cur.tutor = true;
         drawHelp();
+        canGo();
         const box = $("askq");
         box.focus();
         box.setSelectionRange(box.value.length, box.value.length);
@@ -1744,6 +1745,7 @@
         if (locked() || mic) return;
         cur.tutor = cur.picking = false;
         drawHelp();
+        canGo();
         $("next").focus();
       }
       function drawTutor() {
@@ -1857,6 +1859,7 @@
           box.oninput = () => {
             cur.askDraft = box.value;
             $("ask").disabled = !box.value.trim();
+            canGo();
           };
           $("ask").disabled = !box.value.trim();
         }
