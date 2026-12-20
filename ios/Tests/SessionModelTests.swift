@@ -634,6 +634,9 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(delay(pending, .seconds(4)), .zero)
     XCTAssertEqual(delay(nil, .seconds(4)), .seconds(1))
     XCTAssertEqual(delay(feedback(8, final: nil), .seconds(4)), .seconds(1))
+    pending.applied = true
+    XCTAssertEqual(delay(pending, .seconds(4)), .seconds(1))
+    pending.applied = false
     pending.needsGrade = true
     XCTAssertEqual(delay(pending, .seconds(4)), .seconds(1))
   }

@@ -814,7 +814,7 @@ def test_slow_pending_polls_count_toward_the_pause(one_review, monkeypatch):
         page.fill("#answer", "right")
         page.evaluate("""() => {
             const request = window.fetch, timer = window.setTimeout;
-            const times = [0, 150, 4000, 4000, 4000];
+            const times = [0, 150, 4000, 4000, 4000, 4000];
             let clock = Math.ceil(performance.now()), waiting = false;
             performance.now = () => clock;
             window.pauses = [];
@@ -830,12 +830,13 @@ def test_slow_pending_polls_count_toward_the_pause(one_review, monkeypatch):
                 waiting = true;
                 if (!times.length) throw new Error("offline");
                 return Response.json({attempt_id: Number(url.split("/").pop()),
-                    grade_status: "pending", final: null, needs_grade: times.length === 1});
+                    grade_status: "pending", final: null, applied: times.length === 2,
+                    needs_grade: times.length === 1});
             };
         }""")
         page.keyboard.press("Enter")
         page.wait_for_selector(".grade strong:text-is('Correct')")
-        assert page.evaluate("pauses") == [400, 250, 0, 400, 400]
+        assert page.evaluate("pauses") == [400, 250, 0, 400, 400, 400]
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 

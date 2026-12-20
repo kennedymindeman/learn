@@ -419,7 +419,7 @@ final class SessionModel: ObservableObject {
   /// Count a long poll toward the interval. Back off fully after a bad reply.
   static func pollDelay(_ reply: Feedback?, for aid: Int, elapsed: Duration) -> Duration {
     guard let reply, reply.attemptId == aid, reply.gradeStatus == "pending",
-      reply.final == nil, !reply.needsGrade
+      reply.final == nil, !reply.needsGrade, !reply.applied
     else { return .seconds(1) }
     return max(.zero, .seconds(1) - elapsed)
   }

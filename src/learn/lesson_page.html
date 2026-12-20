@@ -1632,6 +1632,20 @@
           await retryRequest("Couldn't confirm the saved answer.");
         }
       }
+      function pollDelay(fb, aid, started) {
+        // Only count the server wait for a valid pending grade or follow-up.
+        if (fb?.attempt_id !== aid || fb.needs_grade !== false) return 400;
+        const pending =
+          fb.grade_status === "pending" &&
+          fb.final === null &&
+          fb.applied === false;
+        const checking =
+          fb.grade_status === "done" &&
+          fb.probe?.status === "checking" &&
+          graded(fb, aid);
+        if (!pending && !checking) return 400;
+        return Math.max(0, 400 - (performance.now() - started));
+      }
       async function poll(aid) {
         // one loop per card: it keeps going while Back shows an earlier one
         const c = cur;
@@ -1642,8 +1656,7 @@
           const started = performance.now();
           const fb = await get(`/attempts/${aid}`).catch(() => null);
           if (c.attempt?.attempt_id !== aid) return;
-          const ready = graded(fb, aid);
-          if (ready) {
+          if (graded(fb, aid)) {
             const changed = fb.probe?.status !== c.fb?.probe?.status || !c.fb;
             c.fb = fb;
             c.saved = fb.final;
@@ -1655,17 +1668,7 @@
             }
             if (fb.probe?.status !== "checking") return;
           }
-          // Count a long poll toward the interval. Back off fully after a bad reply.
-          const waiting =
-            fb?.attempt_id === aid &&
-            fb.needs_grade === false &&
-            ((fb.grade_status === "pending" && fb.final === null) ||
-              (ready &&
-                fb.grade_status === "done" &&
-                fb.probe?.status === "checking"));
-          await pause(
-            waiting ? Math.max(0, 400 - (performance.now() - started)) : 400,
-          );
+          await pause(pollDelay(fb, aid, started));
         }
       }
       const probing = (fb) =>
