@@ -791,6 +791,8 @@ final class FlowTests: XCTestCase {
     shot("80-closer-but-still-lost")
     el("unclearField").tap()
     el("unclearField").typeText("Why doesn't billing see the patch?")
+    el("unclearField").typeKey(.rightArrow, modifierFlags: .command)
+    XCTAssertTrue(el("askUnclear").exists)
     shot("81-whats-still-unclear-typed")
     el("askUnclear").tap()
     wait(text("never reads"))

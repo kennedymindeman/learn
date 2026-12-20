@@ -217,6 +217,11 @@ final class PolishTests: XCTestCase {
     gone(keyboard)
     unclear.tap()
     unclear.typeText("Why billing?")
+    unclear.typeKey("m", modifierFlags: [.command, .shift])
+    unclear.typeKey(.return, modifierFlags: .command)
+    XCTAssertTrue(el("mic").exists)
+    XCTAssertTrue(el("checkAnswer").exists)
+    XCTAssertTrue(focused(unclear))
     retap(unclear)
     el("helped").tap()  // one tap with the keyboard up
     wait(el("helpedDone"))

@@ -1,57 +1,6 @@
-/// One open-ended session: reviews first, then lesson cards, until he stops or nothing is left.
 import SwiftUI
 
-// MARK: - Chrome
-
-// MARK: - Reading
-
-// MARK: - I don't get this
-
-/// Until the first tap; then what it brought has its own buttons. On a question it first asks
-/// why, and each reason gets its own help (docs/research/confused-why-cards.md).
-
-/// The card told other ways, each with "Closer, but still lost" for a slower take, then his
-/// own questions and a box to ask one. Every version can be marked "This helped".
-
-/// A card offered after "I don't get this": its question, its answer on a tap, and one tap
-/// to add it to his reviews. The card on screen stays as it is.
-
-/// A question's text, or after "The question is unclear" its rewording in its place, with
-/// the original a tap away and "This helped" to keep the rewording for the card's rewrite.
-
-/// One version: its title, its text, and one row with "This helped" and, given the
-/// version's index, "Closer, but still lost".
-
-/// A small text button's label, tapped anywhere in its 44 pt row height.
-
-// MARK: - Question
-
-/// Speak the answer: tap to record, tap to stop; the server's Whisper writes it into the
-/// box. Keyboard dictation still works too.
-
-// MARK: - Guess
-
-/// A guess before the card that teaches it: one tap, not scored, no grade. Once picked it
-/// shows the right option, and the next card teaches it.
-
-/// A typed guess at a section not read yet: kept, with its answer held until the
-/// section's break.
-
-/// A section break's look back: each guess he made before reading, beside its answer.
-
-/// A read section's break, once all of its own cards are asked (the server's words step):
-/// "Any words you marked?" opens the lookup sheet for several words in a row, one card
-/// each; closing it, or skipping, goes on with the break. `book`: nil in a break saved by
-/// an older build, which can only skip.
-
-// MARK: - Feedback
-
-/// Leave the automatic rating alone unless the learner explicitly corrects it.
-
-// MARK: - End states
-
-/// An earlier failed attempt. Continue queues it for another review.
-
+/// One open-ended session: reviews first, then lesson cards, until he stops or nothing is left.
 struct SessionView: View {
   @ObservedObject var model: SessionModel
   /// For a break's "Any words you marked?".
@@ -156,6 +105,9 @@ struct SessionView: View {
     }
   }
 }
+
+// MARK: - Chrome
+
 private struct TopBar: View {
   @ObservedObject var model: SessionModel
   var close: () -> Void
@@ -249,19 +201,24 @@ private struct BottomButton: View {
   var title: String
   var id: String
   var disabled = false
+  var asking = false
   var action: () -> Void
 
   var body: some View {
     Button(title, action: action)
-      .keyboardShortcut(.rightArrow, modifiers: .command)
+      .keyboardShortcut(asking ? nil : KeyboardShortcut(.rightArrow, modifiers: .command))
       .buttonStyle(PrimaryButtonStyle())
       .disabled(disabled)
       .accessibilityIdentifier(id)
       .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
   }
 }
+
+// MARK: - Reading
+
 private struct ReadingView: View {
   @ObservedObject var model: SessionModel
+  @FocusState private var asking: Bool
   /// The card's state as last drawn: it stays put while the card leaves, instead of
   /// showing the next card's state as it slides away.
   let snap: Snapshot?
@@ -299,7 +256,7 @@ private struct ReadingView: View {
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
           )
           .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.line))
-          OtherWays(model: model, snap: snap)
+          OtherWays(model: model, snap: snap, focused: $asking)
         }
         .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 32)
       }
@@ -307,7 +264,9 @@ private struct ReadingView: View {
       .fadesAtBottom()
       if let error = model.error { ErrorNote(text: error) }
       if step.kind == "explain" { DontGetIt(model: model, snap: snap).padding(.top, 8) }
-      BottomButton(title: "Next", id: "next", disabled: model.busy) { Task { await model.next() } }
+      BottomButton(title: "Next", id: "next", disabled: model.busy, asking: asking) {
+        Task { await model.next() }
+      }
     }
   }
 
@@ -321,6 +280,11 @@ private struct ReadingView: View {
     return (t, "")
   }
 }
+
+// MARK: - I don't get this
+
+/// Until the first tap; then what it brought has its own buttons. On a question it first asks
+/// why, and each reason gets its own help (docs/research/confused-why-cards.md).
 private struct DontGetIt: View {
   @ObservedObject var model: SessionModel
   /// The card's state as last drawn: it stays put while the card leaves, instead of
@@ -404,13 +368,16 @@ private struct DontGetIt: View {
     Task { await model.dontGetIt(reason) }
   }
 }
+
+/// The card told other ways, each with "Closer, but still lost" for a slower take, then his
+/// own questions and a box to ask one. Every version can be marked "This helped".
 private struct OtherWays: View {
   @ObservedObject var model: SessionModel
   /// The card's state as last drawn: it stays put while the card leaves, instead of
   /// showing the next card's state as it slides away.
   let snap: Snapshot?
   @State private var question = ""
-  @FocusState private var focused: Bool
+  @FocusState.Binding var focused: Bool
   @ReduceMotion private var reduce
 
   var body: some View {
@@ -479,6 +446,9 @@ private struct OtherWays: View {
     "unclear": "Rewording the question", "obvious": "Writing a case you could get wrong",
   ]
 }
+
+/// A card offered after "I don't get this": its question, its answer on a tap, and one tap
+/// to add it to his reviews. The card on screen stays as it is.
 private struct Offered: View {
   @ObservedObject var model: SessionModel
   var card: Retelling
@@ -529,6 +499,9 @@ private struct Offered: View {
     }
   }
 }
+
+/// A question's text, or after "The question is unclear" its rewording in its place, with
+/// the original a tap away and "This helped" to keep the rewording for the card's rewrite.
 private struct Prompt: View {
   @ObservedObject var model: SessionModel
   var original: String
@@ -587,6 +560,9 @@ private struct Prompt: View {
     }
   }
 }
+
+/// One version: its title, its text, and one row with "This helped" and, given the
+/// version's index, "Closer, but still lost".
 private struct Told: View {
   @ObservedObject var model: SessionModel
   var way: Retelling
@@ -635,6 +611,8 @@ private struct Told: View {
     }
   }
 }
+
+/// A small text button's label, tapped anywhere in its 44 pt row height.
 private struct Tall: View {
   var text: String
 
@@ -652,10 +630,14 @@ private struct Waiting: View {
     .accessibilityIdentifier("waiting")
   }
 }
+
+// MARK: - Question
+
 private struct QuestionView: View {
   @ObservedObject var model: SessionModel
   var step: Step
   @FocusState private var focused: Bool
+  @FocusState private var asking: Bool
   @ReduceMotion private var reduce
 
   @State private var fieldHeight: CGFloat = 0
@@ -716,7 +698,7 @@ private struct QuestionView: View {
               ErrorNote(text: error).padding(.top, 10)
             }
             Button("Check answer") { Task { await model.submit(answer) } }
-              .keyboardShortcut(.return, modifiers: .command)
+              .keyboardShortcut(asking ? nil : KeyboardShortcut(.return, modifiers: .command))
               .buttonStyle(PrimaryButtonStyle())
               .disabled(
                 answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
@@ -727,7 +709,7 @@ private struct QuestionView: View {
               .id("checkAnswer")
             // Below Check answer, which stays right under the field above the keyboard.
             DontGetIt(model: model, snap: model.snap).frame(maxWidth: .infinity).padding(.top, 4)
-            OtherWays(model: model, snap: model.snap).padding(.top, 8)
+            OtherWays(model: model, snap: model.snap, focused: $asking).padding(.top, 8)
           }
           .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
         }
@@ -833,7 +815,7 @@ private struct QuestionView: View {
         .accessibilityIdentifier("answerField")
         Spacer(minLength: 10)
         HStack {
-          MicButton(model: model)
+          MicButton(model: model, asking: asking)
           Spacer()
           if !(model.snap?.draft ?? "").isEmpty {
             Button("Clear") { model.setDraft("") }
@@ -856,8 +838,12 @@ private struct QuestionView: View {
     }
   }
 }
+
+/// Speak the answer: tap to record, tap to stop; the server's Whisper writes it into the
+/// box. Keyboard dictation still works too.
 private struct MicButton: View {
   @ObservedObject var model: SessionModel
+  var asking: Bool
 
   var body: some View {
     Button {
@@ -880,7 +866,7 @@ private struct MicButton: View {
       .frame(minHeight: 44)
       .contentShape(Rectangle())
     }
-    .keyboardShortcut("m", modifiers: .option)
+    .keyboardShortcut(asking ? nil : KeyboardShortcut("m", modifiers: [.command, .shift]))
     .disabled(model.mic == .starting || model.mic == .transcribing || model.busy)
     .accessibilityIdentifier(
       model.mic == .idle
@@ -890,6 +876,11 @@ private struct MicButton: View {
           : model.mic == .recording ? "micStop" : "transcribing")
   }
 }
+
+// MARK: - Guess
+
+/// A guess before the card that teaches it: one tap, not scored, no grade. Once picked it
+/// shows the right option, and the next card teaches it.
 private struct GuessView: View {
   @ObservedObject var model: SessionModel
   /// The card's state as last drawn: it stays put while the card leaves, instead of
@@ -975,6 +966,9 @@ private struct GuessView: View {
     }
   }
 }
+
+/// A typed guess at a section not read yet: kept, with its answer held until the
+/// section's break.
 private struct HeldGuessView: View {
   @ObservedObject var model: SessionModel
   /// The card's state as last drawn: it stays put while the card leaves, instead of
@@ -1011,6 +1005,8 @@ private struct HeldGuessView: View {
     }
   }
 }
+
+/// A section break's look back: each guess he made before reading, beside its answer.
 private struct GuessesView: View {
   @ObservedObject var model: SessionModel
   var guesses: [CheckedGuess]
@@ -1055,6 +1051,11 @@ private struct GuessesView: View {
     .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
   }
 }
+
+/// A read section's break, once all of its own cards are asked (the server's words step):
+/// "Any words you marked?" opens the lookup sheet for several words in a row, one card
+/// each; closing it, or skipping, goes on with the break. `book`: nil in a break saved by
+/// an older build, which can only skip.
 private struct WordsView: View {
   @ObservedObject var model: SessionModel
   var lookups: any LookupAPI
@@ -1105,8 +1106,12 @@ private struct WordsView: View {
     }
   }
 }
+
+// MARK: - Feedback
+
 private struct FeedbackView: View {
   @ObservedObject var model: SessionModel
+  @FocusState private var asking: Bool
   /// The card's state as last drawn: it stays put while the card leaves, instead of
   /// showing the next card's state as it slides away.
   let snap: Snapshot?
@@ -1128,6 +1133,11 @@ private struct FeedbackView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
           verdict
+          if model.feedbackUnavailable {
+            Button("Try loading the grade again") { model.retryFeedback() }
+              .buttonStyle(QuietButtonStyle(color: .sage))
+              .disabled(model.busy)
+          }
           Prompt(
             model: model, original: step.prompt ?? "", reworded: snap?.reworded,
             font: .system(size: 15), color: .text2
@@ -1143,6 +1153,9 @@ private struct FeedbackView: View {
             )
             .accessibilityIdentifier("reference")
           }
+          if feedback?.incomplete == true, let note = feedback?.note, !note.isEmpty {
+            Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
+          }
           if let why = snap?.submitted?.explanation, !why.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
               Kicker(text: "Why", symbol: "lightbulb")
@@ -1154,8 +1167,8 @@ private struct FeedbackView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("explanation")
           }
-          OtherWays(model: model, snap: snap)
-          GradeControl(feedback: feedback) { g in Task { await model.override(g) } }
+          OtherWays(model: model, snap: snap, focused: $asking)
+          GradeControl(feedback: feedback, asking: asking) { g in Task { await model.override(g) } }
             .disabled(model.busy)
           if let line = footnote {
             Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
@@ -1178,13 +1191,14 @@ private struct FeedbackView: View {
       // shrink the scroll area and move what's in it.
       DontGetIt(model: model, snap: snap).padding(.top, 8)
         .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
-      BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+      BottomButton(title: "Continue", id: "continue", disabled: model.busy, asking: asking) {
         Task { await model.next() }
       }
     }
   }
 
   var footnote: String? {
+    if model.feedbackUnavailable { return "You can still move on. Your answer was saved." }
     if failed { return "The grader didn't finish. Continue to see this card again." }
     if final == "again" {
       return step.lessonBar != nil
@@ -1200,7 +1214,7 @@ private struct FeedbackView: View {
   @ViewBuilder var verdict: some View {
     HStack(spacing: 10) {
       ZStack {
-        if failed {
+        if failed || model.feedbackUnavailable {
           Image(systemName: "arrow.clockwise").frame(width: 32, height: 32)
             .background(Color.s2, in: Circle())
         } else if pending {
@@ -1217,11 +1231,13 @@ private struct FeedbackView: View {
       .frame(width: 32, height: 32)
       // One label that swaps at once: two words fading over each other read as garble.
       Text(
-        failed
-          ? "Couldn't check this answer"
-          : pending
-            ? "Checking your answer"
-            : wrong ? "Not quite" : regradedMiss ? "Graded as known" : "That's it"
+        model.feedbackUnavailable
+          ? "Couldn't load your grade"
+          : failed
+            ? "Couldn't check this answer"
+            : pending
+              ? "Checking your answer"
+              : wrong ? "Not quite" : regradedMiss ? "Graded as known" : "That's it"
       )
       .contentTransition(.identity)
     }
@@ -1298,13 +1314,16 @@ private struct AnswerBox: View {
     .card(fill: fill, stroke: stroke, radius: 18)
   }
 }
+
+/// Leave the automatic rating alone unless the learner explicitly corrects it.
 struct GradeControl: View {
   var feedback: Feedback?
+  var asking: Bool
   var pick: (String) -> Void
 
   var body: some View {
     let correction = feedback?.correction
-    let changed = feedback?.proposed != feedback?.final && feedback?.final != nil
+    let changed = feedback?.corrected == true
     HStack {
       Text(
         changed
@@ -1325,13 +1344,16 @@ struct GradeControl: View {
         if let correction { pick(correction) }
       }
       .buttonStyle(QuietButtonStyle(color: .text2))
-      .keyboardShortcut("k", modifiers: [.command, .shift])
+      .keyboardShortcut(asking ? nil : KeyboardShortcut("k", modifiers: [.command, .shift]))
       .disabled(correction == nil)
       .accessibilityIdentifier("correctVerdict")
     }
     .padding(.horizontal, 4)
   }
 }
+
+// MARK: - End states
+
 private struct DoneView: View {
   @ObservedObject var model: SessionModel
   /// The card's state as last drawn: it stays put while the card leaves, instead of
@@ -1502,6 +1524,8 @@ private struct DoneView: View {
     }
   }
 }
+
+/// An earlier failed attempt. Continue queues it for another review.
 private struct UngradedView: View {
   @ObservedObject var model: SessionModel
   var item: Ungraded

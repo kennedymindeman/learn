@@ -52,6 +52,7 @@ final class FakeAPI: SessionAPI {
     return try submits.removeFirst().get()
   }
   var beforeFeedbackReply: (() async -> Void)?
+  var beforeGradeReply: (() async -> Void)?
   func feedback(_ attempt: Int) async throws -> Feedback {
     calls.append("feedback \(attempt)")
     guard let fb = feedbacks[attempt] else { throw APIError.status(404, "not found") }
@@ -61,6 +62,7 @@ final class FakeAPI: SessionAPI {
   func grade(_ attempt: Int, _ grade: String, client: [String: Any]) async throws -> Feedback {
     calls.append("grade \(attempt)")
     sentGrades.append(grade)
+    await beforeGradeReply?()
     if lostGradeReply {
       feedbacks[attempt] = grades.removeFirst()
       throw URLError(.networkConnectionLost)
@@ -516,6 +518,105 @@ final class SessionModelTests: XCTestCase {
     XCTAssertNil(feedback(7, final: nil).correction)
   }
 
+  func testMissingMarksAndAlternateReadings() {
+    var fb = feedback(8, final: "hard")
+    fb.ideaUnits = [IdeaUnit(unit: "X", present: true)]
+    for note in ["1 of 2 ideas; not marked as stated: Y.", "1 of 2 ideas. Missing Y."] {
+      fb.note = note
+      XCTAssertTrue(fb.incomplete)
+      XCTAssertEqual(fb.correction, "good")
+    }
+    fb.note = "2 of 2 ideas. Accurate, but uncertain."
+    XCTAssertFalse(fb.incomplete)
+    fb.ideaUnits?.append(IdeaUnit(unit: "Y", present: false))
+    for prefix in ["", "1 of 2 ideas. "] {
+      fb.note = prefix + "Right under another reading: X is enough."
+      XCTAssertFalse(fb.incomplete)
+      XCTAssertEqual(fb.correction, "again")
+    }
+  }
+
+  func testUndoAfterAFailedGradeRestoresMarkCorrect() {
+    var fb = feedback(8, final: nil)
+    fb.gradeStatus = "failed"
+    fb.needsGrade = true
+    fb.final = fb.correction
+    fb.needsGrade = false
+    XCTAssertTrue(fb.corrected)
+    XCTAssertEqual(fb.correction, "again")
+    fb.final = fb.correction
+    XCTAssertFalse(fb.corrected)
+    XCTAssertEqual(fb.correction, "good")
+  }
+
+  func testLostCorrectionShowsTheRecoveredGradeEvenIfItDiffers() async {
+    let api = FakeAPI()
+    let m = model(api, on: question(step: 3, card: 5))
+    m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
+    m.snap?.feedback = feedback(8)
+    var latest = feedback(8)
+    latest.final = "hard"
+    api.lostGradeReply = true
+    api.grades = [latest]
+    await m.override("again")
+    XCTAssertEqual(api.calls, ["grade 8", "feedback 8"])
+    XCTAssertNotNil(m.error)
+    XCTAssertEqual(m.snap?.feedback, latest)
+    XCTAssertEqual(SessionModel.saved()?.feedback, latest)
+  }
+
+  func testContinueWaitsForTheOutstandingPollBeforeRecovering() async {
+    let api = FakeAPI()
+    let m = model(api, on: question(step: 3, card: 5))
+    m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
+    var failed = feedback(8, final: nil)
+    failed.gradeStatus = "failed"
+    failed.needsGrade = true
+    api.feedbacks[8] = failed
+    api.grades = [feedback(8, final: "again")]
+    api.nexts = [.failure(APIError.needsGrade(8)), .success(question(step: 7, card: 6))]
+    api.beforeFeedbackReply = {
+      api.beforeFeedbackReply = nil
+      await m.next()
+      XCTAssertEqual(api.calls.filter { $0 == "feedback 8" }.count, 1)
+      XCTAssertTrue(api.sentGrades.isEmpty)
+    }
+    await m.refresh(8)
+    XCTAssertEqual(api.sentGrades, ["again"])
+    XCTAssertEqual(m.step?.stepId, 7)
+    XCTAssertFalse(m.busy)
+  }
+
+  func testNoPollDuringACorrection() async {
+    let api = FakeAPI()
+    let m = model(api, on: question(step: 3, card: 5))
+    m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
+    api.feedbacks[8] = feedback(8)
+    api.grades = [feedback(8, final: "again")]
+    api.beforeGradeReply = { _ = await m.refresh(8) }
+    await m.override("again")
+    XCTAssertEqual(api.calls, ["grade 8"])
+    XCTAssertEqual(m.final, "again")
+  }
+
+  func testUnavailableFeedbackRetriesThenOffersManualRetry() async throws {
+    let api = FakeAPI()
+    let m = model(api, on: question(step: 3, card: 5))
+    api.submits = [submitted()]
+    await m.submit("answer")
+    for _ in 0..<80 where !m.feedbackUnavailable {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertTrue(m.feedbackUnavailable)
+    XCTAssertEqual(api.calls.filter { $0 == "feedback 7" }.count, 3)
+    api.feedbacks[7] = feedback(7)
+    m.retryFeedback()
+    for _ in 0..<20 where m.final == nil { try await Task.sleep(for: .milliseconds(50)) }
+    XCTAssertEqual(m.final, "good")
+    XCTAssertFalse(m.feedbackUnavailable)
+    await m.end()
+  }
+
   func testFailedGradeContinuesWithoutARatingEvenIfTheReplyIsLost() async {
     for failureBeforeNext in [true, false] {
       let api = FakeAPI()
@@ -590,6 +691,22 @@ final class SessionModelTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(end, recording)
         XCTAssertLessThanOrEqual(end, transcribed)
       }
+      await m.end()
+    }
+  }
+
+  func testOnlyAppendingTextKeepsTheFirstKeystroke() async {
+    for drafts in [["x", "", "y"], ["xy", "x"], ["x", "y"], ["x", "xyz"]] {
+      let api = FakeAPI()
+      api.nexts = [.success(question(step: 3, card: 5))]
+      api.submits = [submitted()]
+      let m = SessionModel(client: api, recorder: FakeRecorder())
+      await m.begin()
+      for draft in drafts { m.setDraft(draft) }
+      await m.submit(m.snap!.draft)
+      let appended = drafts.last == "xyz"
+      XCTAssertEqual(api.lastClient["first_input_at"] != nil, appended)
+      XCTAssertEqual(api.lastClient["edits"] as? Int ?? 0, appended ? 0 : 1)
       await m.end()
     }
   }
@@ -695,8 +812,8 @@ final class SessionModelTests: XCTestCase {
       from: Data(
         """
         {"attempt_id": 4, "grade_status": "done", "proposed": "again", "final": "again", "needs_grade": false,
- "applied": false, "note": null, "idea_units": [{"unit": "u", "present": false}, {"unit": 3}, "x"],
- "reference": "R", "explanation": "E", "graduated": false, "next_review": null}
+         "applied": false, "note": null, "idea_units": [{"unit": "u", "present": false}, {"unit": 3}, "x"],
+         "reference": "R", "explanation": "E", "graduated": false, "next_review": null}
         """.utf8))
     XCTAssertEqual(fb.marks, [IdeaUnit(unit: "u", present: false)])
   }
