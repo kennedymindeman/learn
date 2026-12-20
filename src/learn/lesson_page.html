@@ -529,11 +529,277 @@
         color: var(--muted);
         font-size: 0.95rem;
       }
+      #deck {
+        display: none;
+      }
+      body.review {
+        --bg: #151d1c;
+        --surface: #202927;
+        --raised: #17211f;
+        --line: #414e49;
+        --ink: #f3f1e8;
+        --muted: #b1c0ba;
+        --accent: #8fdbba;
+        --accent-soft: #8fdbba1f;
+        --on-accent: #10241b;
+        --shadow: #0004;
+        --book: Charter, "Bitstream Charter", "Iowan Old Style", Georgia, serif;
+        height: auto;
+        min-height: 100%;
+      }
+      @media (prefers-color-scheme: light) {
+        body.review {
+          color-scheme: light;
+          --bg: #edf1eb;
+          --surface: #fffefa;
+          --raised: #f6f7f1;
+          --line: #d5dcd3;
+          --ink: #202e29;
+          --muted: #52635b;
+          --accent: #17664f;
+          --accent-soft: #17664f14;
+          --on-accent: white;
+          --warn: #924719;
+          --shadow: #20392e14;
+        }
+        .review .tip {
+          background: var(--surface);
+          border-color: var(--line);
+          box-shadow: 0 10px 30px var(--shadow);
+        }
+      }
+      .review header {
+        width: min(100%, 1240px);
+        margin: 0 auto;
+        align-items: center;
+        gap: 0.35rem 0.65rem;
+        overflow-wrap: anywhere;
+      }
+      .review #deck {
+        display: block;
+        color: var(--accent);
+      }
+      .review #title {
+        font-size: 1.1rem;
+        letter-spacing: -0.02em;
+      }
+      .review #commands {
+        margin-left: auto;
+        padding: 0.35rem 0.65rem;
+        background: transparent;
+        font-size: 0.9rem;
+      }
+      .review kbd {
+        display: inline-block;
+        border: 1px solid var(--line);
+        border-bottom-width: 2px;
+        border-radius: 5px;
+        padding: 0.12rem 0.38rem;
+        color: var(--muted);
+        background: var(--surface);
+        font: 500 0.78rem/1.3 system-ui;
+        white-space: nowrap;
+      }
+      .review .card {
+        position: relative;
+        border: 1px solid var(--line);
+        padding: clamp(1.2rem, 4vw, 2.75rem);
+        box-shadow: 0 15px 40px var(--shadow);
+      }
+      .review .card::after,
+      .review .card::before {
+        content: "";
+        position: absolute;
+        inset: 1rem 0.55rem -6px;
+        z-index: -1;
+        border: 1px solid var(--line);
+        border-radius: inherit;
+        background: var(--surface);
+      }
+      .review .card::before {
+        inset: 2rem 1.1rem -11px;
+      }
+      .prompt {
+        font: clamp(1.45rem, 2.6vw, 2rem)/1.33 var(--book);
+        letter-spacing: -0.012em;
+        text-wrap: pretty;
+        margin: 0.25rem 0 1.5rem;
+      }
+      .prompt code {
+        font-size: 0.76em;
+        white-space: normal;
+      }
+      .prompt pre code {
+        font-size: inherit;
+        white-space: pre;
+      }
+      .review .term {
+        text-decoration-color: var(--accent);
+      }
+      .review textarea::placeholder,
+      #query::placeholder {
+        color: var(--muted);
+      }
+      .review .act.primary {
+        color: var(--on-accent);
+      }
+      .review .act:disabled {
+        background: var(--raised);
+        border-color: var(--line);
+        color: var(--muted);
+        opacity: 1;
+      }
+      .review button:enabled:hover {
+        border-color: var(--accent);
+      }
+      .review .yours {
+        padding: 0.9rem 1.1rem;
+        background: var(--raised);
+        border-radius: 10px;
+      }
+      .review .label,
+      .review .kicker {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .review .grade p:first-child strong {
+        display: block;
+        font-size: 1.25rem;
+      }
+      .review .grade .row {
+        justify-content: space-between;
+      }
+      .review #micNote {
+        margin-top: 0.5rem;
+      }
+      .review nav.steps {
+        margin-top: 0.4rem;
+      }
+      .review nav.steps button.go {
+        min-width: 0;
+        color: var(--accent);
+        background: transparent;
+        border-color: transparent;
+        font-size: 1rem;
+      }
+      .review #back::before {
+        content: "← ";
+      }
+      .review #next::after {
+        content: " →";
+      }
+      .review #next {
+        margin-left: auto;
+      }
+      .review nav.steps button.go:disabled,
+      .review #dots,
+      #empty:empty {
+        display: none;
+      }
+      #menu {
+        width: min(29rem, calc(100vw - 1.5rem));
+        max-width: none;
+        max-height: 80dvh;
+        padding: 0.5rem;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: 0 18px 60px #0003;
+        font-size: 1rem;
+      }
+      #menu::backdrop {
+        background: #07191370;
+      }
+      .search,
+      #options [role="option"] {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        min-height: 46px;
+        padding: 0.4rem 0.75rem;
+      }
+      .search {
+        border-bottom: 1px solid var(--line);
+        margin-bottom: 0.45rem;
+      }
+      .search:focus-within {
+        border-color: var(--accent);
+      }
+      #query {
+        flex: 1;
+        min-width: 0;
+        background: transparent;
+        color: var(--ink);
+        border: none;
+        outline: none;
+        font: inherit;
+      }
+      #dismiss {
+        padding: 0;
+        min-width: 44px;
+      }
+      #options [role="option"] {
+        cursor: pointer;
+        border-radius: 8px;
+      }
+      #options [role="option"]:hover {
+        background: var(--raised);
+      }
+      #options [aria-selected="true"] {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      #empty,
+      #confirmEnd {
+        padding: 1rem;
+      }
+      #confirmEnd h2 {
+        margin: 0;
+        font: 1.6rem/1.25 var(--book);
+      }
+      #confirmEnd .row {
+        justify-content: flex-end;
+      }
+      @media (max-width: 600px) {
+        .review #meta {
+          order: 1;
+          flex-basis: 100%;
+        }
+        .review .act {
+          padding-inline: 0.65rem;
+        }
+      }
     </style>
   </head>
   <body>
     <header>
+      <svg
+        id="deck"
+        aria-hidden="true"
+        width="26"
+        height="26"
+        viewBox="0 0 26 26"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linejoin="round"
+        stroke-linecap="round"
+      >
+        <rect x="2.5" y="3.5" width="21" height="13.5" rx="2.5" />
+        <path d="M5 20h16M8 23h10M7 9h8M7 12h4" />
+      </svg>
       <span class="title" id="title"></span><span id="meta"></span>
+      <button
+        class="act"
+        id="commands"
+        aria-haspopup="dialog"
+        aria-keyshortcuts="Control+k Meta+k"
+        hidden
+      >
+        Commands <kbd id="keys">Ctrl+K</kbd>
+      </button>
     </header>
     <main id="main">
       <div class="left">
@@ -547,11 +813,52 @@
         <nav class="steps">
           <button class="go" id="back">Back</button>
           <div class="dots" id="dots" aria-hidden="true"></div>
-          <button class="go" id="finish" hidden>Finish</button>
           <button class="go primary" id="next">Next</button>
         </nav>
       </div>
     </main>
+    <dialog id="menu" aria-label="Review commands">
+      <div id="palette">
+        <div class="search">
+          <input
+            id="query"
+            aria-label="Search commands"
+            placeholder="Search commands"
+            autocomplete="off"
+            spellcheck="false"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="options"
+            aria-autocomplete="list"
+            autofocus
+          />
+          <button id="dismiss" class="act quiet" aria-label="Close commands">
+            Esc
+          </button>
+        </div>
+        <div id="options" role="listbox" aria-label="Commands"></div>
+        <p id="empty" class="hint" role="status"></p>
+      </div>
+      <div id="confirmEnd" hidden>
+        <h2>End review?</h2>
+        <p id="consequences">
+          Submitted answers count. Unanswered cards stay available. Unsent text
+          may be lost.
+        </p>
+        <div class="row">
+          <button class="act" id="cancelEnd" aria-describedby="consequences">
+            Cancel
+          </button>
+          <button
+            class="act primary"
+            id="finish"
+            aria-describedby="consequences"
+          >
+            End review
+          </button>
+        </div>
+      </div>
+    </dialog>
     <script type="application/json" id="data">
       /*DATA*/
     </script>
@@ -1035,6 +1342,8 @@
 
       function stop(text) {
         cur = null;
+        $("menu").close();
+        $("commands").hidden = true;
         $("main").classList.add("solo");
         $("card").innerHTML =
           `<p>${esc(text)}</p><p class="hint">You can close this tab.</p>`;
@@ -1097,8 +1406,7 @@
           fail(e);
         } finally {
           moving = false;
-          if (cur) canGo();
-          else $("finish").disabled = $("next").disabled = false;
+          if (cur || !$("commands").hidden) canGo();
         }
       }
       const told = (fb) =>
@@ -1204,6 +1512,11 @@
       }
       function canGo() {
         if (view !== null) return; // look() set the buttons
+        if (!cur) {
+          // The first step failed. Allow retry or end, even after an end error.
+          $("finish").disabled = $("next").disabled = moving;
+          return;
+        }
         // Not while a request for this card is out: its answer would land on the wrong card.
         const blocked = !!mic || locked() || !!(cur.tutor && cur.askDraft);
         $("finish").disabled = blocked;
@@ -1240,7 +1553,9 @@
                   ? "Check"
                   : ""; // a review's header already says Review
           const kick = [tag, s.book && esc(s.book)].filter(Boolean).join(" · ");
-          h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.prompt));
+          h =
+            (kick ? `<p class="kicker">${kick}</p>` : "") +
+            `<div class="prompt">${g(md(s.prompt))}</div>`;
           if (s.guess && (whyStep ??= s.step_id) === s.step_id) h += WHY_GUESS;
           if (s.options)
             h +=
@@ -1957,12 +2272,179 @@
         if (cur.tutor) $("askq").focus();
       }
 
+      // Use the same buttons (and their locks) as the card. Only End review
+      // takes a second step, with focus on Cancel.
+      const menu = $("menu"),
+        query = $("query"),
+        options = $("options");
+      function availableCommands() {
+        if ($("resend")) return [["resend", "Try again"]];
+        if (moving || cur?.busy || cur?.wait) return [];
+        if (mic)
+          return [
+            [
+              "mic",
+              $("mic").textContent === "Cancel"
+                ? "Cancel dictation"
+                : "Stop dictation",
+              "Alt+M",
+            ],
+          ];
+        const commands = [
+          ["submit", "Check answer", "Enter"],
+          ["probesend", "Answer follow-up", "Enter"],
+          ["ask", "Send question", cur?.tutor ? "Enter" : ""],
+          [
+            "next",
+            cur ? "Next card" : "Try again",
+            cur && !cur.tutor ? "Enter" : "",
+          ],
+          ["back", "Back", "Alt+B"],
+          ["mic", "Dictate", "Alt+M"],
+          ["tutor", "Ask tutor", "Alt+T"],
+          ["closeTutor", "Back to card", "Esc"],
+          ["dgt", $("dgt")?.textContent],
+          ["retry", "Try again"],
+        ].filter(([id]) => {
+          const button = $(id);
+          return (
+            button && !button.disabled && !button.closest("[hidden], [inert]")
+          );
+        });
+        if (!$("finish").disabled) commands.push(["finish", "End review"]);
+        return commands;
+      }
+      function selectOption(option) {
+        options
+          .querySelector('[aria-selected="true"]')
+          ?.setAttribute("aria-selected", "false");
+        if (!option) return query.removeAttribute("aria-activedescendant");
+        option.setAttribute("aria-selected", "true");
+        query.setAttribute("aria-activedescendant", option.id);
+        option.scrollIntoView({ block: "nearest" });
+      }
+      function listCommands() {
+        if (!menu.open || $("palette").hidden) return;
+        const previous = query.getAttribute("aria-activedescendant");
+        const term = query.value.trim().toLowerCase();
+        options.replaceChildren();
+        for (const [id, label, keys] of availableCommands()) {
+          if (!label.toLowerCase().includes(term)) continue;
+          const option = document.createElement("div");
+          option.setAttribute("role", "option");
+          option.id = "command-" + id;
+          option.textContent = label;
+          if (keys) {
+            const key = document.createElement("kbd");
+            key.textContent = keys;
+            option.append(key);
+          }
+          option.onclick = () => chooseCommand(id);
+          options.append(option);
+        }
+        $("empty").textContent = options.childElementCount
+          ? ""
+          : term
+            ? "No matching commands"
+            : "Waiting for a response…";
+        selectOption($(previous) || options.firstElementChild);
+      }
+      function chooseCommand(id) {
+        if (!availableCommands().some(([key]) => key === id)) return;
+        if (id === "finish") {
+          $("palette").hidden = true;
+          $("confirmEnd").hidden = false;
+          $("cancelEnd").focus();
+          return;
+        }
+        menu.close();
+        $(id).click();
+      }
+      function openCommands() {
+        closeFrom(0);
+        $("palette").hidden = false;
+        $("confirmEnd").hidden = true;
+        query.value = "";
+        query.removeAttribute("aria-activedescendant");
+        menu.showModal();
+        listCommands();
+      }
+      function dismissCommands() {
+        menu.close();
+        // A server reply may have replaced the control the dialog opened from.
+        if (document.activeElement === document.body) {
+          const target = document.querySelector(
+            "#resend, #card textarea:enabled, #next:enabled",
+          );
+          target?.focus();
+        }
+      }
+      function commandKey(e) {
+        e.stopPropagation();
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === "Escape" || commandShortcut(e)) {
+          e.preventDefault();
+          if (!e.repeat) dismissCommands();
+        } else if (e.key === "Enter" && (e.repeat || e.target === query)) {
+          e.preventDefault();
+          if (!e.repeat)
+            options.querySelector('[aria-selected="true"]')?.click();
+        } else if (
+          e.target === query &&
+          ["ArrowDown", "ArrowUp"].includes(e.key)
+        ) {
+          e.preventDefault();
+          const active = options.querySelector('[aria-selected="true"]');
+          selectOption(
+            e.key === "ArrowDown"
+              ? active?.nextElementSibling || options.firstElementChild
+              : active?.previousElementSibling || options.lastElementChild,
+          );
+        }
+      }
+      const commandShortcut = (e) =>
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "k";
+      function bindCommands() {
+        if (/Mac|iPhone|iPad/.test(navigator.platform))
+          $("keys").textContent = "⌘K";
+        $("commands").hidden = false;
+        $("commands").onclick = openCommands;
+        menu.onkeydown = commandKey;
+        query.oninput = listCommands;
+        $("dismiss").onclick = $("cancelEnd").onclick = dismissCommands;
+        menu.oncancel = (e) => {
+          e.preventDefault();
+          dismissCommands();
+        };
+        $("finish").onclick = () => {
+          menu.close();
+          finish();
+        };
+        // A grade, retry or microphone permission can arrive while searching.
+        new MutationObserver(listCommands).observe($("main"), {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["disabled", "hidden"],
+        });
+      }
       function reviewKey(e) {
+        if (commandShortcut(e) && !$("commands").hidden && !e.isComposing) {
+          e.preventDefault();
+          if (!e.repeat) openCommands();
+          return;
+        }
         if (e.defaultPrevented || !cur || moving) return;
         if (e.isComposing || e.keyCode === 229) return;
         if (
           e.repeat &&
-          (e.key === "Enter" || e.altKey || e.target.tagName === "BUTTON")
+          (e.key === "Enter" ||
+            e.key === "Escape" ||
+            e.altKey ||
+            e.target.tagName === "BUTTON")
         ) {
           e.preventDefault();
           return;
@@ -2045,6 +2527,7 @@
       }
 
       function runSession() {
+        document.body.classList.add("review");
         document.addEventListener("keydown", reviewKey);
         document.addEventListener("visibilitychange", () => {
           if (document.hidden && mic) endMic(mic, "Dictation canceled.");
@@ -2059,8 +2542,7 @@
           if (mic) endMic(mic, "Dictation canceled.");
         });
         $("back").title = "Alt+B";
-        $("finish").hidden = false;
-        $("finish").onclick = finish;
+        bindCommands();
         $("back").disabled = true;
         $("back").onclick = () => look((view ?? hist.length) - 1);
         $("next").onclick = () =>
