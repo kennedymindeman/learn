@@ -23,6 +23,7 @@ delegates to the saved original.</p>"""
 def isolate(tmp_path, monkeypatch):
     """Point the database at a temp file; make any real model call or fetch fail loudly."""
     monkeypatch.setenv("LEARN_DB", str(tmp_path / "learn.db"))
+    monkeypatch.setenv("LEARN_CORRECTION_MODEL", "")
     monkeypatch.setattr(jev, "CONFIG", tmp_path / ".config")
     monkeypatch.setenv(
         "PATH", str(tmp_path)

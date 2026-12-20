@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from fsrs import Card, Rating, Scheduler
 
-from learn import grading, jev, lessons, reading, store, streak
+from learn import corrections, grading, jev, lessons, reading, store, streak
 
 DAILY_REVIEW_CAP = 100  # reviews served per local day
 BUDGET_START = 15  # minutes a day of forecast reviews a new lesson or break must fit
@@ -819,6 +819,15 @@ def next_step(conn, sid: int) -> dict | None:
     return out | _served_question(conn, sid, step)
 
 
+def _scheduled_recall(card, step):
+    return (
+        card["kind"] == "free"
+        and card["fsrs_card"] is not None
+        and step["lesson_id"] is None
+        and not step["retry"]
+    )
+
+
 def _served_question(conn, sid, step) -> dict:
     """A served question step's fields beyond the step's own."""
     card = reading.shown(conn, store.get_card(conn, step["card_id"]))
@@ -829,6 +838,9 @@ def _served_question(conn, sid, step) -> dict:
         q["book"] = title
     if guess := _guess(step):  # its card's question, as a pick among the guess options
         q |= {"type": "mc", "options": guess["options"]}
+    is_guess = guess is not None or reading.is_guess(conn, step)
+    if not is_guess and _scheduled_recall(card, step):
+        corrections.warm()
     # Shared glossary terms whose tooltip would give the answer away: hidden until it shows.
     # The terms go along, so a page open since before a term's edit shows what was judged.
     terms = store.glossary(conn)
@@ -845,7 +857,7 @@ def _served_question(conn, sid, step) -> dict:
         "lesson": step["lesson_id"] is not None,
         "final_block": bool(step["final_block"]),
         "retry": bool(step["retry"]),
-        "guess": guess is not None or reading.is_guess(conn, step),
+        "guess": is_guess,
     }
 
 
@@ -1151,6 +1163,34 @@ def _rate_recall(conn, card, att, grade):
     return grade | {"proposed": rating, "reason": "", "prompt_version": version}
 
 
+def _review_note(conn, card, att, grade, probe):
+    note = grade["reason"]
+    if (
+        grade["proposed"] not in (Rating.Again, Rating.Hard)
+        or grade.get("other_reading")
+        or probe
+        or not grade["idea_units"]
+        or att["grade_tries"] != 1
+        or att["final"] is not None
+        or card["version"] != att["card_version"]
+    ):
+        return note
+    step = conn.execute(
+        "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
+    ).fetchone()
+    if not step or not _scheduled_recall(card, step):
+        return note
+    marks = grade["idea_units"]
+    required = grading._required(json.loads(card["idea_units"]), marks)
+    missing = grading._unmarked(required, marks)
+    if any(unit.strip() for unit in missing):
+        return (
+            corrections.correct(card["prompt"], card["answer"], att["answer"], missing)
+            or note
+        )
+    return note
+
+
 def _grade_job(path, aid):
     conn = None
     try:
@@ -1171,6 +1211,7 @@ def _grade_job(path, aid):
             g = _rate_recall(conn, card, att, g)
             proposed = g["proposed"] and int(g["proposed"])
             probe = grading.probe(card, att["answer"], g)
+            note = _review_note(conn, card, att, g, probe)
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade, and
             # then a follow-up is moot. With a follow-up, the proposal is the grade that
@@ -1185,7 +1226,7 @@ def _grade_job(path, aid):
                     json.dumps(g["idea_units"]),
                     proposed,
                     proposed,
-                    g["reason"],
+                    note,
                     g.get("other_reading"),
                     g["model"],
                     g["prompt_version"],
