@@ -1568,6 +1568,26 @@ def _set_grade(conn, aid, grade, client):
     return {"rescheduled": rescheduled} if rescheduled is not None else {}
 
 
+def _feedback_marks(card, att):
+    """Include required ideas the grader skipped, without changing the stored marks."""
+    marks = json.loads(att["idea_units"] or "null")
+    if (
+        att["proposed"] != Rating.Hard
+        or att["other_reading"]
+        or card["kind"] != "free"
+        or card["version"] != att["card_version"]
+        or marks is None
+    ):
+        return marks, False
+    required = grading._required(json.loads(card["idea_units"]), marks)
+    missing = grading._unmarked(required, marks)
+    named = {grading._norm(m["unit"]) for m in marks}
+    for unit in missing:
+        if grading._norm(unit) not in named:
+            marks.append({"unit": unit, "present": False})
+    return marks, bool(missing)
+
+
 def _view(conn, att) -> dict:
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     step = conn.execute(
@@ -1584,6 +1604,7 @@ def _view(conn, att) -> dict:
             "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)
         ).fetchone()
     )
+    marks, incomplete = _feedback_marks(card, att)
     name = lambda r: r is not None and Rating(r).name.lower() or None
     return {
         "attempt_id": att["id"],
@@ -1593,7 +1614,9 @@ def _view(conn, att) -> dict:
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
         "note": att["reason"],
-        "idea_units": json.loads(att["idea_units"] or "null"),
+        "idea_units": marks,
+        "incomplete": incomplete,
+        "other_reading": att["other_reading"],
         "answer": att["answer"],
         "reference": guess["answer"] if guess else card["answer"],
         "explanation": "" if guess else card["explanation"],

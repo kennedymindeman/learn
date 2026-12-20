@@ -1002,11 +1002,11 @@
                   body: JSON.stringify(body || {}),
                 },
         );
-        const out = await r.json().catch(() => ({}));
+        const out = r.ok ? await r.json() : await r.json().catch(() => ({}));
         if (!r.ok)
           throw Object.assign(
-            new Error(out.error || `The server answered ${r.status}.`),
-            { body: out },
+            new Error(out?.error || `The server answered ${r.status}.`),
+            { body: out, status: r.status },
           );
         return out;
       }
@@ -1024,7 +1024,23 @@
         $("note").textContent = e.message || String(e);
       }
 
+      async function saveGrade(c, client) {
+        const aid = c.attempt.attempt_id;
+        const grade = c.grade !== c.saved ? c.grade : null;
+        if (!grade && !client) return;
+        try {
+          const fb = await post(`/attempts/${aid}/grade`, { grade, client });
+          if (!graded(fb, aid)) throw new Error("Couldn't confirm the grade.");
+          c.saved = fb.final;
+        } catch (e) {
+          // A correction may have landed. Undo still uses the original verdict in c.fb.
+          c.saved = (await readAttempt(aid, graded)).final;
+          throw e;
+        }
+      }
+
       async function advance() {
+        if (moving) return;
         if (cur?.setup) {
           cur.setup = false;
           return draw();
@@ -1034,9 +1050,9 @@
         const prev = cur?.attempt && !cur.step.guess ? cur : null;
         try {
           if (prev)
-            await post(`/attempts/${prev.attempt.attempt_id}/grade`, {
-              grade: prev.grade !== prev.fb?.final ? prev.grade : null,
-              client: { revealed_at: prev.revealed, graded_at: now() },
+            await saveGrade(prev, {
+              revealed_at: prev.revealed,
+              graded_at: now(),
             });
           const step = await post(`/sessions/${sid}/next`); // moving on applies that grade
           $("note").textContent = prev
@@ -1062,11 +1078,10 @@
           draw();
         } catch (e) {
           fail(e);
-          $("next").disabled = false;
-          $("back").disabled = !hist.length;
         } finally {
           moving = false;
-          $("finish").disabled = false;
+          if (cur) canGo();
+          else $("finish").disabled = $("next").disabled = false;
         }
       }
       const told = (fb) =>
@@ -1108,14 +1123,12 @@
       }
 
       async function finish() {
+        if (moving) return;
         if (view !== null) look(null);
         moving = true;
         $("back").disabled = $("next").disabled = $("finish").disabled = true;
         try {
-          if (cur?.attempt && cur.grade && cur.grade !== cur.fb?.final)
-            await post(`/attempts/${cur.attempt.attempt_id}/grade`, {
-              grade: cur.grade,
-            });
+          if (cur?.grade) await saveGrade(cur);
           await post(`/sessions/${sid}/end`); // what is left open is picked up next time
           stop("Session ended.");
         } catch (e) {
@@ -1167,25 +1180,20 @@
         canGo();
         $("answer")?.focus();
       }
+      const locked = () => moving || cur.busy || cur.wait || view !== null;
+      function ready() {
+        if (cur.setup || cur.step.kind !== "question") return true;
+        return (
+          cur.attempt && (cur.step.guess || (cur.grade && !probing(cur.fb)))
+        );
+      }
       function canGo() {
         if (view !== null) return; // look() set the buttons
-        const fb = cur.fb;
         // Not while a request for this card is out: its answer would land on the wrong card.
-        $("finish").disabled = !!mic || !!cur.busy;
-        $("back").disabled = !hist.length || !!cur.busy || !!cur.wait || !!mic;
-        $("next").disabled =
-          !!mic ||
-          !!cur.busy ||
-          !(
-            cur.setup ||
-            cur.step.kind !== "question" ||
-            (cur.attempt &&
-              (cur.step.guess ||
-                (fb &&
-                  fb.grade_status !== "pending" &&
-                  !probing(fb) &&
-                  cur.grade)))
-          );
+        const blocked = !!mic || locked();
+        $("finish").disabled = blocked;
+        $("back").disabled = blocked || !hist.length;
+        $("next").disabled = blocked || !ready();
       }
 
       function drawQ() {
@@ -1253,6 +1261,12 @@
               gradeHtml();
         }
         $("q").innerHTML = h;
+        wireAnswers(s);
+        document.querySelectorAll("#card code").forEach((c) => {
+          if (c.textContent.length > 26) c.classList.add("wrap");
+        });
+      }
+      function wireAnswers(s) {
         $("q")
           .querySelectorAll(".opts button")
           .forEach((b) => (b.onclick = () => submit(s.options[+b.dataset.k])));
@@ -1274,13 +1288,7 @@
           $("submit").disabled = !box.value.trim();
           $("submit").onclick = () => submit(box.value);
         }
-        if ($("correct"))
-          $("correct").onclick = () => {
-            if (moving || view !== null) return;
-            cur.grade = $("correct").dataset.grade;
-            drawQ();
-            canGo();
-          };
+        if ($("correct")) $("correct").onclick = correct;
         const pbox = $("probeans");
         if (pbox) {
           pbox.oninput = () => {
@@ -1292,9 +1300,12 @@
           pbox.focus();
         }
         if ($("mic")) $("mic").onclick = toggleMic;
-        document.querySelectorAll("#card code").forEach((c) => {
-          if (c.textContent.length > 26) c.classList.add("wrap");
-        });
+      }
+      function correct() {
+        if (locked()) return;
+        cur.grade = $("correct").dataset.grade;
+        drawQ();
+        canGo();
       }
       function gradeHtml() {
         const fb = cur.fb;
@@ -1313,25 +1324,29 @@
             answerControls("probesend", "Answer") +
             "</div>"
           );
+        return verdictHtml(fb, fb.idea_units || []);
+      }
+      function verdict(fb, marks, changed) {
+        if (fb.needs_grade && !changed)
+          return { label: "Couldn't check this answer" };
+        if (cur.grade === "again") return { label: "Incorrect" };
+        if (
+          cur.grade === "hard" &&
+          (fb.incomplete ?? marks.some((u) => !u.present))
+        )
+          return { label: "Not quite" };
+        return { label: "Correct", correct: true };
+      }
+      function verdictHtml(fb, marks) {
         const original = fb.final || "again",
           changed = cur.grade !== original;
-        const marks = fb.idea_units || [];
-        const incomplete =
-          cur.grade === "hard" && marks.some((u) => !u.present);
-        const correct = cur.grade !== "again" && !incomplete;
-        const failed = fb.needs_grade && !changed;
-        const verdict = failed
-          ? "Couldn't check this answer"
-          : correct
-            ? "Correct"
-            : incomplete
-              ? "Not quite"
-              : "Incorrect";
-        const note = failed
-          ? "You'll see it again."
-          : changed || correct
+        const { label, correct } = verdict(fb, marks, changed);
+        const note =
+          changed || (correct && !fb.other_reading)
             ? ""
-            : fb.note;
+            : fb.needs_grade
+              ? "You'll see it again."
+              : fb.note;
         const units = changed
           ? ""
           : marks
@@ -1347,7 +1362,10 @@
             ? "Mark incorrect"
             : "Mark correct";
         return (
-          `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${verdict}</strong> ${esc(note)}</p>` +
+          `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${label}</strong> ${esc(note)}</p>` +
+          (!changed && fb.other_reading && !note?.includes(fb.other_reading)
+            ? `<p>Another reading: ${esc(fb.other_reading)}</p>`
+            : "") +
           (units ? `<ul class="units">${units}</ul>` : "") +
           (fb.probe?.answer
             ? `<p class="said">Follow-up: ${esc(fb.probe.question)} You said: ${esc(fb.probe.answer)}</p>`
@@ -1365,7 +1383,7 @@
           device: "web",
           input_mode: cur.voice ? "voice" : "typed",
           hints: cur.tried.size,
-          events: cur.events,
+          events: [...cur.events],
           first_input_at: cur.interrupted ? undefined : cur.first,
           recall_end_at: cur.voice && !cur.interrupted ? cur.voice : submitted,
         };
@@ -1418,6 +1436,7 @@
 
       function endMic(m, message) {
         if (mic !== m) return;
+        if (m.recorder && !m.accepted) m.card.interrupted = true;
         mic = null;
         releaseMic(m);
         if (cur !== m.card || !m.box.isConnected) return;
@@ -1448,6 +1467,7 @@
               m,
               "Didn't hear anything. Try again or type your answer.",
             );
+          m.accepted = true;
           const draft = [m.box.value.trimEnd(), text].filter(Boolean).join(" ");
           m.box.value = draft;
           if (m.box.id === "answer") {
@@ -1461,8 +1481,8 @@
         }
       }
 
-      async function toggleMic() {
-        if (moving || view !== null || cur.busy || cur.wait) return;
+      function toggleMic() {
+        if (locked()) return;
         if (mic) {
           if (mic.recorder?.state !== "recording")
             return endMic(mic, "Dictation canceled.");
@@ -1470,6 +1490,9 @@
           $("mic").textContent = "Cancel";
           return releaseMic(mic);
         }
+        return startMic();
+      }
+      async function startMic() {
         const m = (mic = {
           card: cur,
           box: $("answer") || $("probeans"),
@@ -1509,35 +1532,60 @@
         }
       }
 
-      async function submit(text) {
-        if (
-          !text.trim() ||
-          cur.busy ||
-          moving ||
-          mic ||
-          cur.attempt ||
-          view !== null
-        )
-          return;
-        const step = cur.step;
-        cur.busy = true;
+      function lockQuestion() {
         canGo();
         $("q")
           .querySelectorAll("button")
           .forEach((b) => (b.disabled = true));
         if ($("answer")) $("answer").readOnly = true;
-        try {
-          let a;
+      }
+
+      async function recordAnswer(body) {
+        // A step accepts one answer. Replay the exact draft once if its reply is lost.
+        let retry = false;
+        for (;;) {
           try {
-            a = await post(`/sessions/${sid}/attempts`, {
-              step_id: step.step_id,
-              answer: text,
-              client: signals(),
-            });
+            const a = await post(`/sessions/${sid}/attempts`, body);
+            if (!Number.isInteger(a?.attempt_id))
+              throw new Error("Missing answer receipt.");
+            return a;
           } catch (e) {
-            if (!e.body?.answered) throw e;
-            a = await get(`/attempts/${e.body.attempt_id}`); // answered already, say before a reload
+            if (
+              e.status === 409 &&
+              e.body?.answered &&
+              Number.isInteger(e.body.attempt_id)
+            )
+              return readAttempt(
+                e.body.attempt_id,
+                (a) => typeof a.answer === "string",
+              );
+            if (e.status) throw e;
+            if (retry) await retryRequest("Couldn't confirm your answer.");
+            retry = true;
           }
+        }
+      }
+      function retryRequest(message) {
+        $("note").innerHTML =
+          `${esc(message)} <button class="act" id="resend">Try again</button>`;
+        return new Promise((resolve) => {
+          $("resend").onclick = () => {
+            $("note").textContent = "";
+            resolve();
+          };
+        });
+      }
+      async function submit(text) {
+        if (!text.trim() || locked() || mic || cur.attempt) return;
+        const step = cur.step;
+        cur.busy = true;
+        lockQuestion();
+        try {
+          const a = await recordAnswer({
+            step_id: step.step_id,
+            answer: text,
+            client: signals(),
+          });
           if (cur?.step !== step) return;
           shown(a, text);
         } catch (e) {
@@ -1553,11 +1601,33 @@
       }
       function shown(a, text) {
         // the answer is in: show the reference, then wait for the grade
+        if (cur.attempt) return;
         cur.attempt = a;
-        cur.answer = text;
+        cur.answer = a.answer ?? text;
         cur.revealed = now();
         $("note").textContent = "";
         if (!cur.step.guess) poll(a.attempt_id);
+      }
+      const pause = () => new Promise((r) => setTimeout(r, 400));
+      function graded(fb, aid) {
+        if (fb?.attempt_id !== aid) return false;
+        if (fb.needs_grade)
+          return (
+            fb.grade_status === "failed" &&
+            fb.needs_grade === true &&
+            fb.final == null
+          );
+        return (
+          ["done", "failed"].includes(fb.grade_status) &&
+          ["again", "hard", "good", "easy"].includes(fb.final)
+        );
+      }
+      async function readAttempt(aid, check) {
+        for (;;) {
+          const a = await get(`/attempts/${aid}`).catch(() => null);
+          if (a?.attempt_id === aid && check(a, aid)) return a;
+          await retryRequest("Couldn't confirm the saved answer.");
+        }
       }
       async function poll(aid) {
         // one loop per card: it keeps going while Back shows an earlier one
@@ -1568,10 +1638,11 @@
         ) {
           const fb = await get(`/attempts/${aid}`).catch(() => null);
           if (c.attempt?.attempt_id !== aid) return;
-          if (fb && fb.grade_status !== "pending") {
+          if (graded(fb, aid)) {
             const changed = fb.probe?.status !== c.fb?.probe?.status || !c.fb;
             c.fb = fb;
-            c.grade = fb.final || fb.proposed || "again";
+            c.saved = fb.final;
+            c.grade = fb.final || "again";
             if (cur === c && changed) {
               drawQ();
               drawHelp();
@@ -1579,7 +1650,7 @@
             }
             if (fb.probe?.status !== "checking") return;
           }
-          await new Promise((r) => setTimeout(r, 400));
+          await pause();
         }
       }
       const probing = (fb) =>
@@ -1589,7 +1660,7 @@
       async function answerProbe(text) {
         const c = cur,
           aid = c.attempt.attempt_id;
-        if (!text.trim() || c.busy || moving || mic || view !== null) return;
+        if (!text.trim() || locked() || mic) return;
         c.busy = true;
         drawQ();
         canGo();
@@ -1743,17 +1814,16 @@
           );
       }
       async function confuse(body, wait) {
-        if (moving || mic || cur.busy || view !== null) return;
+        if (locked() || mic) return;
         const step = cur.step;
         cur.interrupted = true;
         Object.assign(cur, { wait, err: null, retry: null, picking: false });
         drawHelp();
-        canGo();
+        lockQuestion();
         try {
           const out = await post(`/steps/${step.step_id}/confusing`, body);
           if (cur?.step !== step) return;
-          if (out.submitted)
-            shown(out.submitted, out.submitted.answer || "I don't know"); // a miss, recorded
+          if (out.submitted) shown(out.submitted, "I don't know");
           if (body.reason) cur.tried.add(body.reason);
           out.sections.forEach((sec, index) =>
             cur.help.push({ cid: out.confusion_id, index, sec }),
@@ -1789,7 +1859,10 @@
         }
         if (e.key === "Escape" && mic)
           return endMic(mic, "Dictation canceled.");
-        if (e.shiftKey || cur.busy) return;
+        if (e.shiftKey || cur.busy || cur.wait) return;
+        reviewShortcut(e);
+      }
+      function reviewShortcut(e) {
         if (e.altKey && !e.ctrlKey && !e.metaKey) {
           const id = { KeyM: "mic", KeyC: "correct", KeyB: "back" }[e.code];
           if (id && $(id)) {
@@ -1807,9 +1880,7 @@
           return;
         if (e.key === "Enter") {
           e.preventDefault();
-          if (view === null && $("answer")) $("submit").click();
-          else if (view === null && $("probeans")) $("probesend").click();
-          else if (!e.ctrlKey && !e.metaKey) $("next").click();
+          reviewEnter(e);
         } else if (
           !e.repeat &&
           !e.ctrlKey &&
@@ -1820,6 +1891,11 @@
             .querySelectorAll("#q .opts button")
             [Number(e.key) - 1]?.click();
         }
+      }
+      function reviewEnter(e) {
+        if (view === null && $("answer")) $("submit").click();
+        else if (view === null && $("probeans")) $("probesend").click();
+        else if (!e.ctrlKey && !e.metaKey) $("next").click();
       }
 
       if (RUN) {

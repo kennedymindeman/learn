@@ -705,9 +705,178 @@ def test_keyboard_choice(conn, fake, monkeypatch):
     )
 
 
+@pytest.fixture
+def one_review(conn, fake):
+    cid = store.add_card(conn, "Question?", "A", "src", idea_units=["X", "Y"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+
+@pytest.mark.parametrize("reading", [None, "A refers to the first item."])
+def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
+    def omitted(prompt):
+        out, model = fake(prompt)
+        if reading:
+            out.update(verdict="close", has_other_reading=True, other_reading=reading)
+            out["idea_units"][1]["present"] = False
+        else:
+            out["idea_units"][1]["unit"] = "Z"
+        return out, model
+
+    monkeypatch.setattr(llm, "ask", omitted)
+
+    def drive(page):
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong")
+        assert page.inner_text(".grade strong") == (
+            "Correct" if reading else "Not quite"
+        )
+        assert (reading or "not marked as stated: Y") in page.inner_text(".grade")
+        assert ("Mark incorrect" if reading else "Mark correct") in page.inner_text(
+            "#correct"
+        )
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+@pytest.mark.parametrize("button", ["next", "finish"])
+def test_undo_after_lost_grade_reply(one_review, conn, monkeypatch, button):
+    def lose_reply(route):
+        route.fetch()
+        route.abort()
+
+    def drive(page):
+        page.route("**/grade", lose_reply, times=1)
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        page.keyboard.press("Alt+c")
+        with page.expect_response("**/attempts/*"):
+            page.click("#" + button)
+        expect(page.locator("#" + button)).to_be_enabled()
+        assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Again
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Correct"
+        page.click("#" + button)
+        page.wait_for_selector("text=You can close this tab.")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
+
+
+def test_lost_submission_recovers_saved_answer(one_review, monkeypatch):
+    submitted = []
+
+    def record(route):
+        submitted.append(route.request.post_data_json)
+        if len(submitted) == 1:
+            # An earlier answer landed on this step and the reply was lost.
+            route.fetch(post_data=submitted[0] | {"answer": "wrong"})
+            route.abort()
+        else:
+            route.continue_()
+
+    def drive(page):
+        page.route("**/attempts", record)
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong", timeout=5000)
+        assert "wrong" in page.inner_text(".yours")
+        assert page.inner_text(".grade strong") == "Incorrect"
+        page.click("#finish")
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={
+            "Failed to load resource: net::ERR_FAILED",
+            "Failed to load resource: the server responded with a status of 409 (Conflict)",
+        },
+    )
+    assert submitted == [submitted[0]] * 2
+
+
+def test_unverified_grade_cannot_advance(one_review, conn, monkeypatch):
+    replies = iter(
+        [
+            '{"grade_status":',
+            "{}",
+            '{"attempt_id":1,"grade_status":"done"}',
+            '{"attempt_id":-1,"grade_status":"done","final":"again"}',
+        ]
+    )
+
+    def drive(page):
+        page.route(
+            "**/attempts/*", lambda route: route.fulfill(body=next(replies)), times=4
+        )
+        page.fill("#answer", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong", timeout=5000)
+        assert page.inner_text(".grade strong") == "Correct"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
+
+
+def test_finish_stays_disabled_when_grade_arrives(one_review, monkeypatch):
+    def drive(page):
+        grade, end = [], []
+        page.route("**/attempts/*", lambda route: grade.append(route))
+        page.route("**/end", lambda route: end.append(route))
+        page.fill("#answer", "right")
+        with page.expect_request("**/attempts/*"):
+            page.keyboard.press("Enter")
+        with page.expect_request("**/end"):
+            page.click("#finish")
+        grade[0].continue_()
+        page.wait_for_selector(".grade strong")
+        assert page.is_disabled("#finish") and page.is_disabled("#next")
+        end[0].continue_()
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+def test_help_excludes_a_second_submission(one_review, monkeypatch):
+    def drive(page):
+        pending, answers = [], []
+        page.route("**/confusing", lambda route: pending.append(route))
+        page.route("**/attempts", lambda route: answers.append(route))
+        page.fill("#answer", "right")
+        page.click("#dgt")
+        with page.expect_request("**/confusing"):
+            page.click("text=I don't know the answer")
+        page.keyboard.press("Enter")
+        assert page.is_disabled("#submit") and page.is_disabled("#finish")
+        pending[0].continue_()
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert not answers
+        page.keyboard.press("Alt+c")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
 def test_review_microphone(conn, fake, monkeypatch):
     """A synthetic tone through MediaRecorder, WAV conversion and the real session endpoint."""
-    for prompt in ("First?", "Second?"):
+    for prompt in ("First?", "Second?", "Third?", "Fourth?", "Fifth?"):
         cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
         store.record_review(
             conn,
@@ -721,14 +890,14 @@ def test_review_microphone(conn, fake, monkeypatch):
     def heard(samples, prompt):
         assert len(samples) >= 3200
         return [
-            dict(
-                text="right",
-                start=0,
-                end=0.25,
-                compression_ratio=1,
-                no_speech_prob=0,
-                avg_logprob=0,
-            )
+            {
+                "text": "right",
+                "start": 0,
+                "end": 0.25,
+                "compression_ratio": 1,
+                "no_speech_prob": 0,
+                "avg_logprob": 0,
+            }
         ]
 
     monkeypatch.setattr(speech, "whisper", heard)
@@ -758,10 +927,35 @@ def test_review_microphone(conn, fake, monkeypatch):
             page.keyboard.press("Enter")
             page.wait_for_selector(".grade strong:text-is('Correct')")
             page.keyboard.press("Enter")
+        for action in ("cancel", "fail", "empty"):
+            page.wait_for_selector("#answer:focus")
+            page.keyboard.press("Alt+m")
+            page.wait_for_selector("#mic[aria-pressed=true]")
+            if action == "cancel":
+                page.keyboard.press("Escape")
+            else:
+                page.wait_for_timeout(550)
+                reply = {"text": ""} if action == "empty" else {"error": "Failed"}
+                page.route(
+                    "**/transcribe",
+                    lambda route, *, body=reply: route.fulfill(json=body),
+                    times=1,
+                )
+                page.keyboard.press("Alt+m")
+                page.wait_for_selector("#answer:not([readonly])")
+                assert (
+                    "Didn't hear" if action == "empty" else "Couldn't transcribe"
+                ) in page.inner_text("#micNote")
+            page.keyboard.type("right")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
     in_browser(monkeypatch, ["review"], (390, 844), drive)
-    one, two = conn.execute("SELECT answer,client FROM attempts ORDER BY id").fetchall()
+    one, two, *interrupted = conn.execute(
+        "SELECT answer,client FROM attempts ORDER BY id"
+    ).fetchall()
     assert (one["answer"], two["answer"]) == ("right", "right idea")
     first, second = [json.loads(a["client"])[0] for a in (one, two)]
     assert first["input_mode"] == second["input_mode"] == "voice"
@@ -772,6 +966,10 @@ def test_review_microphone(conn, fake, monkeypatch):
         < first["submitted_at"]
     )
     assert "first_input_at" not in second
+    assert len(interrupted) == 3
+    for row in interrupted:
+        client = json.loads(row["client"])[0]
+        assert client["input_mode"] == "typed" and "first_input_at" not in client
 
 
 def test_cancel_microphone_and_continue_after_failure(conn, fake, monkeypatch):
