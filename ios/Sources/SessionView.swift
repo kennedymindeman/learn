@@ -256,7 +256,7 @@ private struct ReadingView: View {
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
           )
           .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.line))
-          OtherWays(model: model, snap: snap, focused: $asking)
+          OtherWays(model: model, snap: snap, focused: $asking, opened: .constant(false))
         }
         .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 32)
       }
@@ -379,7 +379,7 @@ private struct OtherWays: View {
   @State private var question = ""
   @FocusState.Binding var focused: Bool
   var tutor = false
-  @State private var opened = false
+  @Binding var opened: Bool
   @ReduceMotion private var reduce
 
   var body: some View {
@@ -409,14 +409,27 @@ private struct OtherWays: View {
         if model.explaining == "ask" { Waiting(text: "Answering your question") }
         // A second reason on the same card: its wait shows under what the first brought.
         if let wait = model.explaining.flatMap({ Self.waiting[$0] }) { Waiting(text: wait) }
-        if tutor && !opened {
-          Button("Ask tutor") { opened = true }
-            .buttonStyle(QuietButtonStyle(color: .sage))
-            .keyboardShortcut("t", modifiers: [.command, .shift])
-            .disabled(snap?.feedback?.final == nil || model.busy || model.explaining != nil)
-            .accessibilityIdentifier("askTutor")
-        } else {
+        if tutor && !focused {
+          Button(opened ? "Edit question" : "Ask tutor") {
+            if opened { focused = true } else { opened = true }
+          }
+          .buttonStyle(QuietButtonStyle(color: .sage))
+          .keyboardShortcut("t", modifiers: [.command, .shift])
+          .disabled(snap?.feedback?.final == nil || model.busy || model.explaining != nil)
+          .accessibilityIdentifier("askTutor")
+        }
+        if !tutor || opened {
           questionField
+        }
+        if tutor && opened {
+          Button("Back to card") {
+            focused = false
+            opened = false
+          }
+          .buttonStyle(QuietButtonStyle(color: .sage))
+          .keyboardShortcut(.cancelAction)
+          .disabled(model.explaining == "ask")
+          .accessibilityIdentifier("closeTutor")
         }
       }
       .transition(.opacity)
@@ -728,7 +741,8 @@ private struct QuestionView: View {
               .id("checkAnswer")
             // Below Check answer, which stays right under the field above the keyboard.
             DontGetIt(model: model, snap: model.snap).frame(maxWidth: .infinity).padding(.top, 4)
-            OtherWays(model: model, snap: model.snap, focused: $asking).padding(.top, 8)
+            OtherWays(model: model, snap: model.snap, focused: $asking, opened: .constant(false))
+              .padding(.top, 8)
           }
           .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
         }
@@ -1131,6 +1145,7 @@ private struct WordsView: View {
 private struct FeedbackView: View {
   @ObservedObject var model: SessionModel
   @FocusState private var asking: Bool
+  @State private var tutorOpen = false
   /// The card's state as last drawn: it stays put while the card leaves, instead of
   /// showing the next card's state as it slides away.
   let snap: Snapshot?
@@ -1181,7 +1196,7 @@ private struct FeedbackView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("explanation")
           }
-          OtherWays(model: model, snap: snap, focused: $asking, tutor: !failed)
+          OtherWays(model: model, snap: snap, focused: $asking, tutor: !failed, opened: $tutorOpen)
           if let line = footnote {
             Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
               .contentTransition(.identity)  // swaps at once, like the verdict
@@ -1204,8 +1219,9 @@ private struct FeedbackView: View {
       DontGetIt(model: model, snap: snap).padding(.top, 8)
         .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
       BottomButton(
-        title: "Continue", id: "continue", disabled: model.busy || model.explaining == "ask",
-        asking: asking
+        title: "Continue", id: "continue",
+        disabled: model.busy || tutorOpen || model.explaining == "ask",
+        asking: asking || tutorOpen
       ) {
         Task { await model.next() }
       }
