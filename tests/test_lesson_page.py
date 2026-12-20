@@ -192,7 +192,7 @@ def test_home_counts_the_review_left_at_finish(
             page.fill("#answer", "wrong")
             page.press("#answer", "Enter")
             expect(page.locator(".grade strong")).to_have_text("Incorrect")
-        page.click("#finish")
+        end_review(page)
         expect(page.locator("#card")).to_contain_text("Session ended.")
         page.reload()
         assert page.get_by_role("heading").inner_text() == "1 review due"
