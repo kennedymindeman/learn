@@ -5,7 +5,9 @@ import json
 from fsrs import Rating
 
 from learn import llm
+from learn.writing import PLAIN
 
+# Only the wording changed. An identical, fully credited Good can still be reused.
 PROMPT_VERSION = "grade-v8"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
@@ -28,7 +30,7 @@ RULES = """Rules:
   change behavior in files you didn't edit?" unit "calls look up sqrt on the shared math
   module object" is present in "The code and math is shared between files."
 - Only what the question asks for is required. Names, terms, examples and contrast cases in
-  the reference that the question doesn't ask about are not required."""
+  the reference that the question doesn't ask about are not required.""" + PLAIN
 
 RECALL = """You grade one free-recall answer.
 {rules}
@@ -48,8 +50,9 @@ close: the answer addresses what the question asks and says something true and r
 fail: a wrong claim about the idea, an answer about a different concept, a blank, or a
   non-answer such as "I don't know".
 Unsure between pass and close: close. Unsure between close and fail: close.
-For close, the note starts with what the answer got right, then names the missing idea in
-one sentence.
+For close or fail, give just the missing idea or correction in one short sentence.
+Aim for 12 words. Skip grading commentary. The learner sees the reference answer.
+For a pass or another valid reading, set "note" to "".
 Second reading: when the answer doesn't pass but is right under another reasonable reading
 of the question's wording, give that reading in other_reading: name the words that can be
 read two ways (which approach, which code, which version) and what the answer took them to
@@ -74,7 +77,7 @@ says nothing toward is not implied.
 
 Reply with only a JSON object:
 {{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
-  "note": "one sentence for the learner explaining the verdict",
+  "note": "a short correction or an empty string",
   "has_other_reading": true or false, "other_reading": null or "..."}}
 For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
 For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
@@ -91,8 +94,9 @@ the question's wording, give that reading in other_reading: name the words that 
 two ways (which approach, which code, which version) and what the answer took them to mean.
 The wording must really allow that reading. An answer wrong under every reading has none:
 has_other_reading false, other_reading null.
-Reply with only a JSON object: {{"same": true or false, "reason": "one line",
-  "has_other_reading": true or false, "other_reading": null or "..."}}"""
+Give the correction in one short sentence. Leave reason empty for a match.
+Reply with only a JSON object: {{"same": true or false, "reason": "...",
+  "has_other_reading": true or false, "other_reading": null or "..."}}""" + PLAIN
 
 WRONG_PICK = """A multiple-choice answer picked an option other than the intended one.
 Question: {prompt}
@@ -105,7 +109,7 @@ which code, which version) and what the pick took them to mean. The wording must
 that reading. A pick wrong under every reading has none: has_other_reading false,
 other_reading null.
 Reply with only a JSON object: {{"has_other_reading": true or false,
-  "other_reading": null or "..."}}"""
+  "other_reading": null or "..."}}""" + PLAIN
 
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""

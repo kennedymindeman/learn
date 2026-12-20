@@ -10,6 +10,7 @@ from pathlib import Path
 from fsrs import Card
 
 from learn import books, llm, store
+from learn.writing import PLAIN
 
 CONTENT = Path(__file__).resolve().parents[2] / "content"
 FIRST_DUE = timedelta(days=1)  # an accepted card's first review, with none before it
@@ -22,9 +23,9 @@ LOOKUP = """Explain a word as a novel uses it. The reader, an adult reading {tit
 is in {where} and looked up "{word}".
 {context}
 
-Give its meaning as this book uses it, in at most 25 words, as a dictionary would: no
-quotation, and nothing about the plot.
-Reply with only a JSON object: {{"meaning": "..."}}"""
+Give just the meaning the author uses here. Aim for one short phrase, at most 25 words.
+Say it once. Use simpler words than the word being defined. Leave out quotes and plot details.
+Reply with only a JSON object: {{"meaning": "..."}}""" + PLAIN
 
 
 def _chapters(book) -> dict[int, list[str]]:
