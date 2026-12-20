@@ -242,7 +242,7 @@ Build on that explanation: slower, step by step, one small idea per step, at mos
 {anchor} {guard}
 Reply with only a JSON object: {{"explanation": "..."}}"""
 
-CONFUSED_ASK = """Answer his question about a card. The learner asks: {question}
+CONFUSED_ASK = """Answer his question about a card. The learner still asks: {question}
 {context}
 
 Earlier questions and explanations on this card:
