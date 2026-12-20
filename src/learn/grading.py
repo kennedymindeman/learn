@@ -5,15 +5,29 @@ import json
 from fsrs import Rating
 
 from learn import llm
+from learn.writing import PLAIN
 
+# Only the wording changed. An identical, fully credited Good can still be reused.
 PROMPT_VERSION = "grade-v8"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
-NO_READING = {"", "null", "none", "nil", "n/a", "na", "no", "not applicable", "no other reading",
-              "no second reading", "no other reasonable reading"}
+NO_READING = {
+    "",
+    "null",
+    "none",
+    "nil",
+    "n/a",
+    "na",
+    "no",
+    "not applicable",
+    "no other reading",
+    "no second reading",
+    "no other reasonable reading",
+}
 
-RULES = """Rules:
+RULES = (
+    """Rules:
 - An answer about a different concept fails, even if what it says is true. A vague or
   generic answer that is true and on the question's topic is close, not a pass. Example:
   Q "Why does reassigning math.sqrt affect other files?" A "because Python is dynamic" is
@@ -29,6 +43,8 @@ RULES = """Rules:
   module object" is present in "The code and math is shared between files."
 - Only what the question asks for is required. Names, terms, examples and contrast cases in
   the reference that the question doesn't ask about are not required."""
+    + PLAIN
+)
 
 RECALL = """You grade one free-recall answer.
 {rules}
@@ -48,8 +64,9 @@ close: the answer addresses what the question asks and says something true and r
 fail: a wrong claim about the idea, an answer about a different concept, a blank, or a
   non-answer such as "I don't know".
 Unsure between pass and close: close. Unsure between close and fail: close.
-For close, the note starts with what the answer got right, then names the missing idea in
-one sentence.
+For close or fail, give just the missing idea or correction in one short sentence.
+Aim for 12 words. Skip grading commentary. The learner sees the reference answer.
+For a pass or another valid reading, set "note" to "".
 Second reading: when the answer doesn't pass but is right under another reasonable reading
 of the question's wording, give that reading in other_reading: name the words that can be
 read two ways (which approach, which code, which version) and what the answer took them to
@@ -74,13 +91,14 @@ says nothing toward is not implied.
 
 Reply with only a JSON object:
 {{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
-  "note": "one sentence for the learner explaining the verdict",
+  "note": "a short correction or an empty string",
   "has_other_reading": true or false, "other_reading": null or "..."}}
 For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
 For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
   "expects": "what a reply that knows the unit says"}}. Omit unused fields."""
 
-SAME_VALUE = """Does this answer mean the same value as the reference, for this question?
+SAME_VALUE = (
+    """Does this answer mean the same value as the reference, for this question?
 Differences in wording, case, punctuation or format don't matter ("Zero", "zero." and "0" are
 the same); a different number, outcome or value does.
 Question: {prompt}
@@ -91,10 +109,14 @@ the question's wording, give that reading in other_reading: name the words that 
 two ways (which approach, which code, which version) and what the answer took them to mean.
 The wording must really allow that reading. An answer wrong under every reading has none:
 has_other_reading false, other_reading null.
-Reply with only a JSON object: {{"same": true or false, "reason": "one line",
+Give the correction in one short sentence. Leave reason empty for a match.
+Reply with only a JSON object: {{"same": true or false, "reason": "...",
   "has_other_reading": true or false, "other_reading": null or "..."}}"""
+    + PLAIN
+)
 
-WRONG_PICK = """A multiple-choice answer picked an option other than the intended one.
+WRONG_PICK = (
+    """A multiple-choice answer picked an option other than the intended one.
 Question: {prompt}
 Options: {options}
 Intended option: {answer}
@@ -106,6 +128,8 @@ that reading. A pick wrong under every reading has none: has_other_reading false
 other_reading null.
 Reply with only a JSON object: {{"has_other_reading": true or false,
   "other_reading": null or "..."}}"""
+    + PLAIN
+)
 
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""
@@ -156,8 +180,12 @@ def _marks(r1, units) -> list:
     marks = r1["idea_units"]
     if not isinstance(marks, list):
         raise TypeError("the grader's idea_units is not a list")
-    if not all(isinstance(m, dict) and isinstance(m.get("unit"), str)
-               and isinstance(m.get("present"), bool) for m in marks):
+    if not all(
+        isinstance(m, dict)
+        and isinstance(m.get("unit"), str)
+        and isinstance(m.get("present"), bool)
+        for m in marks
+    ):
         raise ValueError("the grader returned a malformed idea-unit mark")
     if units and not marks:
         raise ValueError("the grader marked no idea unit")
@@ -177,16 +205,20 @@ def _reading(r) -> str:
 
 def _another(other, reason) -> dict:
     """A miss that is right under `other`, another reading of the question: Hard."""
-    return {"proposed": Rating.Hard, "other_reading": other,
-            "reason": f"Right under another reading: {other} {reason}".strip()}
+    return {
+        "proposed": Rating.Hard,
+        "other_reading": other,
+        "reason": f"Right under another reading: {other} {reason}".strip(),
+    }
 
 
 def _exact(card, given) -> dict:
     if _norm(given) == _norm(card["answer"]):
         return {"proposed": Rating.Good, "reason": "Exact match."}
     try:
-        r, model = llm.ask(SAME_VALUE.format(prompt=card["prompt"], answer=card["answer"],
-                                             given=given))
+        r, model = llm.ask(
+            SAME_VALUE.format(prompt=card["prompt"], answer=card["answer"], given=given)
+        )
         if not isinstance(r["same"], bool):
             raise TypeError("the grader's same is not true or false")
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
@@ -194,8 +226,11 @@ def _exact(card, given) -> dict:
     reason, other = _text(r.get("reason")), not r["same"] and _reading(r)
     if other:
         return {"model": model} | _another(other, reason)
-    return {"model": model, "proposed": Rating.Good if r["same"] else Rating.Again,
-            "reason": reason}
+    return {
+        "model": model,
+        "proposed": Rating.Good if r["same"] else Rating.Again,
+        "reason": reason,
+    }
 
 
 def _mc(card, given) -> dict:
@@ -206,9 +241,14 @@ def _mc(card, given) -> dict:
         return {"proposed": Rating.Hard, "reason": "Correct choice."}
     out = {"proposed": Rating.Again, "reason": "Not the right option."}
     try:
-        r, model = llm.ask(WRONG_PICK.format(
-            prompt=card["prompt"], options="; ".join(json.loads(card["options"] or "[]")),
-            answer=card["answer"], given=given))
+        r, model = llm.ask(
+            WRONG_PICK.format(
+                prompt=card["prompt"],
+                options="; ".join(json.loads(card["options"] or "[]")),
+                answer=card["answer"],
+                given=given,
+            )
+        )
     except Exception:  # noqa: BLE001 -- the rule grade stands without the model
         return out
     other = _reading(r)
@@ -224,8 +264,12 @@ def grade(card, given: str) -> dict:
     `other_reading` is set when the answer misses but is right under another reasonable
     reading of the question: the question's fault, so Hard, not Again.
     """
-    out = {"idea_units": None, "model": "rule", "prompt_version": PROMPT_VERSION,
-           "other_reading": None}
+    out = {
+        "idea_units": None,
+        "model": "rule",
+        "prompt_version": PROMPT_VERSION,
+        "other_reading": None,
+    }
     given = given.strip()
     if not given:
         return out | {"proposed": Rating.Again, "reason": "No answer given."}
@@ -235,9 +279,15 @@ def grade(card, given: str) -> dict:
         return out | _exact(card, given)
     units = json.loads(card["idea_units"])
     try:
-        r1, model = llm.ask(RECALL.format(
-            rules=RULES, prompt=card["prompt"], answer=card["answer"],
-            units="\n".join(f"- {u}" for u in units) or NO_UNITS, given=given))
+        r1, model = llm.ask(
+            RECALL.format(
+                rules=RULES,
+                prompt=card["prompt"],
+                answer=card["answer"],
+                units="\n".join(f"- {u}" for u in units) or NO_UNITS,
+                given=given,
+            )
+        )
         marks = _marks(r1, units)
         out |= {"idea_units": marks, "model": model}
         # Required means required: a pass with a required unit absent, or never marked (a
@@ -247,8 +297,11 @@ def grade(card, given: str) -> dict:
         # With no units listed, the ideas the grader named are the required ones.
         unmarked = _unmarked(_required(units, marks), marks)
         verdict = str(r1["verdict"]).strip().lower()
-        missed = {"pass": Rating.Hard if unmarked else None, "close": Rating.Hard,
-                  "fail": Rating.Again}[verdict]
+        missed = {
+            "pass": Rating.Hard if unmarked else None,
+            "close": Rating.Hard,
+            "fail": Rating.Again,
+        }[verdict]
         reason = _text(r1.get("note"))
         # A pass, even one lowered to Hard for a missing unit, has no second reading.
         if other := verdict != "pass" and _reading(r1):
@@ -262,9 +315,13 @@ def grade(card, given: str) -> dict:
         got, of = _credit(units, marks)
         # A lowered pass: his note says why it passed, so it gives way to the units unmarked.
         # Otherwise partial credit: the ideas he did state count, though the card misses.
-        reason = (f"{got} of {of} ideas; not marked as stated: {'; '.join(unmarked)}."
-                  if verdict == "pass" else f"{got} of {of} ideas. {reason}".strip() if got
-                  else reason)
+        reason = (
+            f"{got} of {of} ideas; not marked as stated: {'; '.join(unmarked)}."
+            if verdict == "pass"
+            else f"{got} of {of} ideas. {reason}".strip()
+            if got
+            else reason
+        )
         return out | {"proposed": missed, "reason": reason}
     proposed = PASS_GRADES.get(_text(r1.get("grade")).strip().lower(), Rating.Good)
     why = " ".join(_text(r1.get("reason")).split())
@@ -295,26 +352,43 @@ def probe(card, given: str, g: dict) -> dict | None:
     then stands as it is. Only a mark named as a required unit is asked about: a right reply
     on a renamed one could not count."""
     r = g.get("probe")
-    if not isinstance(r, dict) or g["proposed"] != Rating.Hard or g.get("other_reading"):
+    if (
+        not isinstance(r, dict)
+        or g["proposed"] != Rating.Hard
+        or g.get("other_reading")
+    ):
         return None
     marks = g.get("idea_units") or []
     required = {_norm(u) for u in _required(json.loads(card["idea_units"]), marks)}
-    missing = [m["unit"] for m in marks if not m["present"] and _norm(m["unit"]) in required]
+    missing = [
+        m["unit"] for m in marks if not m["present"] and _norm(m["unit"]) in required
+    ]
     name = _norm(_text(r.get("unit")))
     unit = next((u for u in missing if _norm(u) == name), None)
     question = _text(r.get("question")).strip()
     if not name or unit is None or not question:
         return None
-    return {"unit": unit, "question": question, "expects": _text(r.get("expects")),
-            "prompt_version": PROBE_VERSION}
+    return {
+        "unit": unit,
+        "question": question,
+        "expects": _text(r.get("expects")),
+        "prompt_version": PROBE_VERSION,
+    }
 
 
 def check_probe(card, p: dict, reply: str) -> bool:
     """Whether his reply to the follow-up `p` shows he knows its unit. Raises when the
     model fails or answers out of shape."""
-    r, _ = llm.ask(PROBE_CHECK.format(prompt=card["prompt"], answer=card["answer"],
-                                      unit=p["unit"], question=p["question"],
-                                      expects=p["expects"], reply=reply.strip()))
+    r, _ = llm.ask(
+        PROBE_CHECK.format(
+            prompt=card["prompt"],
+            answer=card["answer"],
+            unit=p["unit"],
+            question=p["question"],
+            expects=p["expects"],
+            reply=reply.strip(),
+        )
+    )
     if not isinstance(r.get("knows"), bool):
         raise TypeError("the follow-up check's knows is not true or false")
     return r["knows"]
@@ -325,10 +399,22 @@ def probed(units, marks, unit: str) -> tuple[list, Rating, str]:
     (every required unit present: Good, a pass's default; else still Hard), and the note
     that says so. Every mark that names `unit` turns present, however it spells it, so a
     unit the grader marked absent twice is not left half missing."""
-    marks = [m | {"present": True} if _norm(m["unit"]) == _norm(unit) else m for m in marks]
+    marks = [
+        m | {"present": True} if _norm(m["unit"]) == _norm(unit) else m for m in marks
+    ]
     got, of = _credit(units, marks)
     if got == of:
-        return marks, Rating.Good, f'Your follow-up showed "{unit}", so every idea is there.'
+        return (
+            marks,
+            Rating.Good,
+            f'Your follow-up showed "{unit}", so every idea is there.',
+        )
     left = "; ".join(_unmarked(_required(units, marks), marks))
-    return marks, Rating.Hard, (f'Your follow-up showed "{unit}", so it counts. {got} of {of}'
-                                f" ideas; still missing: {left}.")
+    return (
+        marks,
+        Rating.Hard,
+        (
+            f'Your follow-up showed "{unit}", so it counts. {got} of {of}'
+            f" ideas; still missing: {left}."
+        ),
+    )
