@@ -1053,7 +1053,10 @@ def test_tutor_retry_keeps_question_and_grade(one_review, monkeypatch):
         page.keyboard.press("Enter")
         page.wait_for_selector("#retry")
         expect(page.locator("#askq")).to_have_value("Why?")
-        page.click("#retry")
+        page.fill("#askq", "Why does that work?")
+        with page.expect_request("**/confusing") as retry:
+            page.click("#retry")
+        assert retry.value.post_data_json["question"] == "Why does that work?"
         page.wait_for_selector("#help .told >> text=Here is why.")
         expect(page.locator("#askq")).to_have_value("")
         assert page.inner_text(".grade strong") == "Correct"

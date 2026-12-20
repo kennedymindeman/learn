@@ -1736,7 +1736,9 @@
         if (locked() || mic) return;
         cur.tutor = true;
         drawHelp();
-        $("askq").focus();
+        const box = $("askq");
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
       }
       function closeTutor() {
         if (locked() || mic) return;
@@ -1809,7 +1811,7 @@
           .join("");
         if (cur.wait)
           h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
-        if (cur.err)
+        if (cur.err && !(graded && !cur.tutor && cur.retry === sendQuestion))
           h +=
             `<p class="err" role="alert">${esc(cur.err)}</p>` +
             (cur.retry
@@ -1849,12 +1851,7 @@
           } else confuse({}, "Finding other ways to explain it");
         });
         on("retry", () => cur.retry());
-        on("ask", () => {
-          const t = $("askq").value.trim();
-          if (t && !locked() && !mic) {
-            confuse({ question: t }, "Answering your question");
-          }
-        });
+        on("ask", sendQuestion);
         const box = $("askq");
         if (box) {
           box.oninput = () => {
@@ -1904,9 +1901,14 @@
               }),
           );
       }
+      function sendQuestion() {
+        const question = $("askq")?.value.trim();
+        if (question) confuse({ question }, "Answering your question");
+      }
       async function confuse(body, wait) {
         if (locked() || mic) return;
         const step = cur.step;
+        const retry = body.question ? sendQuestion : () => confuse(body, wait);
         cur.interrupted = true;
         Object.assign(cur, { wait, err: null, retry: null, picking: false });
         drawHelp();
@@ -1923,13 +1925,13 @@
           if (out.error)
             Object.assign(cur, {
               err: out.error,
-              retry: () => confuse(body, wait),
+              retry,
             });
         } catch (e) {
           if (cur?.step === step)
             Object.assign(cur, {
               err: e.message,
-              retry: () => confuse(body, wait),
+              retry,
             });
         }
         if (cur?.step !== step) return;
