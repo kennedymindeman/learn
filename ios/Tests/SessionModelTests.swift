@@ -624,6 +624,23 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(m.final, "again")
   }
 
+  func testOnlyPendingRepliesCountTowardThePollInterval() {
+    var pending = feedback(7, final: nil)
+    func delay(_ reply: Feedback?, _ elapsed: Duration) -> Duration {
+      SessionModel.pollDelay(reply, for: 7, elapsed: elapsed)
+    }
+    XCTAssertEqual(delay(pending, .zero), .seconds(1))
+    XCTAssertEqual(delay(pending, .milliseconds(700)), .milliseconds(300))
+    XCTAssertEqual(delay(pending, .seconds(4)), .zero)
+    XCTAssertEqual(delay(nil, .seconds(4)), .seconds(1))
+    XCTAssertEqual(delay(feedback(8, final: nil), .seconds(4)), .seconds(1))
+    pending.applied = true
+    XCTAssertEqual(delay(pending, .seconds(4)), .seconds(1))
+    pending.applied = false
+    pending.needsGrade = true
+    XCTAssertEqual(delay(pending, .seconds(4)), .seconds(1))
+  }
+
   func testUnavailableFeedbackRetriesThenOffersManualRetry() async throws {
     let api = FakeAPI()
     let m = model(api, on: question(step: 3, card: 5))

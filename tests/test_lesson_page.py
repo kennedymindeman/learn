@@ -809,6 +809,40 @@ def test_lost_submission_recovers_saved_answer(one_review, monkeypatch):
     assert submitted == [submitted[0]] * 2
 
 
+def test_slow_pending_polls_count_toward_the_pause(one_review, monkeypatch):
+    def drive(page):
+        page.fill("#answer", "right")
+        page.evaluate("""() => {
+            const request = window.fetch, timer = window.setTimeout;
+            const times = [0, 150, 4000, 4000, 4000, 4000];
+            let clock = Math.ceil(performance.now()), waiting = false;
+            performance.now = () => clock;
+            window.pauses = [];
+            window.setTimeout = (fn, ms, ...args) => {
+                if (!waiting) return timer(fn, ms, ...args);
+                waiting = false;
+                pauses.push(ms);
+                return timer(fn, 0, ...args);
+            };
+            window.fetch = async (url, init) => {
+                if (!times.length || !url.startsWith("/attempts/")) return request(url, init);
+                clock += times.shift();
+                waiting = true;
+                if (!times.length) throw new Error("offline");
+                return Response.json({attempt_id: Number(url.split("/").pop()),
+                    grade_status: "pending", final: null, applied: times.length === 2,
+                    needs_grade: times.length === 1});
+            };
+        }""")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        assert page.evaluate("pauses") == [400, 250, 0, 400, 400, 400]
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
 def test_unverified_grade_cannot_advance(one_review, conn, monkeypatch):
     replies = iter(
         [

@@ -1611,7 +1611,7 @@
         $("note").textContent = "";
         if (!cur.step.guess) poll(a.attempt_id);
       }
-      const pause = () => new Promise((r) => setTimeout(r, 400));
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
       function graded(fb, aid) {
         if (fb?.attempt_id !== aid) return false;
         if (fb.needs_grade)
@@ -1632,6 +1632,20 @@
           await retryRequest("Couldn't confirm the saved answer.");
         }
       }
+      function pollDelay(fb, aid, started) {
+        // Only count the server wait for a valid pending grade or follow-up.
+        if (fb?.attempt_id !== aid || fb.needs_grade !== false) return 400;
+        const pending =
+          fb.grade_status === "pending" &&
+          fb.final === null &&
+          fb.applied === false;
+        const checking =
+          fb.grade_status === "done" &&
+          fb.probe?.status === "checking" &&
+          graded(fb, aid);
+        if (!pending && !checking) return 400;
+        return Math.max(0, 400 - (performance.now() - started));
+      }
       async function poll(aid) {
         // one loop per card: it keeps going while Back shows an earlier one
         const c = cur;
@@ -1639,6 +1653,7 @@
           c.attempt?.attempt_id === aid &&
           (cur === c || (live === c && view !== null))
         ) {
+          const started = performance.now();
           const fb = await get(`/attempts/${aid}`).catch(() => null);
           if (c.attempt?.attempt_id !== aid) return;
           if (graded(fb, aid)) {
@@ -1653,7 +1668,7 @@
             }
             if (fb.probe?.status !== "checking") return;
           }
-          await pause();
+          await pause(pollDelay(fb, aid, started));
         }
       }
       const probing = (fb) =>
