@@ -3,9 +3,9 @@
 from datetime import timedelta
 
 from fsrs import Rating
+from test_books import CONTENT
 
 from learn import books, grading, lessons, llm, lookups, session, store
-from test_books import CONTENT
 
 
 def assert_plain(prompt):
@@ -27,8 +27,13 @@ def test_card_writing_and_revisions_only(fake):
 
 
 def test_one_short_correction_and_a_separate_decision(conn, fake):
-    cid = store.add_card(conn, "What does a stack do?", "Last in, first out.", "s",
-                         idea_units=["last in, first out"])
+    cid = store.add_card(
+        conn,
+        "What does a stack do?",
+        "Last in, first out.",
+        "s",
+        idea_units=["last in, first out"],
+    )
     card = store.get_card(conn, cid)
     grade = grading.grade(card, "close")
     probe = grading.probe(card, "close", grade)
@@ -52,7 +57,12 @@ def test_card_ideas_are_plain_but_the_check_is_unchanged(fake):
 def test_other_readings_use_plain_language(fake):
     fake.other_reading = "The question allows either unit."
     for kind in ("exact", "mc"):
-        card = {"kind": kind, "prompt": "How long?", "answer": "60", "options": '["60", "1", "3"]'}
+        card = {
+            "kind": kind,
+            "prompt": "How long?",
+            "answer": "60",
+            "options": '["60", "1", "3"]',
+        }
         grade = grading.grade(card, "1")
         assert grade["proposed"] == Rating.Hard
         assert grade["other_reading"] == fake.other_reading
@@ -62,8 +72,9 @@ def test_other_readings_use_plain_language(fake):
 
 def test_plain_help_keeps_the_answer_hidden(conn, fake):
     cid = store.add_card(conn, "Which name?", "sqrt", "s")
-    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10),
-                        origin="lesson")
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
     step = session.next_step(conn, session.start(conn))
     lessons.confused(conn, step["step_id"], question="What does name mean?")
     [prompt] = fake.prompts
