@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from fsrs import Card, Rating, Scheduler
 
-from learn import grading, lessons, reading, store, streak
+from learn import grading, jev, lessons, reading, store, streak
 
 DAILY_REVIEW_CAP = 100                        # reviews served per local day
 BUDGET_START = 15          # minutes a day of forecast reviews a new lesson or break must fit
@@ -780,6 +780,18 @@ def _repeat_grade(conn, card, att):
             "model": previous["grader_model"], "prompt_version": previous["prompt_version"]}
 
 
+def _trial_review(conn, card, att):
+    """Only the first grading run on a scheduled review, never a retry or lesson step."""
+    if (card["kind"] != "free" or not card["fsrs_card"] or card["version"] != att["card_version"]
+            or att["grade_tries"] != 1 or att["final"] is not None):
+        return False
+    return conn.execute(
+        "SELECT 1 FROM steps s WHERE s.id = ? AND s.card_id = ? AND s.lesson_id IS NULL"
+        " AND s.retry = 0 AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = s.card_id)"
+        " AND NOT EXISTS (SELECT 1 FROM book_card_state WHERE card_id = s.card_id)",
+        (att["step_id"], card["id"])).fetchone() is not None
+
+
 def _grade_job(path, aid):
     conn = None
     try:
@@ -791,8 +803,12 @@ def _grade_job(path, aid):
             card = reading.shown(conn, store.get_card(conn, att["card_id"]))
             g = _repeat_grade(conn, card, att)
             if g is None:
+                trial = _trial_review(conn, card, att)
                 conn.commit()  # never hold the write lock while asking the model
-                g = grading.grade(card, att["answer"])
+                if trial:
+                    g = jev.grade(card, att["answer"])
+                if g is None:
+                    g = grading.grade(card, att["answer"])
             proposed = g["proposed"] and int(g["proposed"])
             probe = grading.probe(card, att["answer"], g)
             # The first proposal stands: a late duplicate run doesn't replace it. An

@@ -3,7 +3,7 @@ import webbrowser
 
 import pytest
 
-from learn import lessons, llm, session, speech, store
+from learn import jev, lessons, llm, session, speech, store
 
 REAL_FETCH = lessons.fetch_text  # tests of the real fetcher use this; the rest get PAGES
 DOCS = "https://docs.python.org/3/reference/datamodel.html"
@@ -19,6 +19,7 @@ delegates to the saved original.</p>"""}
 def isolate(tmp_path, monkeypatch):
     """Point the database at a temp file; make any real model call or fetch fail loudly."""
     monkeypatch.setenv("LEARN_DB", str(tmp_path / "learn.db"))
+    monkeypatch.setattr(jev, "CONFIG", tmp_path / ".config")
     monkeypatch.setenv("PATH", str(tmp_path))  # backstop: no real `claude` (or anything) to run
 
     def no_real_llm(prompt, search=False):
