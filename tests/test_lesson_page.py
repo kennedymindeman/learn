@@ -651,6 +651,8 @@ def test_keyboard_review(conn, fake, monkeypatch):
         assert page.inner_text(".grade strong") == "Correct"
         assert "Hard" not in page.inner_text(".grade")
         assert "Good" not in page.inner_text(".grade")
+        assert "idea" not in page.inner_text(".grade")
+        assert "ok" not in page.inner_text(".grade")
         assert page.locator(".grade button").count() == 1
         page.keyboard.press("Enter")
         page.wait_for_selector("#answer:focus")
@@ -733,10 +735,104 @@ def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
         assert page.inner_text(".grade strong") == (
             "Correct" if reading else "Not quite"
         )
+        if not reading:
+            assert page.inner_text(".grade").count("Missing: Y") == 1
+            assert "not marked as stated" not in page.inner_text(".grade")
+            page.click(".grade summary")
         assert (reading or "not marked as stated: Y") in page.inner_text(".grade")
         assert ("Mark incorrect" if reading else "Mark correct") in page.inner_text(
             "#correct"
         )
+        page.locator("#next").press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+@pytest.mark.parametrize(
+    "note, visible",
+    [
+        ("Right: X. Missing: Y", "Missing: Y"),
+        ("Correction: A.", ""),
+        ("A.", ""),
+        ("An explanation with details. " * 6, ""),
+    ],
+)
+def test_review_note_keeps_one_short_correction(
+    one_review, fake, monkeypatch, note, visible
+):
+    def grade(prompt):
+        reply, model = fake(prompt)
+        reply.update(note=note, verdict="close", probe=None)
+        reply["idea_units"][0]["present"] = True
+        return reply, model
+
+    monkeypatch.setattr(llm, "ask", grade)
+
+    def drive(page):
+        page.fill("#answer", "wrong")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Not quite')")
+        assert page.inner_text(".grade > p").strip() == f"Not quite {visible}".strip()
+        page.click(".grade summary")
+        assert note.strip() in page.inner_text(".grade")
+        page.click("#next")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+def test_sentence_case_does_not_repeat_the_reference(conn, fake, monkeypatch):
+    cid = store.add_card(
+        conn,
+        "Linger",
+        "Stay longer than expected.",
+        "src",
+        idea_units=["stay longer than expected"],
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+    def grade(prompt):
+        reply, model = fake(prompt)
+        reply["note"] = "Correction: stay longer than expected"
+        return reply, model
+
+    monkeypatch.setattr(llm, "ask", grade)
+
+    def drive(page):
+        page.fill("#answer", "wrong")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert page.inner_text("#q").lower().count("stay longer than expected") == 1
+        page.click(".grade summary")
+        assert "Correction: stay longer" in page.inner_text(".grade")
+        page.click("#finish")
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch):
+    fake.probe = "Which comes first?"
+
+    def grade(prompt):
+        reply, model = fake(prompt)
+        if "idea_units" in reply:
+            reply["idea_units"][1]["present"] = False
+        return reply, model
+
+    monkeypatch.setattr(llm, "ask", grade)
+
+    def drive(page):
+        page.fill("#answer", "close")
+        page.keyboard.press("Enter")
+        page.fill("#probeans", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Not quite')")
+        assert "Missing: Y" in page.inner_text(".grade")
+        assert fake.probe not in page.inner_text(".grade")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -1148,6 +1244,45 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     )
 
 
+def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
+    fake.probe = "How long would you stay?"
+    unit = "stay longer than expected"
+    reference = f"To {unit}."
+    cid = store.add_card(conn, "Linger (verb)", reference, "src", idea_units=[unit])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+    def drive(page):
+        page.fill("#answer", "close: wait")
+        page.keyboard.press("Enter")
+        page.fill("#probeans", "a minute")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Not quite')")
+        assert page.inner_text("#q").count(unit) == 1
+        assert reference in page.inner_text("#q")
+        assert fake.probe not in page.inner_text("#q")
+        assert "Right idea" not in page.inner_text("#q")
+        page.focus(".grade summary")
+        page.keyboard.press("Enter")
+        expect(page.locator(".grade .said")).to_be_visible()
+        assert fake.probe in page.inner_text(".grade")
+        assert "a minute" in page.inner_text(".grade")
+        assert "Right idea" in page.inner_text(".grade")
+        assert page.inner_text(".units .miss") == unit
+        page.keyboard.press("Space")
+        expect(page.locator(".grade .said")).not_to_be_visible()
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Correct"
+        page.keyboard.press("Alt+c")
+        assert page.inner_text(".grade strong") == "Not quite"
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Hard
+
+
 def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatch):
     """#61: a close answer that seems to imply a missing idea asks one follow-up before
     its grade shows. Answered right, the idea counts (Good); answered wrong, it stays
@@ -1199,6 +1334,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.fill("#probeans", "right: easy, it already groups by type")
             page.keyboard.press("Enter")
             page.wait_for_selector(".grade strong:text-is('Correct')")
+            page.click(".grade summary")
             assert page.locator("#q .term").first.inner_text() == "folder tree"
             assert page.locator(".units li.miss").count() == 0
         else:
@@ -1206,6 +1342,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.fill("#probeans", "hard")
             page.click("#probesend")
             page.wait_for_selector(".grade strong:text-is('Not quite')")
+            page.click(".grade summary")
             assert (
                 page.locator(".units li.miss").inner_text()
                 == "the tree fixes one grouping order"
