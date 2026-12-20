@@ -407,7 +407,8 @@ final class PolishTests: XCTestCase {
     wait(more)
     XCTAssertEqual(more.label, "Show more")
     check(
-      "Tutor button as the Why opened", trace(0.8, { grade.frame.minY }) { more.tap() }, reduce: reduce
+      "Tutor button as the Why opened", trace(0.8, { grade.frame.minY }) { more.tap() },
+      reduce: reduce
     )
     XCTAssertEqual(more.label, "Show less")
     XCTAssertTrue(text("Step 6").exists)

@@ -523,7 +523,9 @@ final class SessionModelTests: XCTestCase {
     m.snap?.feedback = original
     api.nexts = [.success(question(step: 4, card: 6))]
     api.beforeConfusingReply = { [weak m] in await m?.next() }
-    api.confusings = [[way("Y was missing.", "answer", 4, 0)], [way("For example.", "answer", 5, 0)]]
+    api.confusings = [
+      [way("Y was missing.", "answer", 4, 0)], [way("For example.", "answer", 5, 0)],
+    ]
     let first = await m.ask("What did I miss?")
     let second = await m.ask("Show me an example.")
     XCTAssertTrue(first && second)
