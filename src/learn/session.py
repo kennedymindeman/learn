@@ -15,22 +15,32 @@ from fsrs import Card, Rating, Scheduler
 
 from learn import grading, jev, lessons, reading, store, streak
 
-DAILY_REVIEW_CAP = 100                        # reviews served per local day
-BUDGET_START = 15          # minutes a day of forecast reviews a new lesson or break must fit
+DAILY_REVIEW_CAP = 100  # reviews served per local day
+BUDGET_START = 15  # minutes a day of forecast reviews a new lesson or break must fit
 BUDGET_MIN, BUDGET_MAX = 5, 60
-BUDGET_LOWER = 0.8         # after a day that ends with reviews left undone
-BUDGET_RAISE_AFTER = 7     # days running with due reviews all done, then one minute more
+BUDGET_LOWER = 0.8  # after a day that ends with reviews left undone
+BUDGET_RAISE_AFTER = 7  # days running with due reviews all done, then one minute more
 FORECAST_WEEKS = 4
-RETRY_GAP = 3                                 # other cards between a miss and its retry
-EXPLAIN_SECONDS = 20                          # reading time per explanation card
-QUESTION_SECONDS = 45                         # per question until attempts are timed
-STALE_AFTER = timedelta(minutes=30)           # an idle session's open cards can be reclaimed
-MAX_GRADE_TRIES = 3                           # then the attempt waits for a manual grade
-FEEDBACK_WAIT_SECONDS = 4                     # one GET can catch a grade or follow-up
+RETRY_GAP = 3  # other cards between a miss and its retry
+EXPLAIN_SECONDS = 20  # reading time per explanation card
+QUESTION_SECONDS = 45  # per question until attempts are timed
+STALE_AFTER = timedelta(minutes=30)  # an idle session's open cards can be reclaimed
+MAX_GRADE_TRIES = 3  # then the attempt waits for a manual grade
+FEEDBACK_WAIT_SECONDS = 4  # one GET can catch a grade or follow-up
 
 GRADES = {r.name.lower(): r for r in Rating}
-SIGNALS = ("rendered_at", "first_input_at", "submitted_at", "revealed_at", "graded_at",
-           "input_mode", "device", "edits", "hints", "confidence")
+SIGNALS = (
+    "rendered_at",
+    "first_input_at",
+    "submitted_at",
+    "revealed_at",
+    "graded_at",
+    "input_mode",
+    "device",
+    "edits",
+    "hints",
+    "confidence",
+)
 
 _jobs: list[threading.Thread] = []
 # A review step shown and taken back unanswered, or a retry an override dropped: in no
@@ -52,6 +62,8 @@ def _check_client(client):
         elif v is not None and not isinstance(v, (str, int, float, bool)):
             raise ValueError(f"client.{k} must be a string, number or boolean")
     return client
+
+
 # Applying, undoing and overriding a grade run one at a time: the background grader and
 # a request can otherwise both act on one attempt. (store's helpers commit as they go,
 # so a single SQLite transaction can't span them.)
@@ -98,34 +110,60 @@ def recover(conn, stale_after: timedelta = STALE_AFTER) -> None:
     lessons.fail_unfinished(conn, lessons.GENERATION_LIMIT)
     now = store.now().isoformat()
     cutoff = (store.now() - stale_after).isoformat()
-    idle = ("SELECT id FROM sessions WHERE ended_at IS NOT NULL"
-            " OR coalesce(last_seen_at, created_at) <= ?")
+    idle = (
+        "SELECT id FROM sessions WHERE ended_at IS NOT NULL"
+        " OR coalesce(last_seen_at, created_at) <= ?"
+    )
     with conn:
-        conn.execute(f"UPDATE steps SET done_at = ? WHERE done_at IS NULL AND id IN (SELECT"
-                     f" step_id FROM attempts WHERE moved_on_at IS NULL AND session_id IN"
-                     f" ({idle}))", (now, cutoff))
-        conn.execute(f"UPDATE attempts SET moved_on_at = ? WHERE moved_on_at IS NULL"
-                     f" AND session_id IN ({idle})", (now, cutoff))
-        open_steps = ("served_at IS NOT NULL AND done_at IS NULL AND id NOT IN"
-                      f" (SELECT step_id FROM attempts) AND session_id IN ({idle})")
-        conn.execute(f"UPDATE steps SET {TAKEN_BACK} WHERE {open_steps} AND lesson_id IS NULL"
-                     " AND retry = 0", (now, cutoff))
-        conn.execute(f"UPDATE steps SET served_at = NULL, session_id = CASE WHEN retry = 1"
-                     f" THEN session_id END WHERE {open_steps}", (cutoff,))
+        conn.execute(
+            f"UPDATE steps SET done_at = ? WHERE done_at IS NULL AND id IN (SELECT"
+            f" step_id FROM attempts WHERE moved_on_at IS NULL AND session_id IN"
+            f" ({idle}))",
+            (now, cutoff),
+        )
+        conn.execute(
+            f"UPDATE attempts SET moved_on_at = ? WHERE moved_on_at IS NULL"
+            f" AND session_id IN ({idle})",
+            (now, cutoff),
+        )
+        open_steps = (
+            "served_at IS NOT NULL AND done_at IS NULL AND id NOT IN"
+            f" (SELECT step_id FROM attempts) AND session_id IN ({idle})"
+        )
+        conn.execute(
+            f"UPDATE steps SET {TAKEN_BACK} WHERE {open_steps} AND lesson_id IS NULL"
+            " AND retry = 0",
+            (now, cutoff),
+        )
+        conn.execute(
+            f"UPDATE steps SET served_at = NULL, session_id = CASE WHEN retry = 1"
+            f" THEN session_id END WHERE {open_steps}",
+            (cutoff,),
+        )
     for (aid,) in conn.execute(
-            "SELECT id FROM attempts WHERE grade_tries < ? AND (grade_status = 'pending'"
-            " OR grade_status = 'failed' AND final IS NULL)", (MAX_GRADE_TRIES,)).fetchall():
+        "SELECT id FROM attempts WHERE grade_tries < ? AND (grade_status = 'pending'"
+        " OR grade_status = 'failed' AND final IS NULL)",
+        (MAX_GRADE_TRIES,),
+    ).fetchall():
         _spawn_grade(conn, aid)
-    for (aid,) in conn.execute("SELECT id FROM attempts WHERE probe_answer IS NOT NULL"
-                               " AND probe_result IS NULL").fetchall():  # a check lost
+    for (aid,) in conn.execute(
+        "SELECT id FROM attempts WHERE probe_answer IS NOT NULL"
+        " AND probe_result IS NULL"
+    ).fetchall():  # a check lost
         _spawn_probe(conn, aid)
     # Out of tries and not being graded here: hand it to him rather than hide the card.
     with _lock, conn:
-        for (aid,) in conn.execute("SELECT id FROM attempts WHERE grade_status = 'pending'"
-                                   " AND grade_tries >= ?", (MAX_GRADE_TRIES,)).fetchall():
+        for (aid,) in conn.execute(
+            "SELECT id FROM attempts WHERE grade_status = 'pending'"
+            " AND grade_tries >= ?",
+            (MAX_GRADE_TRIES,),
+        ).fetchall():
             if aid not in _inflight:
-                conn.execute("UPDATE attempts SET grade_status = 'failed', reason ="
-                             " '(grading was interrupted)' WHERE id = ?", (aid,))
+                conn.execute(
+                    "UPDATE attempts SET grade_status = 'failed', reason ="
+                    " '(grading was interrupted)' WHERE id = ?",
+                    (aid,),
+                )
     for (aid,) in conn.execute("SELECT id FROM attempts WHERE settled = 0").fetchall():
         _try_settle(conn, aid)
 
@@ -141,8 +179,9 @@ def start(conn, replaces: int | None = None, section: int | None = None) -> int:
     recover(conn)
     now = store.now().isoformat()
     with conn:
-        sid = conn.execute("INSERT INTO sessions (created_at, last_seen_at) VALUES (?,?)",
-                           (now, now)).lastrowid
+        sid = conn.execute(
+            "INSERT INTO sessions (created_at, last_seen_at) VALUES (?,?)", (now, now)
+        ).lastrowid
         if section is not None:
             conn.execute("INSERT INTO book_sessions VALUES (?,?)", (sid, section))
         return sid
@@ -150,52 +189,75 @@ def start(conn, replaces: int | None = None, section: int | None = None) -> int:
 
 def end(conn, sid: int) -> None:
     with conn:
-        if not conn.execute("UPDATE sessions SET ended_at = coalesce(ended_at, ?) WHERE id = ?",
-                            (store.now().isoformat(), sid)).rowcount:
+        if not conn.execute(
+            "UPDATE sessions SET ended_at = coalesce(ended_at, ?) WHERE id = ?",
+            (store.now().isoformat(), sid),
+        ).rowcount:
             raise KeyError(sid)
 
 
 def _touch(conn, sid):
     with conn:
-        if not conn.execute("UPDATE sessions SET last_seen_at = ? WHERE id = ?",
-                            (store.now().isoformat(), sid)).rowcount:
+        if not conn.execute(
+            "UPDATE sessions SET last_seen_at = ? WHERE id = ?",
+            (store.now().isoformat(), sid),
+        ).rowcount:
             raise KeyError(sid)
 
 
 def needs_grade(conn) -> list[dict]:
     """Attempts grading gave up on, waiting for him to grade them."""
     out = []
-    for r in conn.execute("SELECT id, card_id, answer, reason FROM attempts WHERE grade_status"
-                          " = 'failed' AND final IS NULL ORDER BY id").fetchall():
+    for r in conn.execute(
+        "SELECT id, card_id, answer, reason FROM attempts WHERE grade_status"
+        " = 'failed' AND final IS NULL ORDER BY id"
+    ).fetchall():
         c = reading.shown(conn, store.get_card(conn, r["card_id"]))
-        out.append({"attempt_id": r["id"], "prompt": c["prompt"], "answer": r["answer"],
-                    "reference": c["answer"], "explanation": c["explanation"],
-                    "note": r["reason"]})
+        out.append(
+            {
+                "attempt_id": r["id"],
+                "prompt": c["prompt"],
+                "answer": r["answer"],
+                "reference": c["answer"],
+                "explanation": c["explanation"],
+                "note": r["reason"],
+            }
+        )
     return out
 
 
 def question_seconds(conn) -> float:
     """Median client-timed question duration (render to grade, else to submit)."""
-    times = [r[0] for r in conn.execute(
-        "SELECT coalesce(graded_at, submitted_at) - rendered_at FROM attempts"
-        " WHERE typeof(rendered_at) IN ('integer', 'real')"
-        " AND typeof(coalesce(graded_at, submitted_at)) IN ('integer', 'real')")
-        if r[0] is not None and r[0] > 0]
+    times = [
+        r[0]
+        for r in conn.execute(
+            "SELECT coalesce(graded_at, submitted_at) - rendered_at FROM attempts"
+            " WHERE typeof(rendered_at) IN ('integer', 'real')"
+            " AND typeof(coalesce(graded_at, submitted_at)) IN ('integer', 'real')"
+        )
+        if r[0] is not None and r[0] > 0
+    ]
     return statistics.median(times) if times else QUESTION_SECONDS
 
 
 def _reviews_served_today(conn) -> int:
-    return conn.execute("SELECT count(*) FROM steps WHERE lesson_id IS NULL AND retry = 0"
-                        f" AND served_at >= ? AND {reading.NOT_BOOK}",
-                        (store.midnight(conn),)).fetchone()[0]
+    return conn.execute(
+        "SELECT count(*) FROM steps WHERE lesson_id IS NULL AND retry = 0"
+        f" AND served_at >= ? AND {reading.NOT_BOOK}",
+        (store.midnight(conn),),
+    ).fetchone()[0]
 
 
 def _due(conn) -> list:
     """Due cards not already shown in a session nor waiting on a grade to take effect, nor
     revealing a card that must be answered first (reading.held_back)."""
-    busy = {r[0] for r in conn.execute(
-        "SELECT card_id FROM attempts WHERE settled = 0 UNION SELECT card_id FROM steps"
-        " WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL")}
+    busy = {
+        r[0]
+        for r in conn.execute(
+            "SELECT card_id FROM attempts WHERE settled = 0 UNION SELECT card_id FROM steps"
+            " WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL"
+        )
+    }
     busy |= reading.held_back(conn)
     return [c for c in store.due_cards(conn) if c["id"] not in busy]
 
@@ -203,28 +265,40 @@ def _due(conn) -> list:
 def estimate(conn) -> dict:
     """Minutes of due reviews (within today's cap) and of unfinished lessons. Never counts."""
     q = question_seconds(conn)
-    reviews = min(len(_due(conn)), max(0, DAILY_REVIEW_CAP - _reviews_served_today(conn)))
-    lesson = sum(q if r[0] == "question" else EXPLAIN_SECONDS for r in conn.execute(
-        "SELECT kind FROM steps WHERE lesson_id IS NOT NULL AND served_at IS NULL"))
+    reviews = min(
+        len(_due(conn)), max(0, DAILY_REVIEW_CAP - _reviews_served_today(conn))
+    )
+    lesson = sum(
+        q if r[0] == "question" else EXPLAIN_SECONDS
+        for r in conn.execute(
+            "SELECT kind FROM steps WHERE lesson_id IS NOT NULL AND served_at IS NULL"
+        )
+    )
     # Retries waiting, even ones queued after their session ended: a lesson card's with
     # its lesson, a review's with reviews.
     lesson_retries, review_retries = conn.execute(
         "SELECT count(item_id), count(*) - count(item_id) FROM steps WHERE retry = 1"
-        f" AND served_at IS NULL AND {_OPEN_RETRY}", (_cutoff(),)).fetchone()
+        f" AND served_at IS NULL AND {_OPEN_RETRY}",
+        (_cutoff(),),
+    ).fetchone()
     reviews += review_retries
     lesson += lesson_retries * q
-    return {"review_minutes": math.ceil(reviews * q / 60),
-            "lesson_minutes": math.ceil(lesson / 60)}
+    return {
+        "review_minutes": math.ceil(reviews * q / 60),
+        "lesson_minutes": math.ceil(lesson / 60),
+    }
 
 
 # A retry outside section breaks, or a break's once that break has ended or gone idle, so a
 # card missed there is never stranded. Not one of a card a book import removed (unlinked
 # and out of reviews): it waits in case the question is put back. Takes the idle cutoff as
 # its parameter.
-_OPEN_RETRY = (f"({reading.NOT_BOOK} OR session_id IN (SELECT id FROM sessions WHERE"
-               " ended_at IS NOT NULL OR coalesce(last_seen_at, created_at) <= ?))"
-               " AND card_id NOT IN (SELECT card_id FROM book_card_state WHERE removed_at"
-               " IS NOT NULL)")
+_OPEN_RETRY = (
+    f"({reading.NOT_BOOK} OR session_id IN (SELECT id FROM sessions WHERE"
+    " ended_at IS NOT NULL OR coalesce(last_seen_at, created_at) <= ?))"
+    " AND card_id NOT IN (SELECT card_id FROM book_card_state WHERE removed_at"
+    " IS NOT NULL)"
+)
 
 
 def _cutoff() -> str:
@@ -232,13 +306,19 @@ def _cutoff() -> str:
 
 
 def _serial(conn, sid) -> int:
-    return conn.execute("SELECT count(*) FROM steps WHERE session_id = ? AND served_at"
-                        " IS NOT NULL", (sid,)).fetchone()[0]
+    return conn.execute(
+        "SELECT count(*) FROM steps WHERE session_id = ? AND served_at IS NOT NULL",
+        (sid,),
+    ).fetchone()[0]
 
 
 # Like store.scheduler, without fuzzing, so a forecast is the same each time it is asked.
-_forecaster = Scheduler(desired_retention=store.scheduler.desired_retention, learning_steps=(),
-                        relearning_steps=(), enable_fuzzing=False)
+_forecaster = Scheduler(
+    desired_retention=store.scheduler.desired_retention,
+    learning_steps=(),
+    relearning_steps=(),
+    enable_fuzzing=False,
+)
 # A review_card call takes about a millisecond, and the gate is asked on every pick: one
 # card's forecast reviews, by its FSRS state and tomorrow's date (intervals are whole days,
 # so the time of day doesn't move them), and a database's budget, by day.
@@ -250,8 +330,11 @@ def _day_start(conn, day: date) -> str:
     """streak.DAY_STARTS o'clock local starting `day`'s review day, as a UTC ISO string
     comparable with stored times."""
     zone = store._zone(conn)
-    start = datetime.combine(day, time(streak.DAY_STARTS), zone) if zone else \
-        datetime.combine(day, time(streak.DAY_STARTS)).astimezone()
+    start = (
+        datetime.combine(day, time(streak.DAY_STARTS), zone)
+        if zone
+        else datetime.combine(day, time(streak.DAY_STARTS)).astimezone()
+    )
     return start.astimezone(UTC).isoformat()
 
 
@@ -269,11 +352,17 @@ def forecast(conn, new_cards: int = 0) -> dict:
         if key not in _walks:
             if len(_walks) > 100_000:
                 _walks.clear()
-            card = Card.from_json(state) if state else \
-                _forecaster.review_card(Card(due=now), Rating.Good, now)[0]
+            card = (
+                Card.from_json(state)
+                if state
+                else _forecaster.review_card(Card(due=now), Rating.Good, now)[0]
+            )
             days = []
-            while (day := ((t := max(card.due, now)).astimezone(zone).date() - tomorrow).days
-                   ) < len(counts):
+            while (
+                day := (
+                    (t := max(card.due, now)).astimezone(zone).date() - tomorrow
+                ).days
+            ) < len(counts):
                 days += [day] if day >= 0 else []
                 card, _ = _forecaster.review_card(card, Rating.Good, t)
             _walks[key] = days
@@ -284,12 +373,15 @@ def forecast(conn, new_cards: int = 0) -> dict:
             counts[day] += 1
     for day in walk(None) if new_cards else ():
         counts[day] += new_cards
-    week = max(range(FORECAST_WEEKS), key=lambda w: sum(counts[7 * w:7 * w + 7]))
-    reviews = sum(counts[7 * week:7 * week + 7])
+    week = max(range(FORECAST_WEEKS), key=lambda w: sum(counts[7 * w : 7 * w + 7]))
+    reviews = sum(counts[7 * week : 7 * week + 7])
     q = question_seconds(conn)
-    return {"minutes": math.ceil(reviews * q / (7 * 60)), "seconds_per_review": round(q),
-            "week_from": (tomorrow + timedelta(days=7 * week)).isoformat(),
-            "exact": reviews * q / (7 * 60)}
+    return {
+        "minutes": math.ceil(reviews * q / (7 * 60)),
+        "seconds_per_review": round(q),
+        "week_from": (tomorrow + timedelta(days=7 * week)).isoformat(),
+        "exact": reviews * q / (7 * 60),
+    }
 
 
 def budget(conn) -> dict:
@@ -299,11 +391,20 @@ def budget(conn) -> dict:
     before the day ended) lowers it; a day with cards due and all answered counts toward a
     raise; a day with none due, or paused (streak.paused_days), changes nothing. Kept until
     the day, the review logs, or the attempts change."""
-    start = date.fromisoformat(conn.execute(
-        "SELECT value FROM settings WHERE key = 'budget_start'").fetchone()[0])
-    key = (str(store.db_path_of(conn)), streak.review_day(store.now(), conn), start, BUDGET_START,
-           *conn.execute("SELECT max(id), count(*), (SELECT max(id) FROM attempts)"
-                         " FROM review_logs").fetchone())
+    start = date.fromisoformat(
+        conn.execute(
+            "SELECT value FROM settings WHERE key = 'budget_start'"
+        ).fetchone()[0]
+    )
+    key = (
+        str(store.db_path_of(conn)),
+        streak.review_day(store.now(), conn),
+        start,
+        BUDGET_START,
+        *conn.execute(
+            "SELECT max(id), count(*), (SELECT max(id) FROM attempts) FROM review_logs"
+        ).fetchone(),
+    )
     if key not in _budgets:
         if len(_budgets) > 1000:
             _budgets.clear()
@@ -314,7 +415,9 @@ def budget(conn) -> dict:
 def _replay(conn, start: date) -> dict:
     # Each card's due after each of its reviews: the next review's prev_card, else today's.
     dues: dict[int, list] = {}
-    for r in conn.execute("SELECT card_id, reviewed_at, prev_card FROM review_logs ORDER BY id"):
+    for r in conn.execute(
+        "SELECT card_id, reviewed_at, prev_card FROM review_logs ORDER BY id"
+    ):
         dues.setdefault(r[0], []).append((r[1], r[2] and json.loads(r[2])["due"]))
     current = dict(conn.execute("SELECT id, due FROM cards"))
     # An answer counts once it arrives, its grade pending or not, as _due holds it back.
@@ -330,24 +433,36 @@ def _replay(conn, start: date) -> dict:
         return current.get(card_id)
 
     minutes, run, reason = BUDGET_START, 0, "Starting budget: no change yet."
-    day, today = start, streak.review_day(store.now(), conn)  # the streak's day, ending 04:00
+    day, today = (
+        start,
+        streak.review_day(store.now(), conn),
+    )  # the streak's day, ending 04:00
     while day < today:
         begin, end = _day_start(conn, day), _day_start(conn, day + timedelta(days=1))
         label = f"{day:%b} {day.day}"
         # A card due after the day's last answer couldn't be served that day: it counts toward
         # the next. A day with no answer counts every card due before it ended.
-        last = max((a for times in answered.values() for a in times if begin <= a < end),
-                   default=end)
+        last = max(
+            (a for times in answered.values() for a in times if begin <= a < end),
+            default=end,
+        )
         if day in paused:  # like the streak: a paused day can't be missed
             pass
-        elif any((d := due_at(cid, end)) and d < end and d <= last
-                 and not any(d <= a < end for a in answered.get(cid, ())) for cid in current):
+        elif any(
+            (d := due_at(cid, end))
+            and d < end
+            and d <= last
+            and not any(d <= a < end for a in answered.get(cid, ()))
+            for cid in current
+        ):
             run, old = 0, minutes
             if minutes > BUDGET_MIN:
                 minutes = max(BUDGET_MIN, round(minutes * BUDGET_LOWER))
             if minutes != old:
-                reason = (f"Lowered from {old} to {minutes} min: reviews were left undone"
-                          f" on {label}.")
+                reason = (
+                    f"Lowered from {old} to {minutes} min: reviews were left undone"
+                    f" on {label}."
+                )
         elif any((d := due_at(cid, begin)) and d < end for cid in current):
             run += 1
             if run == BUDGET_RAISE_AFTER:
@@ -355,8 +470,10 @@ def _replay(conn, start: date) -> dict:
                 if minutes < BUDGET_MAX:
                     minutes += 1
                 if minutes != old:
-                    reason = (f"Raised from {old} to {minutes} min: due reviews were all done"
-                              f" {BUDGET_RAISE_AFTER} days running, through {label}.")
+                    reason = (
+                        f"Raised from {old} to {minutes} min: due reviews were all done"
+                        f" {BUDGET_RAISE_AFTER} days running, through {label}."
+                    )
         day += timedelta(days=1)
     return {"minutes": minutes, "reason": reason}
 
@@ -364,25 +481,36 @@ def _replay(conn, start: date) -> dict:
 def fits(conn, new_cards: int) -> dict:
     """Whether `new_cards` more fit today's budget, with the forecast and budget it used."""
     f, b = forecast(conn, new_cards), budget(conn)
-    return {"fits": f.pop("exact") <= b["minutes"], "minutes": b["minutes"], "reason": b["reason"],
-            "forecast": f}
+    return {
+        "fits": f.pop("exact") <= b["minutes"],
+        "minutes": b["minutes"],
+        "reason": b["reason"],
+        "forecast": f,
+    }
 
 
 def _new_cards(conn, lesson_id) -> int:
     """A lesson's cards not yet in reviews."""
-    return conn.execute("SELECT count(DISTINCT s.card_id) FROM steps s JOIN cards c ON c.id ="
-                        " s.card_id WHERE s.lesson_id = ? AND s.kind = 'question' AND"
-                        " c.fsrs_card IS NULL", (lesson_id,)).fetchone()[0]
+    return conn.execute(
+        "SELECT count(DISTINCT s.card_id) FROM steps s JOIN cards c ON c.id ="
+        " s.card_id WHERE s.lesson_id = ? AND s.kind = 'question' AND"
+        " c.fsrs_card IS NULL",
+        (lesson_id,),
+    ).fetchone()[0]
 
 
 # A lesson step not yet served, in a lesson that has served one: a lesson under way.
-_STARTED = ("lesson_id IS NOT NULL AND served_at IS NULL AND EXISTS (SELECT 1 FROM steps t"
-            " WHERE t.lesson_id = s.lesson_id AND t.served_at IS NOT NULL)")
+_STARTED = (
+    "lesson_id IS NOT NULL AND served_at IS NULL AND EXISTS (SELECT 1 FROM steps t"
+    " WHERE t.lesson_id = s.lesson_id AND t.served_at IS NOT NULL)"
+)
 
 
 def _started_lesson(conn) -> int | None:
-    row = conn.execute(f"SELECT lesson_id FROM steps s WHERE {_STARTED}"
-                       " ORDER BY lesson_id, pos LIMIT 1").fetchone()
+    row = conn.execute(
+        f"SELECT lesson_id FROM steps s WHERE {_STARTED}"
+        " ORDER BY lesson_id, pos LIMIT 1"
+    ).fetchone()
     return row and row[0]
 
 
@@ -397,8 +525,10 @@ def lesson_ahead(conn) -> tuple[int | None, bool]:
     lesson_id = _started_lesson(conn)
     if lesson_id is not None:
         return lesson_id, True
-    lesson_id = conn.execute("SELECT min(lesson_id) FROM steps WHERE lesson_id IS NOT NULL"
-                             " AND served_at IS NULL").fetchone()[0]
+    lesson_id = conn.execute(
+        "SELECT min(lesson_id) FROM steps WHERE lesson_id IS NOT NULL"
+        " AND served_at IS NULL"
+    ).fetchone()[0]
     if lesson_id is None:
         return None, False
     blocked = _due(conn) and _reviews_served_today(conn) >= DAILY_REVIEW_CAP
@@ -409,8 +539,9 @@ def opens(conn, lesson_id: int) -> str | None:
     """When a session will serve the lesson: "now" (after any due reviews), "tomorrow"
     (a cap is reached), "later" (another lesson comes first), or None when none of it is
     left to serve."""
-    if not conn.execute("SELECT 1 FROM steps WHERE lesson_id = ? AND served_at IS NULL",
-                        (lesson_id,)).fetchone():
+    if not conn.execute(
+        "SELECT 1 FROM steps WHERE lesson_id = ? AND served_at IS NULL", (lesson_id,)
+    ).fetchone():
         return None
     ahead, today = lesson_ahead(conn)
     if ahead != lesson_id:
@@ -425,16 +556,27 @@ def _pick(conn, sid):
     A section break serves only its own steps."""
     serial = _serial(conn, sid)
     if section := reading.section_of(conn, sid):
-        retries, ready = _open_retries(conn, sid, serial, reading.retries(conn, section))
+        retries, ready = _open_retries(
+            conn, sid, serial, reading.retries(conn, section)
+        )
         return reading.pick(conn, sid, section, [r["id"] for r in retries], ready)
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
     due = _due(conn)
     if due and room:  # the INSERT is part of the caller's transaction
-        return conn.execute("INSERT INTO steps (session_id, kind, card_id) VALUES (?,?,?)",
-                            (sid, "question", due[0]["id"])).lastrowid
-    retries, ready = _open_retries(conn, sid, serial, conn.execute(
-        "SELECT id, session_id, queued_at_serial, card_id FROM steps WHERE retry = 1"
-        f" AND served_at IS NULL AND {_OPEN_RETRY} ORDER BY id", (_cutoff(),)).fetchall())
+        return conn.execute(
+            "INSERT INTO steps (session_id, kind, card_id) VALUES (?,?,?)",
+            (sid, "question", due[0]["id"]),
+        ).lastrowid
+    retries, ready = _open_retries(
+        conn,
+        sid,
+        serial,
+        conn.execute(
+            "SELECT id, session_id, queued_at_serial, card_id FROM steps WHERE retry = 1"
+            f" AND served_at IS NULL AND {_OPEN_RETRY} ORDER BY id",
+            (_cutoff(),),
+        ).fetchall(),
+    )
     if ready:
         return ready[0]
     if not (due and room):  # new material waits while reviews are behind
@@ -442,12 +584,21 @@ def _pick(conn, sid):
         # the budget only decides whether another lesson may start today.
         lesson_id, today = lesson_ahead(conn)
         if lesson_id is not None and today:
-            while _old_guess(conn, step := conn.execute(
+            while _old_guess(
+                conn,
+                step := conn.execute(
                     "SELECT * FROM steps WHERE lesson_id = ? AND served_at IS NULL"
-                    " ORDER BY pos LIMIT 1", (lesson_id,)).fetchone()):
-                now = store.now().isoformat()  # skipped: done, in no session, no attempt
-                conn.execute("UPDATE steps SET served_at = ?, done_at = ? WHERE id = ?",
-                             (now, now, step["id"]))
+                    " ORDER BY pos LIMIT 1",
+                    (lesson_id,),
+                ).fetchone(),
+            ):
+                now = (
+                    store.now().isoformat()
+                )  # skipped: done, in no session, no attempt
+                conn.execute(
+                    "UPDATE steps SET served_at = ?, done_at = ? WHERE id = ?",
+                    (now, now, step["id"]),
+                )
             return step["id"]
     return retries[0]["id"] if retries else None
 
@@ -458,15 +609,30 @@ def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
     may take it only once that gap has passed or the owner ended or went idle. None that
     the serving rule holds back (reading.held_back): it waits for the cards it reveals to
     be answered, then comes back."""
-    idle = {r[0] for r in conn.execute(
-        "SELECT id FROM sessions WHERE ended_at IS NOT NULL OR coalesce(last_seen_at,"
-        " created_at) <= ?", (_cutoff(),))}
+    idle = {
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM sessions WHERE ended_at IS NOT NULL OR coalesce(last_seen_at,"
+            " created_at) <= ?",
+            (_cutoff(),),
+        )
+    }
     held = reading.held_back(conn)
-    retries = [r for r in rows if r["card_id"] not in held and (
-        r["session_id"] == sid or r["session_id"] in idle
-        or _serial(conn, r["session_id"]) - r["queued_at_serial"] >= RETRY_GAP)]
-    return retries, [r["id"] for r in retries if r["session_id"] != sid
-                     or serial - r["queued_at_serial"] >= RETRY_GAP]
+    retries = [
+        r
+        for r in rows
+        if r["card_id"] not in held
+        and (
+            r["session_id"] == sid
+            or r["session_id"] in idle
+            or _serial(conn, r["session_id"]) - r["queued_at_serial"] >= RETRY_GAP
+        )
+    ]
+    return retries, [
+        r["id"]
+        for r in retries
+        if r["session_id"] != sid or serial - r["queued_at_serial"] >= RETRY_GAP
+    ]
 
 
 def _old_guess(conn, step) -> bool:
@@ -475,18 +641,30 @@ def _old_guess(conn, step) -> bool:
     It isn't shown; the later ask is."""
     if step["kind"] != "question" or step["body"] or step["final_block"]:
         return False
-    after = conn.execute("SELECT kind, item_id FROM steps WHERE lesson_id = ? AND pos > ?"
-                         " ORDER BY pos LIMIT 1", (step["lesson_id"], step["pos"])).fetchone()
-    return bool(after and after["kind"] == "explain" and after["item_id"] == step["item_id"]
-                and conn.execute("SELECT 1 FROM steps WHERE lesson_id = ? AND card_id = ?"
-                                 " AND pos > ?", (step["lesson_id"], step["card_id"],
-                                                  step["pos"])).fetchone())
+    after = conn.execute(
+        "SELECT kind, item_id FROM steps WHERE lesson_id = ? AND pos > ?"
+        " ORDER BY pos LIMIT 1",
+        (step["lesson_id"], step["pos"]),
+    ).fetchone()
+    return bool(
+        after
+        and after["kind"] == "explain"
+        and after["item_id"] == step["item_id"]
+        and conn.execute(
+            "SELECT 1 FROM steps WHERE lesson_id = ? AND card_id = ? AND pos > ?",
+            (step["lesson_id"], step["card_id"], step["pos"]),
+        ).fetchone()
+    )
 
 
 def _guess(step) -> dict | None:
     """A lesson's guess step holds its options as JSON in the body (lessons.assemble):
     {options, answer}. None for any other step."""
-    return json.loads(step["body"]) if step["kind"] == "question" and step["body"] else None
+    return (
+        json.loads(step["body"])
+        if step["kind"] == "question" and step["body"]
+        else None
+    )
 
 
 def _question(card) -> dict:
@@ -498,7 +676,9 @@ def _question(card) -> dict:
 
 
 def _ended(conn, sid) -> bool:
-    return bool(conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0])
+    return bool(
+        conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]
+    )
 
 
 def _take_back(conn, sid, step) -> tuple[int | None, int]:
@@ -508,22 +688,35 @@ def _take_back(conn, sid, step) -> tuple[int | None, int]:
     Answered meanwhile, or no longer held, it is served again (a resent answer gets
     Answered). Taken back, a review step is put aside with its id kept (TAKEN_BACK), so a
     late answer to it finds no open question rather than another card on a reused id."""
-    still = conn.execute("SELECT 1 FROM steps WHERE id = ? AND card_id = ? AND session_id = ?"
-                         " AND served_at IS NOT NULL", (step["id"], step["card_id"], sid)
-                         ).fetchone()
-    row = conn.execute("SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
-                       " AND done_at IS NULL", (sid,)).fetchone()
+    still = conn.execute(
+        "SELECT 1 FROM steps WHERE id = ? AND card_id = ? AND session_id = ?"
+        " AND served_at IS NOT NULL",
+        (step["id"], step["card_id"], sid),
+    ).fetchone()
+    row = conn.execute(
+        "SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+        " AND done_at IS NULL",
+        (sid,),
+    ).fetchone()
     if row is None or (row["id"], row["card_id"]) != (step["id"], step["card_id"]):
-        return row and row["id"], 0 if still else 1  # a concurrent call moved on from it
-    if conn.execute("SELECT 1 FROM attempts WHERE step_id = ?", (row["id"],)).fetchone() or (
-            row["card_id"] not in reading.held_back(conn)):
+        return row and row[
+            "id"
+        ], 0 if still else 1  # a concurrent call moved on from it
+    if conn.execute(
+        "SELECT 1 FROM attempts WHERE step_id = ?", (row["id"],)
+    ).fetchone() or (row["card_id"] not in reading.held_back(conn)):
         return row["id"], 0
     if row["lesson_id"] is None and not row["retry"]:
-        conn.execute(f"UPDATE steps SET {TAKEN_BACK} WHERE id = ?", (store.now().isoformat(),
-                                                                     row["id"]))
+        conn.execute(
+            f"UPDATE steps SET {TAKEN_BACK} WHERE id = ?",
+            (store.now().isoformat(), row["id"]),
+        )
     else:  # served again later, by its lesson or as a retry
-        conn.execute("UPDATE steps SET served_at = NULL, session_id = CASE WHEN retry = 1 THEN"
-                     " session_id END WHERE id = ?", (row["id"],))
+        conn.execute(
+            "UPDATE steps SET served_at = NULL, session_id = CASE WHEN retry = 1 THEN"
+            " session_id END WHERE id = ?",
+            (row["id"],),
+        )
     return None, 1
 
 
@@ -536,17 +729,23 @@ def next_step(conn, sid: int) -> dict | None:
     served = _serial(conn, sid)  # a concurrent call that serves first changes this
     _touch(conn, sid)
     now = store.now().isoformat()
-    current = conn.execute("SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
-                           " AND done_at IS NULL", (sid,)).fetchone()
+    current = conn.execute(
+        "SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+        " AND done_at IS NULL",
+        (sid,),
+    ).fetchone()
     if _ended(conn, sid):  # replaced or ended: its open card went back for others
         return None
     step_id, held = None, None
     if current:
-        att = conn.execute("SELECT * FROM attempts WHERE step_id = ?",
-                           (current["id"],)).fetchone()
+        att = conn.execute(
+            "SELECT * FROM attempts WHERE step_id = ?", (current["id"],)
+        ).fetchone()
         if att is None and current["kind"] in ("guesses", "words"):  # moving on: seen
             with conn:
-                conn.execute("UPDATE steps SET done_at = ? WHERE id = ?", (now, current["id"]))
+                conn.execute(
+                    "UPDATE steps SET done_at = ? WHERE id = ?", (now, current["id"])
+                )
         elif att is None and current["card_id"] in reading.held_back(conn):
             # Left open, and now the serving rule holds it (a card it reveals came due
             # since): taken back and served again once that is answered. Decided below,
@@ -559,13 +758,19 @@ def next_step(conn, sid: int) -> dict | None:
             raise NeedsGrade(att["id"])
         else:
             with conn:
-                conn.execute("UPDATE steps SET done_at = ? WHERE id = ?", (now, current["id"]))
-                conn.execute("UPDATE attempts SET moved_on_at = ? WHERE id = ?", (now, att["id"]))
+                conn.execute(
+                    "UPDATE steps SET done_at = ? WHERE id = ?", (now, current["id"])
+                )
+                conn.execute(
+                    "UPDATE attempts SET moved_on_at = ? WHERE id = ?", (now, att["id"])
+                )
     # Apply every grade in this session that can: the one just left, and any whose
     # apply failed before.
-    for (aid,) in conn.execute("SELECT id FROM attempts WHERE session_id = ? AND settled = 0"
-                               " AND moved_on_at IS NOT NULL AND final IS NOT NULL",
-                               (sid,)).fetchall():
+    for (aid,) in conn.execute(
+        "SELECT id FROM attempts WHERE session_id = ? AND settled = 0"
+        " AND moved_on_at IS NOT NULL AND final IS NOT NULL",
+        (sid,),
+    ).fetchall():
         _try_settle(conn, aid)
     if step_id is None:
         # Two sessions must not pick the same card: in this process the lock, across
@@ -580,20 +785,29 @@ def next_step(conn, sid: int) -> dict | None:
                     served -= taken  # taken back here or by a concurrent call: one less
                 if step_id is not None:
                     pass
-                elif _serial(conn, sid) != served:  # a concurrent move served one: the same card
-                    step_id = conn.execute("SELECT id FROM steps WHERE session_id = ? ORDER BY"
-                                           " served_at DESC, id DESC LIMIT 1", (sid,)).fetchone()[0]
+                elif (
+                    _serial(conn, sid) != served
+                ):  # a concurrent move served one: the same card
+                    step_id = conn.execute(
+                        "SELECT id FROM steps WHERE session_id = ? ORDER BY"
+                        " served_at DESC, id DESC LIMIT 1",
+                        (sid,),
+                    ).fetchone()[0]
                 else:
                     step_id = _pick(conn, sid)
                 if step_id is not None and _serial(conn, sid) == served:
-                    conn.execute("UPDATE steps SET session_id = ?, served_at = ?, done_at = CASE"
-                                 " WHEN kind IN ('question', 'guesses', 'words') THEN NULL ELSE ? END"
-                                 " WHERE id = ?",
-                                 (sid, now, now, step_id))
+                    conn.execute(
+                        "UPDATE steps SET session_id = ?, served_at = ?, done_at = CASE"
+                        " WHEN kind IN ('question', 'guesses', 'words') THEN NULL ELSE ? END"
+                        " WHERE id = ?",
+                        (sid, now, now, step_id),
+                    )
             if step_id is None:
                 return None
     step = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
-    out = {"session_id": sid, "step_id": step["id"], "kind": step["kind"]} | estimate(conn)
+    out = {"session_id": sid, "step_id": step["id"], "kind": step["kind"]} | estimate(
+        conn
+    )
     if diagram := step_diagram(conn, step):
         out["diagram"] = diagram
     if step["kind"] == "guesses":  # a section break's guesses, beside their answers
@@ -607,21 +821,30 @@ def _served_question(conn, sid, step) -> dict:
     """A served question step's fields beyond the step's own."""
     card = reading.shown(conn, store.get_card(conn, step["card_id"]))
     q = _question(card)
-    if title := reading.book_title(conn, step["card_id"]):  # a cold review needs its context
+    if title := reading.book_title(
+        conn, step["card_id"]
+    ):  # a cold review needs its context
         q["book"] = title
     if guess := _guess(step):  # its card's question, as a pick among the guess options
         q |= {"type": "mc", "options": guess["options"]}
     # Shared glossary terms whose tooltip would give the answer away: hidden until it shows.
     # The terms go along, so a page open since before a term's edit shows what was judged.
     terms = store.glossary(conn)
-    q |= {"glossary": terms,
-          "spoilers": store.spoilers(conn, guess["answer"] if guess else card["answer"], terms)}
+    q |= {
+        "glossary": terms,
+        "spoilers": store.spoilers(
+            conn, guess["answer"] if guess else card["answer"], terms
+        ),
+    }
     if role := reading.section_of(conn, sid) and reading.role(conn, step["card_id"]):
         # A section break's part, and whether its answer waits until its section is passed.
         q |= {"role": role, "held": reading.held(conn, step)}
     return q | {
-        "lesson": step["lesson_id"] is not None, "final_block": bool(step["final_block"]),
-        "retry": bool(step["retry"]), "guess": guess is not None or reading.is_guess(conn, step)}
+        "lesson": step["lesson_id"] is not None,
+        "final_block": bool(step["final_block"]),
+        "retry": bool(step["retry"]),
+        "guess": guess is not None or reading.is_guess(conn, step),
+    }
 
 
 def step_diagram(conn, step) -> str | None:
@@ -631,9 +854,11 @@ def step_diagram(conn, step) -> str | None:
         return step["diagram"]
     item_id, final = step["item_id"], step["final_block"]
     if step["card_id"]:  # a retry or review takes its lesson step's diagram and block
-        row = conn.execute("SELECT diagram, final_block FROM steps WHERE card_id = ? AND"
-                           " lesson_id IS NOT NULL ORDER BY diagram IS NULL, pos LIMIT 1",
-                           (step["card_id"],)).fetchone()
+        row = conn.execute(
+            "SELECT diagram, final_block FROM steps WHERE card_id = ? AND"
+            " lesson_id IS NOT NULL ORDER BY diagram IS NULL, pos LIMIT 1",
+            (step["card_id"],),
+        ).fetchone()
         if row and row["diagram"]:
             return row["diagram"]
         final = final or (row and row["final_block"])
@@ -644,7 +869,9 @@ def step_diagram(conn, step) -> str | None:
     return row and row[0]
 
 
-def submit(conn, sid: int, step_id: int, answer: str, client: dict | None = None) -> dict:
+def submit(
+    conn, sid: int, step_id: int, answer: str, client: dict | None = None
+) -> dict:
     """Record an answer and start grading it in the background.
 
     Returns the attempt id with the reference answer and explanation right away. A guess
@@ -665,14 +892,18 @@ def submit(conn, sid: int, step_id: int, answer: str, client: dict | None = None
         return {"attempt_id": aid, "reference": guess["answer"], "explanation": ""}
     _spawn_grade(conn, aid)
     card = reading.shown(conn, card)
-    return {"attempt_id": aid, "reference": card["answer"], "explanation": card["explanation"]}
+    return {
+        "attempt_id": aid,
+        "reference": card["answer"],
+        "explanation": card["explanation"],
+    }
 
 
 DONT_KNOW = "I don't know"  # the answer recorded for "I don't know the answer"
 
 
 def dont_know(conn, step_id: int) -> dict | None:
-    """"I don't know the answer" before answering: a miss, recorded like an answer graded
+    """ "I don't know the answer" before answering: a miss, recorded like an answer graded
     Again, so it is asked again later and counts as a lapse once he moves on. He can still
     change the grade. Returns what submit does, or None once the step has an attempt."""
     step = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
@@ -686,42 +917,77 @@ def dont_know(conn, step_id: int) -> dict | None:
         conn.execute("BEGIN IMMEDIATE")
         with conn:
             aid, card, _ = _record(conn, step["session_id"], step_id, DONT_KNOW, {})
-            conn.execute("UPDATE attempts SET grade_status = 'done', proposed = ?, final = ?,"
-                         " reason = 'You said you didn''t know it.', grader_model = 'rule'"
-                         " WHERE id = ?", (int(Rating.Again), int(Rating.Again), aid))
+            conn.execute(
+                "UPDATE attempts SET grade_status = 'done', proposed = ?, final = ?,"
+                " reason = 'You said you didn''t know it.', grader_model = 'rule'"
+                " WHERE id = ?",
+                (int(Rating.Again), int(Rating.Again), aid),
+            )
     card = reading.shown(conn, card)
-    return {"attempt_id": aid, "reference": card["answer"], "explanation": card["explanation"]}
+    return {
+        "attempt_id": aid,
+        "reference": card["answer"],
+        "explanation": card["explanation"],
+    }
 
 
 def _record(conn, sid, step_id, answer, client):
     """Part of the caller's transaction: (attempt id, card, the step's guess or None, or
     "held" for a section break's guess)."""
-    step = conn.execute("SELECT * FROM steps WHERE id = ? AND session_id = ?",
-                        (step_id, sid)).fetchone()
+    step = conn.execute(
+        "SELECT * FROM steps WHERE id = ? AND session_id = ?", (step_id, sid)
+    ).fetchone()
     # A resend first: recovery may have closed the step it answered since.
-    if step and (done := conn.execute("SELECT id FROM attempts WHERE step_id = ?",
-                                      (step_id,)).fetchone()):
+    if step and (
+        done := conn.execute(
+            "SELECT id FROM attempts WHERE step_id = ?", (step_id,)
+        ).fetchone()
+    ):
         raise Answered(done[0])
-    if step is None or step["kind"] != "question" or step["done_at"] or not step["served_at"]:
+    if (
+        step is None
+        or step["kind"] != "question"
+        or step["done_at"]
+        or not step["served_at"]
+    ):
         raise LookupError("no open question with that id in this session")
     card = store.get_card(conn, step["card_id"])
     aid = conn.execute(
         "INSERT INTO attempts (session_id, step_id, card_id, card_version, answer,"
         f" prompt_len, answer_len, events, client, received_at, {', '.join(SIGNALS)})"
         f" VALUES ({','.join('?' * (10 + len(SIGNALS)))})",
-        (sid, step_id, card["id"], card["version"], answer, len(card["prompt"]),
-         len(answer), json.dumps(client.get("events", [])), json.dumps([client]),
-         store.now().isoformat(), *(client.get(k) for k in SIGNALS)),
+        (
+            sid,
+            step_id,
+            card["id"],
+            card["version"],
+            answer,
+            len(card["prompt"]),
+            len(answer),
+            json.dumps(client.get("events", [])),
+            json.dumps([client]),
+            store.now().isoformat(),
+            *(client.get(k) for k in SIGNALS),
+        ),
     ).lastrowid
     if guess := _guess(step):  # no grader; the grade is unscored (_apply)
-        rating = int(Rating.Good if answer.strip() == guess["answer"].strip() else Rating.Again)
-        conn.execute("UPDATE attempts SET grade_status = 'done', proposed = ?, final = ?,"
-                     " reason = 'A guess, not scored.', grader_model = 'rule' WHERE id = ?",
-                     (rating, rating, aid))
-    elif reading.is_guess(conn, step):  # kept to show at the section's break, never graded
-        conn.execute("UPDATE attempts SET grade_status = 'done', settled = 1, reason = 'A"
-                     " guess, checked at the next section break.', grader_model = 'rule'"
-                     " WHERE id = ?", (aid,))
+        rating = int(
+            Rating.Good if answer.strip() == guess["answer"].strip() else Rating.Again
+        )
+        conn.execute(
+            "UPDATE attempts SET grade_status = 'done', proposed = ?, final = ?,"
+            " reason = 'A guess, not scored.', grader_model = 'rule' WHERE id = ?",
+            (rating, rating, aid),
+        )
+    elif reading.is_guess(
+        conn, step
+    ):  # kept to show at the section's break, never graded
+        conn.execute(
+            "UPDATE attempts SET grade_status = 'done', settled = 1, reason = 'A"
+            " guess, checked at the next section break.', grader_model = 'rule'"
+            " WHERE id = ?",
+            (aid,),
+        )
         guess = "held"
     return aid, card, guess
 
@@ -735,12 +1001,16 @@ def _spawn_grade(conn, aid) -> bool:
             claimed = conn.execute(
                 "UPDATE attempts SET grade_status = 'pending', grade_tries = grade_tries + 1"
                 " WHERE id = ? AND (grade_status = 'pending' OR grade_status = 'failed'"
-                " AND final IS NULL)", (aid,)).rowcount
+                " AND final IS NULL)",
+                (aid,),
+            ).rowcount
         if not claimed:
             return False
         with _feedback_changed:
             _inflight.add(aid)
-    job = threading.Thread(target=_grade_job, args=(store.db_path_of(conn), aid), daemon=True)
+    job = threading.Thread(
+        target=_grade_job, args=(store.db_path_of(conn), aid), daemon=True
+    )
     _jobs.append(job)
     job.start()
     return True
@@ -750,8 +1020,13 @@ def _complete_marks(units, marks):
     """Every listed idea exactly once per occurrence, in any order."""
     if not units or not isinstance(marks, list) or len(marks) != len(units):
         return False
-    return sorted(m["unit"] for m in marks if isinstance(m, dict)
-                  and isinstance(m.get("unit"), str) and m.get("present") is True) == sorted(units)
+    return sorted(
+        m["unit"]
+        for m in marks
+        if isinstance(m, dict)
+        and isinstance(m.get("unit"), str)
+        and m.get("present") is True
+    ) == sorted(units)
 
 
 def _repeat_grade(conn, card, att):
@@ -769,31 +1044,53 @@ def _repeat_grade(conn, card, att):
         " AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = a.card_id)"
         " AND NOT EXISTS (SELECT 1 FROM attempts WHERE card_id = a.card_id"
         " AND card_version = a.card_version AND answer = a.answer AND overridden_at IS NOT NULL)",
-        (card["id"], att["id"], att["id"], card["version"], att["answer"],
-         Rating.Good, grading.PROMPT_VERSION)).fetchone()
+        (
+            card["id"],
+            att["id"],
+            att["id"],
+            card["version"],
+            att["answer"],
+            Rating.Good,
+            grading.PROMPT_VERSION,
+        ),
+    ).fetchone()
     if previous is None:
         return None
     marks = json.loads(previous["idea_units"])
     if not _complete_marks(json.loads(card["idea_units"]), marks):
         return None
-    return {"proposed": Rating.Good, "idea_units": marks, "reason": previous["reason"],
-            "model": previous["grader_model"], "prompt_version": previous["prompt_version"]}
+    return {
+        "proposed": Rating.Good,
+        "idea_units": marks,
+        "reason": previous["reason"],
+        "model": previous["grader_model"],
+        "prompt_version": previous["prompt_version"],
+    }
 
 
 def _trial_review(conn, card, att):
     """Only the first grading run on a scheduled review, never a retry or lesson step."""
-    if (card["kind"] != "free" or not card["fsrs_card"] or card["version"] != att["card_version"]
-            or att["grade_tries"] != 1 or att["final"] is not None):
+    if (
+        card["kind"] != "free"
+        or not card["fsrs_card"]
+        or card["version"] != att["card_version"]
+        or att["grade_tries"] != 1
+        or att["final"] is not None
+    ):
         return False
     # A split card retains the source even when it loses its item or book link.
     if card["item_id"] is not None or card["source"].startswith("lesson "):
         return False
-    return conn.execute(
-        "SELECT 1 FROM steps s WHERE s.id = ? AND s.card_id = ? AND s.lesson_id IS NULL"
-        " AND NOT EXISTS (SELECT 1 FROM books WHERE title = ?)"
-        " AND s.retry = 0 AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = s.card_id)"
-        " AND NOT EXISTS (SELECT 1 FROM book_card_state WHERE card_id = s.card_id)",
-        (att["step_id"], card["id"], card["source"])).fetchone() is not None
+    return (
+        conn.execute(
+            "SELECT 1 FROM steps s WHERE s.id = ? AND s.card_id = ? AND s.lesson_id IS NULL"
+            " AND NOT EXISTS (SELECT 1 FROM books WHERE title = ?)"
+            " AND s.retry = 0 AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = s.card_id)"
+            " AND NOT EXISTS (SELECT 1 FROM book_card_state WHERE card_id = s.card_id)",
+            (att["step_id"], card["id"], card["source"]),
+        ).fetchone()
+        is not None
+    )
 
 
 def _grade_job(path, aid):
@@ -824,19 +1121,41 @@ def _grade_job(path, aid):
                 " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
                 " prompt_version = ?, probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
-                ("done" if proposed else "failed", json.dumps(g["idea_units"]), proposed,
-                 proposed, g["reason"], g.get("other_reading"), g["model"], g["prompt_version"],
-                 probe and json.dumps(probe), aid)).rowcount
-            if first and g.get("other_reading"):  # it reads two ways: flagged to rewrite
-                lessons.flag_for_rewrite(conn, att["session_id"], None, att["card_id"],
-                                         grading.SECOND_READING + g["other_reading"])
+                (
+                    "done" if proposed else "failed",
+                    json.dumps(g["idea_units"]),
+                    proposed,
+                    proposed,
+                    g["reason"],
+                    g.get("other_reading"),
+                    g["model"],
+                    g["prompt_version"],
+                    probe and json.dumps(probe),
+                    aid,
+                ),
+            ).rowcount
+            if first and g.get(
+                "other_reading"
+            ):  # it reads two ways: flagged to rewrite
+                lessons.flag_for_rewrite(
+                    conn,
+                    att["session_id"],
+                    None,
+                    att["card_id"],
+                    grading.SECOND_READING + g["other_reading"],
+                )
         _try_settle(conn, aid)
     except Exception as e:  # never leave an attempt pending: ask for a manual grade
-        if conn is None:  # no database to mark it in; still pending, so recover() redoes it
+        if (
+            conn is None
+        ):  # no database to mark it in; still pending, so recover() redoes it
             raise
         with conn:
-            conn.execute("UPDATE attempts SET grade_status = 'failed', reason = ? WHERE id = ?"
-                         " AND grade_status = 'pending'", (f"(grading failed: {e})", aid))
+            conn.execute(
+                "UPDATE attempts SET grade_status = 'failed', reason = ? WHERE id = ?"
+                " AND grade_status = 'pending'",
+                (f"(grading failed: {e})", aid),
+            )
     finally:  # even when marking it failed fails: then it stays pending for recover()
         with _lock, _feedback_changed:
             _inflight.discard(aid)
@@ -861,12 +1180,19 @@ def answer_probe(conn, aid: int, answer: str) -> dict:
         raise ValueError("an answer is required")
     with _lock, conn:
         att = _attempt(conn, aid)
-        if not conn.execute("UPDATE attempts SET probe_answer = ? WHERE id = ? AND probe IS NOT"
-                            " NULL AND probe_answer IS NULL AND probe_result IS NULL AND"
-                            " moved_on_at IS NULL", (answer.strip(), aid)).rowcount:
-            raise LookupError("this answer has no follow-up question" if att["probe"] is None
-                              else "the follow-up already has an answer" if att["probe_answer"]
-                              else "the follow-up closed when you moved on; the grade stands")
+        if not conn.execute(
+            "UPDATE attempts SET probe_answer = ? WHERE id = ? AND probe IS NOT"
+            " NULL AND probe_answer IS NULL AND probe_result IS NULL AND"
+            " moved_on_at IS NULL",
+            (answer.strip(), aid),
+        ).rowcount:
+            raise LookupError(
+                "this answer has no follow-up question"
+                if att["probe"] is None
+                else "the follow-up already has an answer"
+                if att["probe_answer"]
+                else "the follow-up closed when you moved on; the grade stands"
+            )
     _spawn_probe(conn, aid)
     return feedback(conn, aid)
 
@@ -876,7 +1202,9 @@ def _spawn_probe(conn, aid):
         if aid in _probing:
             return
         _probing.add(aid)
-    job = threading.Thread(target=_probe_job, args=(store.db_path_of(conn), aid), daemon=True)
+    job = threading.Thread(
+        target=_probe_job, args=(store.db_path_of(conn), aid), daemon=True
+    )
     _jobs.append(job)
     job.start()
 
@@ -908,8 +1236,11 @@ def _check_probe(conn, aid):
     att = _attempt(conn, aid)
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     try:
-        result = "right" if grading.check_probe(card, json.loads(att["probe"]),
-                                                att["probe_answer"]) else "wrong"
+        result = (
+            "right"
+            if grading.check_probe(card, json.loads(att["probe"]), att["probe_answer"])
+            else "wrong"
+        )
     except Exception:  # noqa: BLE001 -- not his fault: the grade stands
         result = "failed"
     _record_probe(conn, aid, result, card)
@@ -927,18 +1258,26 @@ def _record_probe(conn, aid, result, card=None):
         if result == "right":
             card = card or reading.shown(conn, store.get_card(conn, att["card_id"]))
             marks, proposed, reason = grading.probed(
-                json.loads(card["idea_units"]), json.loads(att["idea_units"]), p["unit"])
-            updates |= {"idea_units": json.dumps(marks), "proposed": int(proposed),
-                        "reason": reason}
+                json.loads(card["idea_units"]), json.loads(att["idea_units"]), p["unit"]
+            )
+            updates |= {
+                "idea_units": json.dumps(marks),
+                "proposed": int(proposed),
+                "reason": reason,
+            }
             if att["overridden_at"] is None:
                 updates["final"] = int(proposed)
         else:
             updates["reason"] = f"{att['reason']} " + (
                 f'Your follow-up didn\'t show "{p["unit"]}", so it stays missing.'
-                if result == "wrong" else "(The follow-up couldn't be checked; the grade"
-                " stands.)")
-        conn.execute(f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
-                     " WHERE id = ?", (*updates.values(), aid))
+                if result == "wrong"
+                else "(The follow-up couldn't be checked; the grade stands.)"
+            )
+        conn.execute(
+            f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
+            " WHERE id = ?",
+            (*updates.values(), aid),
+        )
 
 
 def _attempt(conn, aid):
@@ -962,39 +1301,57 @@ def _try_settle(conn, aid):
 def _apply(conn, aid):
     """Part of the caller's transaction. Not while a follow-up reply is being checked: its
     result may change the grade (_probe_job applies it after)."""
-    claimed = conn.execute("UPDATE attempts SET settled = 1 WHERE id = ? AND settled = 0"
-                           " AND moved_on_at IS NOT NULL AND final IS NOT NULL AND"
-                           " (probe_answer IS NULL OR probe_result IS NOT NULL)",
-                           (aid,)).rowcount
+    claimed = conn.execute(
+        "UPDATE attempts SET settled = 1 WHERE id = ? AND settled = 0"
+        " AND moved_on_at IS NOT NULL AND final IS NOT NULL AND"
+        " (probe_answer IS NULL OR probe_result IS NOT NULL)",
+        (aid,),
+    ).rowcount
     if not claimed:
         return
     # Moved on with a follow-up unanswered: it closes, and the grade stands.
-    conn.execute("UPDATE attempts SET probe_result = 'skipped' WHERE id = ? AND probe IS NOT"
-                 " NULL AND probe_answer IS NULL AND probe_result IS NULL", (aid,))
+    conn.execute(
+        "UPDATE attempts SET probe_result = 'skipped' WHERE id = ? AND probe IS NOT"
+        " NULL AND probe_answer IS NULL AND probe_result IS NULL",
+        (aid,),
+    )
     att = _attempt(conn, aid)
     at = datetime.fromisoformat(att["received_at"])
-    step = conn.execute("SELECT * FROM steps WHERE id = ?", (att["step_id"],)).fetchone()
+    step = conn.execute(
+        "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
+    ).fetchone()
     card = store.get_card(conn, att["card_id"])
     final = Rating(att["final"])
     proposed = Rating(att["proposed"]) if att["proposed"] else None
     # Right only under another reading of its question is Hard, the question's fault, but a
     # card not yet learned isn't learned from it: it is asked again, not graduated.
     passed = final != Rating.Again and not (
-        card["fsrs_card"] is None and att["other_reading"] and final == Rating.Hard)
+        card["fsrs_card"] is None and att["other_reading"] and final == Rating.Hard
+    )
     log_id = retry_id = None
     # Re-applying an old attempt's grade must not review a card a later attempt already did.
-    later = conn.execute("SELECT 1 FROM review_logs WHERE card_id = ? AND attempt_id > ?",
-                         (card["id"], aid)).fetchone()
+    later = conn.execute(
+        "SELECT 1 FROM review_logs WHERE card_id = ? AND attempt_id > ?",
+        (card["id"], aid),
+    ).fetchone()
     # An answer to wording the card no longer has (a reset edit since) can't count for the
     # new question: no review or graduation, and the new wording is asked again later.
-    outdated = conn.execute("SELECT 1 FROM card_versions WHERE card_id = ? AND reset = 1"
-                            " AND version > ?", (card["id"], att["card_version"])).fetchone()
+    outdated = conn.execute(
+        "SELECT 1 FROM card_versions WHERE card_id = ? AND reset = 1 AND version > ?",
+        (card["id"], att["card_version"]),
+    ).fetchone()
     # A prequestion's guess, made before the card that teaches it: the same card is asked
     # again, scored, later in the lesson, so the guess neither graduates nor retries.
-    guess = step["lesson_id"] is not None and conn.execute(
-        "SELECT 1 FROM steps WHERE lesson_id = ? AND card_id = ? AND pos > ?",
-        (step["lesson_id"], card["id"], step["pos"])).fetchone()
-    guess = guess or reading.is_guess(conn, step)  # a section break's guess: never scheduled
+    guess = (
+        step["lesson_id"] is not None
+        and conn.execute(
+            "SELECT 1 FROM steps WHERE lesson_id = ? AND card_id = ? AND pos > ?",
+            (step["lesson_id"], card["id"], step["pos"]),
+        ).fetchone()
+    )
+    guess = guess or reading.is_guess(
+        conn, step
+    )  # a section break's guess: never scheduled
     if outdated:
         passed = False
     elif guess:
@@ -1002,21 +1359,47 @@ def _apply(conn, aid):
     elif card["fsrs_card"] is None:
         if passed:
             rating = Rating.Hard if card["kind"] == "mc" else Rating.Good
-            _, log_id = store.record_review(conn, card["id"], rating, att["answer"], proposed,
-                                            att["reason"], at, origin="lesson", attempt_id=aid,
-                                            commit=False)
+            _, log_id = store.record_review(
+                conn,
+                card["id"],
+                rating,
+                att["answer"],
+                proposed,
+                att["reason"],
+                at,
+                origin="lesson",
+                attempt_id=aid,
+                commit=False,
+            )
     elif not step["retry"] and not later:
-        _, log_id = store.record_review(conn, card["id"], final, att["answer"], proposed,
-                                        att["reason"], at, origin="review", attempt_id=aid,
-                                        commit=False)
+        _, log_id = store.record_review(
+            conn,
+            card["id"],
+            final,
+            att["answer"],
+            proposed,
+            att["reason"],
+            at,
+            origin="review",
+            attempt_id=aid,
+            commit=False,
+        )
     if not passed and not guess:
         retry_id = conn.execute(
             "INSERT INTO steps (session_id, kind, card_id, item_id, retry, queued_at_serial)"
-            " VALUES (?,?,?,?,1,?)", (att["session_id"], "question", card["id"],
-                                      step["item_id"], _serial(conn, att["session_id"]))
+            " VALUES (?,?,?,?,1,?)",
+            (
+                att["session_id"],
+                "question",
+                card["id"],
+                step["item_id"],
+                _serial(conn, att["session_id"]),
+            ),
         ).lastrowid
-    conn.execute("UPDATE attempts SET review_log_id = ?, retry_step_id = ? WHERE id = ?",
-                 (log_id, retry_id, aid))
+    conn.execute(
+        "UPDATE attempts SET review_log_id = ?, retry_step_id = ? WHERE id = ?",
+        (log_id, retry_id, aid),
+    )
     if log_id and card["fsrs_card"] is None and card["item_id"]:
         _maybe_complete_item(conn, card["item_id"])
     if log_id:
@@ -1026,22 +1409,31 @@ def _apply(conn, aid):
 def _maybe_complete_item(conn, item_id):
     """Part of the caller's transaction. The item is dated at its latest graduation: the
     answer that finished it, however its grades were applied."""
-    open_cards = conn.execute("SELECT count(*) FROM cards WHERE item_id = ? AND fsrs_card IS NULL",
-                              (item_id,)).fetchone()[0]
+    open_cards = conn.execute(
+        "SELECT count(*) FROM cards WHERE item_id = ? AND fsrs_card IS NULL", (item_id,)
+    ).fetchone()[0]
     if open_cards:
         return
-    at = datetime.fromisoformat(conn.execute(
-        "SELECT max(l.reviewed_at) FROM review_logs l JOIN cards c ON c.id = l.card_id"
-        " WHERE c.item_id = ? AND l.origin = 'lesson'", (item_id,)).fetchone()[0])
-    conn.execute("UPDATE items SET completed_at = ? WHERE id = ? AND completed_at IS NULL",
-                 (at.isoformat(), item_id))
+    at = datetime.fromisoformat(
+        conn.execute(
+            "SELECT max(l.reviewed_at) FROM review_logs l JOIN cards c ON c.id = l.card_id"
+            " WHERE c.item_id = ? AND l.origin = 'lesson'",
+            (item_id,),
+        ).fetchone()[0]
+    )
+    conn.execute(
+        "UPDATE items SET completed_at = ? WHERE id = ? AND completed_at IS NULL",
+        (at.isoformat(), item_id),
+    )
 
 
 def _reopen_item(conn, card_id):
     """Part of the caller's transaction. An item that is no longer fully graduated is no
     longer complete."""
-    item = conn.execute("SELECT i.* FROM items i JOIN cards c ON c.item_id = i.id"
-                        " WHERE c.id = ?", (card_id,)).fetchone()
+    item = conn.execute(
+        "SELECT i.* FROM items i JOIN cards c ON c.item_id = i.id WHERE c.id = ?",
+        (card_id,),
+    ).fetchone()
     if item and item["completed_at"]:
         conn.execute("UPDATE items SET completed_at = NULL WHERE id = ?", (item["id"],))
 
@@ -1049,18 +1441,30 @@ def _reopen_item(conn, card_id):
 def _unsettle(conn, att) -> bool:
     """Part of the caller's transaction. Undo an applied grade's effects, if nothing has
     built on them since."""
-    log = att["review_log_id"] and conn.execute(
-        "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
+    log = (
+        att["review_log_id"]
+        and conn.execute(
+            "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)
+        ).fetchone()
+    )
     if log and not store.undo_review(conn, att["review_log_id"], commit=False):
         return False
     if log and log["origin"] == "lesson":
         _reopen_item(conn, att["card_id"])
         reading.reopen(conn, att["card_id"])
-    if att["retry_step_id"]:  # dropped, its id kept: it may have been served and released
-        conn.execute(f"UPDATE steps SET {TAKEN_BACK}, retry = 0 WHERE id = ? AND served_at"
-                     " IS NULL", (store.now().isoformat(), att["retry_step_id"]))
-    conn.execute("UPDATE attempts SET settled = 0, review_log_id = NULL, retry_step_id = NULL"
-                 " WHERE id = ?", (att["id"],))
+    if att[
+        "retry_step_id"
+    ]:  # dropped, its id kept: it may have been served and released
+        conn.execute(
+            f"UPDATE steps SET {TAKEN_BACK}, retry = 0 WHERE id = ? AND served_at"
+            " IS NULL",
+            (store.now().isoformat(), att["retry_step_id"]),
+        )
+    conn.execute(
+        "UPDATE attempts SET settled = 0, review_log_id = NULL, retry_step_id = NULL"
+        " WHERE id = ?",
+        (att["id"],),
+    )
     return True
 
 
@@ -1072,6 +1476,7 @@ def feedback(conn, aid: int) -> dict:
 def poll_feedback(conn, aid: int) -> dict:
     """Hold one HTTP poll until this process finishes grading or the learner overrides it.
     A slow job still returns pending. Other requests can proceed while the poll sleeps."""
+
     def ready():
         if aid not in _inflight and aid not in _probing:
             return True
@@ -1086,14 +1491,18 @@ def poll_feedback(conn, aid: int) -> dict:
     return feedback(conn, aid)
 
 
-def set_grade(conn, aid: int, grade: str | None = None, client: dict | None = None) -> dict:
+def set_grade(
+    conn, aid: int, grade: str | None = None, client: dict | None = None
+) -> dict:
     """Override the grade, now or later from history, and log any client signals sent along.
 
     An applied grade is undone and re-applied when nothing has built on it since;
     otherwise only the final grade changes and `rescheduled` is false.
     """
     client = _check_client(client)
-    if grade is not None and (not isinstance(grade, str) or grade.lower() not in GRADES):
+    if grade is not None and (
+        not isinstance(grade, str) or grade.lower() not in GRADES
+    ):
         raise ValueError(f"grade must be one of {sorted(GRADES)}")
     with _lock, conn:  # one transaction: the override, the undo and the re-apply
         out = _set_grade(conn, aid, grade, client)
@@ -1115,28 +1524,45 @@ def _set_grade(conn, aid, grade, client):
     rescheduled = None
     if grade is not None:
         rating = GRADES[grade.lower()]
-        if (att["final"] is not None and rating == Rating(att["final"])
-                and att["probe"] and att["probe_result"] is None):
+        if (
+            att["final"] is not None
+            and rating == Rating(att["final"])
+            and att["probe"]
+            and att["probe_result"] is None
+        ):
             # Picking the grade it has while a follow-up is open: keep it over the check.
             updates["overridden_at"] = store.now().isoformat()
         elif att["final"] is None or rating != Rating(att["final"]):
             updates |= {"final": int(rating), "overridden_at": store.now().isoformat()}
-            log = att["review_log_id"] and conn.execute(
-                "SELECT origin FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
+            log = (
+                att["review_log_id"]
+                and conn.execute(
+                    "SELECT origin FROM review_logs WHERE id = ?",
+                    (att["review_log_id"],),
+                ).fetchone()
+            )
             # One pass for another changes nothing applied, unless it was an FSRS review:
             # a graduation always uses Good, and a passing retry has no effect. Hard right
             # only under another reading isn't a pass for a card not yet scheduled (_apply).
-            passes = lambda r: r != Rating.Again and not (att["other_reading"]
-                                                         and r == Rating.Hard)
-            same_effect = (att["final"] is not None and passes(Rating(att["final"]))
-                           and passes(rating) and not (log and log["origin"] == "review"))
+            passes = lambda r: (
+                r != Rating.Again and not (att["other_reading"] and r == Rating.Hard)
+            )
+            same_effect = (
+                att["final"] is not None
+                and passes(Rating(att["final"]))
+                and passes(rating)
+                and not (log and log["origin"] == "review")
+            )
             if stale:
                 rescheduled = False
             elif att["settled"] and not same_effect:
                 rescheduled = _unsettle(conn, att)
     if updates:
-        conn.execute(f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
-                     " WHERE id = ?", (*updates.values(), aid))
+        conn.execute(
+            f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
+            " WHERE id = ?",
+            (*updates.values(), aid),
+        )
     if rescheduled is not False:
         _apply(conn, aid)
     return {"rescheduled": rescheduled} if rescheduled is not None else {}
@@ -1144,12 +1570,20 @@ def _set_grade(conn, aid, grade, client):
 
 def _view(conn, att) -> dict:
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
-    step = conn.execute("SELECT * FROM steps WHERE id = ?", (att["step_id"],)).fetchone()
+    step = conn.execute(
+        "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
+    ).fetchone()
     guess = step and _guess(step)
-    if step and reading.held(conn, step):  # its answer waits for the section to be passed
+    if step and reading.held(
+        conn, step
+    ):  # its answer waits for the section to be passed
         guess = {"answer": None}
-    log = att["review_log_id"] and conn.execute(
-        "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)).fetchone()
+    log = (
+        att["review_log_id"]
+        and conn.execute(
+            "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)
+        ).fetchone()
+    )
     name = lambda r: r is not None and Rating(r).name.lower() or None
     return {
         "attempt_id": att["id"],
@@ -1168,9 +1602,13 @@ def _view(conn, att) -> dict:
         "next_review": log and json.loads(card["fsrs_card"])["due"],
         # A follow-up question on a close answer (answer_probe). Status: open (waiting for
         # his reply), checking, right, wrong, failed (couldn't check), skipped (moved on).
-        "probe": att["probe"] and {
-            "question": json.loads(att["probe"])["question"], "answer": att["probe_answer"],
-            "status": att["probe_result"] or ("checking" if att["probe_answer"] else "open")},
+        "probe": att["probe"]
+        and {
+            "question": json.loads(att["probe"])["question"],
+            "answer": att["probe_answer"],
+            "status": att["probe_result"]
+            or ("checking" if att["probe_answer"] else "open"),
+        },
     }
 
 
@@ -1185,33 +1623,48 @@ def lesson_bar(conn, lesson_id: int | None = None) -> dict | None:
     none."""
     if lesson_id is None:
         lesson_id, today = lesson_ahead(conn)
-        if lesson_id is None:  # only a lesson card's retry left: _pick serves those any time
-            row = conn.execute("SELECT i.lesson_id FROM steps s JOIN items i ON i.id = s.item_id"
-                               " WHERE s.retry = 1 AND s.served_at IS NULL ORDER BY s.id"
-                               " LIMIT 1").fetchone()
+        if (
+            lesson_id is None
+        ):  # only a lesson card's retry left: _pick serves those any time
+            row = conn.execute(
+                "SELECT i.lesson_id FROM steps s JOIN items i ON i.id = s.item_id"
+                " WHERE s.retry = 1 AND s.served_at IS NULL ORDER BY s.id"
+                " LIMIT 1"
+            ).fetchone()
             lesson_id, today = (row[0], True) if row else (None, False)
         if lesson_id is None:
             return None
         gate = fits(conn, _new_cards(conn, lesson_id))
         del gate["fits"]
-        return lesson_bar(conn, lesson_id) | {"opens": "now" if today else "tomorrow",
-                                              "budget": gate}
-    target = conn.execute("SELECT target FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        return lesson_bar(conn, lesson_id) | {
+            "opens": "now" if today else "tomorrow",
+            "budget": gate,
+        }
+    target = conn.execute(
+        "SELECT target FROM lessons WHERE id = ?", (lesson_id,)
+    ).fetchone()
     if target is None:
         raise KeyError(lesson_id)
-    segments = [{"title": CLOSING if r["final_block"] else r["title"], "share": r["share"]}
-                for r in conn.execute(
-                    "SELECT s.final_block, min(i.title) AS title, avg(s.served_at IS NOT NULL)"
-                    " AS share FROM steps s JOIN items i ON i.id = s.item_id"
-                    " WHERE s.lesson_id = ? GROUP BY s.final_block,"
-                    " CASE WHEN s.final_block THEN 0 ELSE i.idx END"
-                    " ORDER BY s.final_block, min(i.idx)", (lesson_id,))]
+    segments = [
+        {"title": CLOSING if r["final_block"] else r["title"], "share": r["share"]}
+        for r in conn.execute(
+            "SELECT s.final_block, min(i.title) AS title, avg(s.served_at IS NOT NULL)"
+            " AS share FROM steps s JOIN items i ON i.id = s.item_id"
+            " WHERE s.lesson_id = ? GROUP BY s.final_block,"
+            " CASE WHEN s.final_block THEN 0 ELSE i.idx END"
+            " ORDER BY s.final_block, min(i.idx)",
+            (lesson_id,),
+        )
+    ]
     return {"lesson_id": lesson_id, "title": target[0], "segments": segments}
 
 
 def step_lesson_bar(conn, step_id: int) -> dict | None:
     """The bar of the lesson a step belongs to: its own or, for a retry of a lesson
     question, its item's lesson. None for reviews."""
-    row = conn.execute("SELECT coalesce(s.lesson_id, i.lesson_id) FROM steps s LEFT JOIN items i"
-                       " ON i.id = s.item_id WHERE s.id = ?", (step_id,)).fetchone()
+    row = conn.execute(
+        "SELECT coalesce(s.lesson_id, i.lesson_id) FROM steps s LEFT JOIN items i"
+        " ON i.id = s.item_id WHERE s.id = ?",
+        (step_id,),
+    ).fetchone()
     return lesson_bar(conn, row[0]) if row and row[0] else None

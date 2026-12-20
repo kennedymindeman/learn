@@ -18,9 +18,15 @@ IDEAS = ["The interface stays the same", "The implementation changes"]
 
 
 def reply(choice="sufficient", first=1, second=1):
-    scores = dict(contradiction=int(choice == "wrong"), alternate=int(choice != "wrong"),
-                  review=0, u0=first, u1=second,
-                  hint0=first, hint1=second)
+    scores = dict(
+        contradiction=int(choice == "wrong"),
+        alternate=int(choice != "wrong"),
+        review=0,
+        u0=first,
+        u1=second,
+        hint0=first,
+        hint1=second,
+    )
     answers = {key: {"type": "noul", "noul": value} for key, value in scores.items()}
     probs = dict(sufficient=0, partial=0, wrong=0, uncertain=0)
     probs[choice] = 1
@@ -47,7 +53,9 @@ def trial(tmp_path, monkeypatch):
             pass
 
         def request(self, method, path, body, headers):
-            self.requests.append((method, path, json.loads(body), headers["Authorization"]))
+            self.requests.append(
+                (method, path, json.loads(body), headers["Authorization"])
+            )
 
         def getresponse(self):
             return self
@@ -64,10 +72,18 @@ def trial(tmp_path, monkeypatch):
 
 
 def submit(conn, answer, ideas=IDEAS, source="private source", item_id=None):
-    cid = store.add_card(conn, "What changes?", "Same interface, different implementation.",
-                         source, idea_units=ideas, explanation="private explanation", item_id=item_id)
-    store.record_review(conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10),
-                        origin="lesson")
+    cid = store.add_card(
+        conn,
+        "What changes?",
+        "Same interface, different implementation.",
+        source,
+        idea_units=ideas,
+        explanation="private explanation",
+        item_id=item_id,
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
     sid = session.start(conn)
     step = session.next_step(conn, sid)
     return session.submit(conn, sid, step["step_id"], answer)["attempt_id"]
@@ -77,20 +93,38 @@ def test_clean_pass_has_no_generated_note(conn, fake, trial):
     aid = submit(conn, "New implementation, same interface.")
     fb = session.poll_feedback(conn, aid)
     assert (fb["final"], fb["note"], fake.prompts) == ("good", "", [])
-    (method, path, body, auth), = trial.requests
+    ((method, path, body, auth),) = trial.requests
     assert (method, path, auth) == ("POST", "/v1/systemone", "Bearer fake")
-    assert body["state"] == {"question": "What changes?", "reference": fb["reference"],
-                             "required": IDEAS, "student_answer": fb["answer"]}
+    assert body["state"] == {
+        "question": "What changes?",
+        "reference": fb["reference"],
+        "required": IDEAS,
+        "student_answer": fb["answer"],
+    }
     assert "private" not in json.dumps(body)
     assert session.set_grade(conn, aid, "hard")["final"] == "hard"
 
 
-@pytest.mark.parametrize("choice, answer, rating, note", [
-    ("wrong", "Only the interface changes.", "again", "Correction: " + "; ".join(IDEAS)),
-    ("partial", "The interface stays the same.", "hard", f"Right: {IDEAS[0]}. Missing: {IDEAS[1]}"),
-])
-def test_correction_on_the_first_open_poll(conn, fake, trial, monkeypatch, choice, answer,
-                                           rating, note):
+@pytest.mark.parametrize(
+    "choice, answer, rating, note",
+    [
+        (
+            "wrong",
+            "Only the interface changes.",
+            "again",
+            "Correction: " + "; ".join(IDEAS),
+        ),
+        (
+            "partial",
+            "The interface stays the same.",
+            "hard",
+            f"Right: {IDEAS[0]}. Missing: {IDEAS[1]}",
+        ),
+    ],
+)
+def test_correction_on_the_first_open_poll(
+    conn, fake, trial, monkeypatch, choice, answer, rating, note
+):
     trial.result = reply(choice, int(choice == "partial"), 0)
     release = threading.Event()
     trial.getresponse = lambda: release.wait(2) and trial
@@ -108,9 +142,25 @@ def test_correction_on_the_first_open_poll(conn, fake, trial, monkeypatch, choic
     assert (fb["final"], fb["note"], fake.prompts) == (rating, note, [])
 
 
-@pytest.mark.parametrize("problem", ["alternate", "hint", "malformed", "contradiction", "model",
-                                     "low", "inconsistent", "mixed", "review", "error",
-                                     "no evidence", "possible hint", "duplicate", "oversize"])
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "alternate",
+        "hint",
+        "malformed",
+        "contradiction",
+        "model",
+        "low",
+        "inconsistent",
+        "mixed",
+        "review",
+        "error",
+        "no evidence",
+        "possible hint",
+        "duplicate",
+        "oversize",
+    ],
+)
 def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
     if problem == "no evidence":
         trial.result["answers"]["hint0"]["noul"] = 0
@@ -119,21 +169,26 @@ def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
         trial.result["answers"]["hint0"]["noul"] = 1
     elif problem in ("duplicate", "oversize"):
         raw = trial.read()
-        bad = (raw.replace(b'"review":', b'"review":{"noul":1},"review":')
-               if problem == "duplicate" else raw.ljust(65536) + b"{}")
+        bad = (
+            raw.replace(b'"review":', b'"review":{"noul":1},"review":')
+            if problem == "duplicate"
+            else raw.ljust(65536) + b"{}"
+        )
         trial.read = lambda size: bad[:size]
     elif problem == "alternate":
         trial.result = reply("wrong", 0, 0)
-        trial.result["answers"]["alternate"]["noul"] = .8
+        trial.result["answers"]["alternate"]["noul"] = 0.8
     elif problem == "hint":
         trial.result = reply("partial", 0, 1)
-        trial.result["answers"]["hint0"]["noul"] = .7
+        trial.result["answers"]["hint0"]["noul"] = 0.7
     elif problem == "malformed":
         trial.result["answers"]["u0"]["noul"] = True
     elif problem == "model":
         trial.result["model"] = "other"
     elif problem == "low":
-        trial.result["answers"]["verdict"]["probabilities"].update(sufficient=.7, partial=.3)
+        trial.result["answers"]["verdict"]["probabilities"].update(
+            sufficient=0.7, partial=0.3
+        )
     elif problem == "inconsistent":
         trial.result["answers"]["verdict"]["probabilities"]["wrong"] = 1
     elif problem == "mixed":
@@ -141,15 +196,19 @@ def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
     elif problem == "error":
         trial.status = 503
     else:
-        trial.result["answers"][problem]["noul"] = .9
+        trial.result["answers"][problem]["noul"] = 0.9
     fb = session.poll_feedback(conn, submit(conn, "close"))
     assert len(trial.requests) == len(fake.prompts) == 1
     assert fb["final"] == "hard" and fb["probe"]["status"] == "open"
 
 
-@pytest.mark.parametrize("source", ["lesson 1: split", "A book", "linked", "duplicate ideas"])
+@pytest.mark.parametrize(
+    "source", ["lesson 1: split", "A book", "linked", "duplicate ideas"]
+)
 def test_ineligible_scheduled_reviews(conn, fake, trial, source):
-    conn.execute("INSERT INTO books VALUES (1,'book','A book','author','','straight','[]','')")
+    conn.execute(
+        "INSERT INTO books VALUES (1,'book','A book','author','','straight','[]','')"
+    )
     conn.execute("INSERT INTO lessons VALUES (1,'topic','','','ready',NULL)")
     conn.execute("INSERT INTO items VALUES (1,1,1,'item','conceptual','done',NULL)")
     ideas = ["A unit.", "a UNIT"] if source == "duplicate ideas" else IDEAS
@@ -159,7 +218,9 @@ def test_ineligible_scheduled_reviews(conn, fake, trial, source):
 
 
 @pytest.mark.parametrize("slow", ["connect", "getresponse"])
-def test_late_provider_cannot_replace_grade_or_override(conn, fake, trial, monkeypatch, slow):
+def test_late_provider_cannot_replace_grade_or_override(
+    conn, fake, trial, monkeypatch, slow
+):
     entered, release, closed = threading.Event(), threading.Event(), threading.Event()
 
     def block():
@@ -167,7 +228,7 @@ def test_late_provider_cannot_replace_grade_or_override(conn, fake, trial, monke
         release.wait(3)
         return trial
 
-    monkeypatch.setattr(jev, "WAIT_SECONDS", .15)
+    monkeypatch.setattr(jev, "WAIT_SECONDS", 0.15)
     setattr(trial, slow, block)
     trial.close = closed.set
     aid = submit(conn, "late")
