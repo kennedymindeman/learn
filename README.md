@@ -12,16 +12,31 @@ learn lesson "how HTTP caching works"
 learn review
 ```
 
-The database lives at `~/.local/share/learn/learn.db`. Spoken answers use mlx-whisper, which runs on Apple silicon only; everything else runs anywhere.
+The database lives at `~/.local/share/learn/learn.db`. Spoken answers and optional local corrections require Apple silicon.
 
 ## Choosing the model
 
-`LEARN_LLM` picks the CLI every model call goes through. Prompts, grading, and JSON parsing are the same either way.
+`LEARN_LLM` picks the CLI for lessons, grading and tutoring. Prompts, grading, and JSON parsing are the same either way.
 
 - `claude` (the default) runs [Claude Code](https://docs.claude.com/en/docs/claude-code) as `claude -p`, with no tools, MCP servers, or settings, and WebSearch only when finding sources for a lesson.
 - `copilot` runs [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli) 1.0.122 or later, with the prompt on stdin, no tools, no custom instructions, and only `web_search` when finding sources. `COPILOT_MODEL` picks its model. Older Copilot CLI versions read the empty tool list as every tool, so update first. Copilot hooks you've configured still run and see each prompt. Learn puts a word joiner after every `@` it sends, so text from a fetched page can't make Copilot attach a file with `@path`.
 
 Each call runs in an empty temporary directory, so no project instructions load. Learn fetches cited pages itself; the model never does.
+
+### Optional local corrections
+
+On a scheduled free-recall review, a local model can explain a missed idea after grading. It changes only the feedback note. The usual grading calls still run. Complete answers and open follow-ups skip correction.
+
+On the Mac running `learn serve` for the phone or `learn review` for the browser, install [MLX LM](https://github.com/ml-explore/mlx-lm) separately.
+
+```sh
+uv venv --python 3.11 ~/.local/share/learn/corrections
+uv pip install --python ~/.local/share/learn/corrections/bin/python mlx-lm==0.32.2
+```
+
+Save a compatible chat model such as Gemma 4 E2B locally. Put its absolute directory path on one line in `~/.config/learn/correction-model`. The `LEARN_CORRECTION_MODEL` environment variable overrides that file. Leave both unset for the default feedback.
+
+Learn loads the model offline when it shows a review question. A busy, loading or failed worker leaves the original note in place. Learn waits up to 0.8 seconds for a ready worker and releases it after two idle minutes. To switch models, change the path and restart Learn. To turn corrections off, remove the file and unset the variable, or set the variable to an empty string. Saved feedback stays as it was.
 
 ## Lessons and reviews in the browser
 
