@@ -155,12 +155,13 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
         page.reload()
         expect(page.get_by_role("heading")).to_have_text("1 review due")
+        expect(page.locator("#commands")).to_be_hidden()
         assert not conn.execute("SELECT * FROM sessions").fetchall()
         page.get_by_role("button", name="Start review").click()
         page.fill("#answer", "the right answer")
         page.press("#answer", "Enter")
         expect(page.locator(".grade strong")).to_have_text("Correct")
-        page.click("#finish")
+        end_review(page)
         expect(page.locator("#card")).to_contain_text("Session ended.")
         assert [
             r[0] for r in conn.execute("SELECT ended_at IS NOT NULL FROM sessions")
@@ -191,7 +192,7 @@ def test_home_counts_the_review_left_at_finish(
             page.fill("#answer", "wrong")
             page.press("#answer", "Enter")
             expect(page.locator(".grade strong")).to_have_text("Incorrect")
-        page.click("#finish")
+        end_review(page)
         expect(page.locator("#card")).to_contain_text("Session ended.")
         page.reload()
         assert page.get_by_role("heading").inner_text() == "1 review due"
@@ -548,6 +549,20 @@ def stopped(url):
     return not isinstance(e.value, urllib.error.HTTPError)
 
 
+def end_review(page):
+    page.click("#commands")
+    page.get_by_role("option", name="End review").click()
+    page.get_by_role("button", name="End review").click()
+
+
+def expect_end_locked(page):
+    page.keyboard.press("Control+k")
+    expect(page.get_by_role("combobox")).to_be_focused()
+    expect(page.get_by_role("option", name="End review")).to_have_count(0)
+    assert page.is_disabled("#finish")
+    page.keyboard.press("Escape")
+
+
 def told_other_ways(page):
     """ "I don't get this" on an explanation card: three other ways, one marked as helping,
     a slower take on it, then his own question answered."""
@@ -666,18 +681,16 @@ def test_back_rereads_earlier_cards_without_changing_them(
     conn, fake, monkeypatch, size
 ):
     """Back in a session shows the cards already done, read-only; Next walks forward and
-    returns to the open card as it was; Finish ends the session from there."""
+    returns to the open card as it was. End review works from history too."""
     seen = []
 
     def on_card(page, card, state):
         seen.append(card["id"])
         answered = conn.execute("SELECT count(*) FROM attempts").fetchone()[0]
         if state != "free" or answered < 2 or "looked" in seen:
-            if (
-                "looked" in seen and answered >= 4
-            ):  # Finish works while looking back too
+            if "looked" in seen and answered >= 4:
                 page.click("#back")
-                page.click("#finish")
+                end_review(page)
                 return True
             return False
         seen.append("looked")
@@ -688,7 +701,8 @@ def test_back_rereads_earlier_cards_without_changing_them(
         )
         logs = conn.execute("SELECT * FROM review_logs").fetchall()
         assert (
-            page.locator("#back").is_enabled() and page.locator("#finish").is_visible()
+            page.locator("#back").is_enabled()
+            and page.locator("#commands").is_visible()
         )
         texts = []
         while page.locator("#back").is_enabled():
@@ -766,7 +780,16 @@ def test_keyboard_review(conn, fake, monkeypatch):
         page.wait_for_selector("#askq:focus", timeout=3000)
         assert "Enter for next card" not in page.inner_text(".grade")
         page.keyboard.type("Why?")
-        assert page.is_disabled("#next") and page.is_disabled("#finish")
+        assert page.is_disabled("#next")
+        expect_end_locked(page)
+        page.keyboard.press("Control+k")
+        page.keyboard.type("end")
+        assert page.get_by_role("option").count() == 0
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("combobox")).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#askq")).to_be_focused()
+        expect(page.locator("#askq")).to_have_value("Why?")
         page.keyboard.press("Escape")
         page.wait_for_selector("#next:focus")
         assert not page.locator("#help .told").count()
@@ -822,6 +845,11 @@ def test_keyboard_choice(conn, fake, monkeypatch):
 
     def drive(page):
         page.wait_for_selector(".opts button")
+        page.keyboard.press("Meta+k")
+        page.keyboard.press("1")
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("combobox")).to_have_value("1")
+        page.keyboard.press("Escape")
         page.keyboard.press("2")
         page.wait_for_selector(".grade strong:text-is('Correct')")
         page.keyboard.press("Enter")
@@ -908,6 +936,59 @@ def test_review_note_keeps_one_short_correction(
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
 
+def test_review_commands_preserve_the_answer(one_review, conn, monkeypatch):
+    def drive(page):
+        page.set_default_timeout(3000)
+        page.wait_for_selector("#answer:focus")
+        assert not page.is_visible("#back") and not page.is_visible("#next")
+        assert not page.is_visible("#finish")
+        page.keyboard.type("right")
+        page.keyboard.press("Control+k")
+        expect(page.get_by_role("combobox")).to_be_focused()
+        page.keyboard.type("xyz")
+        page.keyboard.press("Tab")
+        page.keyboard.press("Tab")
+        page.keyboard.press("Enter")
+        assert page.locator("#query:focus").count() == 1
+        assert not conn.execute("SELECT * FROM attempts").fetchall()
+        page.locator("#query").fill("")
+        page.keyboard.press("ArrowUp")
+        expect(page.get_by_role("option", selected=True)).to_contain_text("End review")
+        page.keyboard.press("ArrowDown")
+        expect(page.get_by_role("option", selected=True)).to_contain_text(
+            "Check answer"
+        )
+        page.keyboard.type("END")
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("button", name="Cancel")).to_be_focused()
+        warning = page.get_by_role("dialog").inner_text()
+        assert "Submitted answers count" in warning
+        assert "Unanswered cards stay available" in warning
+        assert "Unsent text may be lost" in warning
+        page.keyboard.press("Enter")
+        expect(page.locator("#answer")).to_be_focused()
+        expect(page.locator("#answer")).to_have_value("right")
+        assert not conn.execute("SELECT * FROM attempts").fetchall()
+        page.keyboard.press("Control+k")
+        page.keyboard.type("check")
+        page.keyboard.press("Enter")
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        page.click("#commands")
+        page.get_by_role("option", name="Ask tutor").click()
+        expect(page.locator("#askq")).to_be_focused()
+        page.keyboard.type("Why?")
+        page.keyboard.press("Control+k")
+        page.keyboard.type("send")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#help .told >> text=Here is why.")
+        page.keyboard.press("Escape")
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (320, 640), drive)
+    assert [r[0] for r in conn.execute("SELECT answer FROM attempts")] == ["right"]
+
+
 def test_sentence_case_does_not_repeat_the_reference(conn, fake, monkeypatch):
     cid = store.add_card(
         conn,
@@ -934,7 +1015,7 @@ def test_sentence_case_does_not_repeat_the_reference(conn, fake, monkeypatch):
         assert page.inner_text("#q").lower().count("stay longer than expected") == 1
         page.click(".grade summary")
         assert "Correction: stay longer" in page.inner_text(".grade")
-        page.click("#finish")
+        end_review(page)
         page.wait_for_selector("text=Session ended.")
 
     in_browser(monkeypatch, ["review"], (390, 844), drive)
@@ -967,6 +1048,12 @@ def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch
 
 @pytest.mark.parametrize("button", ["next", "finish"])
 def test_lost_timing_reply_never_changes_a_grade(one_review, conn, monkeypatch, button):
+    def leave(page):
+        if button == "finish":
+            end_review(page)
+        else:
+            page.click("#next")
+
     def lose_reply(route):
         body = route.request.post_data_json
         assert body.get("grade") is None
@@ -981,12 +1068,12 @@ def test_lost_timing_reply_never_changes_a_grade(one_review, conn, monkeypatch, 
         page.wait_for_selector(".grade strong:text-is('Correct')")
         page.keyboard.press("Alt+c")
         with page.expect_response("**/attempts/*"):
-            page.click("#" + button)
+            leave(page)
         expect(page.locator("#" + button)).to_be_enabled()
         assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
         page.keyboard.press("Alt+c")
         assert page.inner_text(".grade strong") == "Correct"
-        page.click("#" + button)
+        leave(page)
         page.wait_for_selector("text=You can close this tab.")
 
     in_browser(
@@ -1018,7 +1105,7 @@ def test_lost_submission_recovers_saved_answer(one_review, monkeypatch):
         page.wait_for_selector(".grade strong", timeout=5000)
         assert "wrong" in page.inner_text(".yours")
         assert page.inner_text(".grade strong") == "Incorrect"
-        page.click("#finish")
+        end_review(page)
         page.wait_for_selector("text=Session ended.")
 
     in_browser(
@@ -1102,10 +1189,11 @@ def test_finish_stays_disabled_when_grade_arrives(one_review, monkeypatch):
         with page.expect_request("**/attempts/*"):
             page.keyboard.press("Enter")
         with page.expect_request("**/end"):
-            page.click("#finish")
+            end_review(page)
         grade[0].continue_()
         page.wait_for_selector(".grade strong")
-        assert page.is_disabled("#finish") and page.is_disabled("#next")
+        assert page.is_disabled("#next")
+        expect_end_locked(page)
         end[0].continue_()
         page.wait_for_selector("text=Session ended.")
 
@@ -1180,7 +1268,8 @@ def test_help_excludes_a_second_submission(one_review, monkeypatch):
         with page.expect_request("**/confusing"):
             page.click("text=I don't know the answer")
         page.keyboard.press("Enter")
-        assert page.is_disabled("#submit") and page.is_disabled("#finish")
+        assert page.is_disabled("#submit")
+        expect_end_locked(page)
         pending[0].continue_()
         page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert not answers
@@ -1238,6 +1327,7 @@ def test_review_microphone(conn, fake, monkeypatch):
                 return dest.stream;
             };
         }""")
+        pending = []
         for edit in (False, True):
             page.wait_for_selector("#answer:focus")
             page.keyboard.press("Alt+m")
@@ -1255,10 +1345,22 @@ def test_review_microphone(conn, fake, monkeypatch):
                 page.keyboard.press("Alt+m")
                 page.wait_for_selector("#mic[aria-pressed=true]")
                 page.wait_for_timeout(550)
+                page.route(
+                    "**/transcribe", lambda route: pending.append(route), times=1
+                )
                 with page.expect_request("**/transcribe") as request:
                     page.keyboard.press("Alt+m")
                 assert "/steps/" not in request.value.url
+                page.keyboard.press("Control+k")
+                expect(page.get_by_role("option", selected=True)).to_contain_text(
+                    "Cancel dictation"
+                )
+                pending[0].continue_()
                 expect(page.locator("#askq")).to_have_value("right")
+                assert page.get_by_role("option", selected=True).count() == 0
+                page.keyboard.press("Enter")
+                expect(page.get_by_role("combobox")).to_be_focused()
+                page.keyboard.press("Escape")
                 assert page.evaluate("track.readyState") == "ended"
                 page.keyboard.press("Enter")
                 page.wait_for_selector("#help .told >> text=Here is why.")
@@ -1361,10 +1463,16 @@ def test_cancel_microphone_and_continue_after_failure(conn, fake, monkeypatch):
         page.keyboard.press("Enter")
         page.wait_for_selector("#answer:focus")
         for _ in range(10):
-            if page.locator("#finish:focus").count():
+            if page.locator("#commands:focus").count():
                 break
             page.keyboard.press("Tab")
-        assert page.locator("#finish:focus").count()
+        assert page.locator("#commands:focus").count()
+        page.keyboard.press("Enter")
+        page.keyboard.type("end")
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("button", name="Cancel")).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(page.locator("#finish")).to_be_focused()
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Session ended.")
 
