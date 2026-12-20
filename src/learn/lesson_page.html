@@ -1345,7 +1345,14 @@
           return { label: "Not quite" };
         return { label: "Correct", correct: true };
       }
-      function shortCorrection(full, marks) {
+      function comparableAnswer(text) {
+        const answer = text.trim().replace(/\.$/, "");
+        // Ignore sentence capitalization without folding code or single identifiers.
+        return /^[A-Z][a-z]+ [a-z ]+$/.test(answer)
+          ? answer.toLowerCase()
+          : answer;
+      }
+      function shortCorrection(full, marks, afterFollowUp = false) {
         // Only shorten known grader formats. Keep the original available in Details.
         let note = full.replace(/^\d+ of \d+ ideas[.;]\s*/, "");
         const missing = marks
@@ -1359,13 +1366,11 @@
               note.endsWith(`. Missing: ${missing}`)))
         )
           note = `Missing: ${missing}`;
-        const correction = note
-          .replace(/^(Correction|Missing): /, "")
-          .replace(/\.$/, "");
-        const reference = String(cur.attempt.reference ?? "").replace(
-          /\.$/,
-          "",
+        if (afterFollowUp && missing) note = `Missing: ${missing}`;
+        const correction = comparableAnswer(
+          note.replace(/^(Correction|Missing): /, ""),
         );
+        const reference = comparableAnswer(cur.attempt.reference ?? "");
         if (correction === reference || note.length > 120)
           return { extra: full };
         return { note, extra: note === full ? "" : full };
@@ -1379,6 +1384,8 @@
         if (fb.probe?.status === "failed")
           return { note: "Couldn't check your follow-up.", extra: full };
         // Keep the full follow-up report out of the way of the answer.
+        if (fb.probe?.status === "right" && fb.incomplete)
+          return shortCorrection(full, marks, true);
         if (fb.probe?.answer) return { extra: full };
         return shortCorrection(full, marks);
       }

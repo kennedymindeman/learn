@@ -782,6 +782,63 @@ def test_review_note_keeps_one_short_correction(
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
 
+def test_sentence_case_does_not_repeat_the_reference(conn, fake, monkeypatch):
+    cid = store.add_card(
+        conn,
+        "Linger",
+        "Stay longer than expected.",
+        "src",
+        idea_units=["stay longer than expected"],
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+
+    def grade(prompt):
+        reply, model = fake(prompt)
+        reply["note"] = "Correction: stay longer than expected"
+        return reply, model
+
+    monkeypatch.setattr(llm, "ask", grade)
+
+    def drive(page):
+        page.fill("#answer", "wrong")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert page.inner_text("#q").lower().count("stay longer than expected") == 1
+        page.click(".grade summary")
+        assert "Correction: stay longer" in page.inner_text(".grade")
+        page.click("#finish")
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch):
+    fake.probe = "Which comes first?"
+
+    def grade(prompt):
+        reply, model = fake(prompt)
+        if "idea_units" in reply:
+            reply["idea_units"][1]["present"] = False
+        return reply, model
+
+    monkeypatch.setattr(llm, "ask", grade)
+
+    def drive(page):
+        page.fill("#answer", "close")
+        page.keyboard.press("Enter")
+        page.fill("#probeans", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Not quite')")
+        assert "Missing: Y" in page.inner_text(".grade")
+        assert fake.probe not in page.inner_text(".grade")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
 @pytest.mark.parametrize("button", ["next", "finish"])
 def test_undo_after_lost_grade_reply(one_review, conn, monkeypatch, button):
     def lose_reply(route):
