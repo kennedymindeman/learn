@@ -785,6 +785,10 @@
         content: "✓ ";
         color: var(--accent);
       }
+      .review .closing {
+        font: 2rem/1.25 var(--book);
+        letter-spacing: -0.025em;
+      }
       .review #micNote {
         margin-top: 0.65rem;
       }
@@ -1692,9 +1696,13 @@
         cur = null;
         $("menu").close();
         $("commands").hidden = true;
+        $("meta").textContent = "";
         $("main").classList.add("solo");
+        const next = HOME
+          ? '<a href="/">Return to Learn</a>'
+          : "You can close this tab.";
         $("card").innerHTML =
-          `<p>${esc(text)}</p><p class="hint">You can close this tab.</p>`;
+          `<p class="closing">${esc(text)}</p><p class="hint">${next}</p>`;
         document.querySelector("nav.steps").style.display = "none";
       }
       function fail(e) {

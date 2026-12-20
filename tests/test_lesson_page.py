@@ -163,10 +163,12 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         expect(page.locator(".grade strong")).to_have_text("Correct")
         end_review(page)
         expect(page.locator("#card")).to_contain_text("Session ended.")
+        expect(page.locator("#meta")).to_be_empty()
+        expect(page.locator("#commands")).to_be_hidden()
         assert [
             r[0] for r in conn.execute("SELECT ended_at IS NOT NULL FROM sessions")
         ] == [1]
-        page.goto(base)
+        page.get_by_role("link", name="Return to Learn").click()
         expect(page.get_by_role("heading")).to_have_text("No reviews due")
         page.get_by_role("button", name="Start review").click()
         expect(page.locator("#q")).to_be_visible()  # unfinished lesson
