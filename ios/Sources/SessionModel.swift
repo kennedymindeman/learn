@@ -416,7 +416,15 @@ final class SessionModel: ObservableObject {
     }
   }
 
-  /// Fetch the grade every second until it arrives, while this attempt is on screen.
+  /// Count a long poll toward the interval. Back off fully after a bad reply.
+  static func pollDelay(_ reply: Feedback?, for aid: Int, elapsed: Duration) -> Duration {
+    guard let reply, reply.attemptId == aid, reply.gradeStatus == "pending",
+      reply.final == nil, !reply.needsGrade
+    else { return .seconds(1) }
+    return max(.zero, .seconds(1) - elapsed)
+  }
+
+  /// Fetch the grade at most once a second while this attempt is on screen.
   private func poll(_ aid: Int) {
     guard polling != aid else { return }
     polling = aid
@@ -424,6 +432,7 @@ final class SessionModel: ObservableObject {
     Task {
       var failures = 0
       while polling == aid {
+        let started = ContinuousClock.now
         let feedback = await refresh(aid)
         guard polling == aid else { return }
         if let feedback, feedback.gradeStatus != "pending" { break }
@@ -432,7 +441,8 @@ final class SessionModel: ObservableObject {
           feedbackUnavailable = true
           break
         }
-        try? await Task.sleep(for: .seconds(1))
+        let delay = Self.pollDelay(feedback, for: aid, elapsed: started.duration(to: .now))
+        try? await Task.sleep(for: delay)
       }
       if polling == aid { polling = nil }
     }

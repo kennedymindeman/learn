@@ -1611,7 +1611,7 @@
         $("note").textContent = "";
         if (!cur.step.guess) poll(a.attempt_id);
       }
-      const pause = () => new Promise((r) => setTimeout(r, 400));
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
       function graded(fb, aid) {
         if (fb?.attempt_id !== aid) return false;
         if (fb.needs_grade)
@@ -1639,9 +1639,11 @@
           c.attempt?.attempt_id === aid &&
           (cur === c || (live === c && view !== null))
         ) {
+          const started = performance.now();
           const fb = await get(`/attempts/${aid}`).catch(() => null);
           if (c.attempt?.attempt_id !== aid) return;
-          if (graded(fb, aid)) {
+          const ready = graded(fb, aid);
+          if (ready) {
             const changed = fb.probe?.status !== c.fb?.probe?.status || !c.fb;
             c.fb = fb;
             c.saved = fb.final;
@@ -1653,7 +1655,17 @@
             }
             if (fb.probe?.status !== "checking") return;
           }
-          await pause();
+          // Count a long poll toward the interval. Back off fully after a bad reply.
+          const waiting =
+            fb?.attempt_id === aid &&
+            fb.needs_grade === false &&
+            ((fb.grade_status === "pending" && fb.final === null) ||
+              (ready &&
+                fb.grade_status === "done" &&
+                fb.probe?.status === "checking"));
+          await pause(
+            waiting ? Math.max(0, 400 - (performance.now() - started)) : 400,
+          );
         }
       }
       const probing = (fb) =>
