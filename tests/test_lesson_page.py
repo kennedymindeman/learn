@@ -172,6 +172,38 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         browser.close()
 
 
+@pytest.mark.parametrize("missed", [False, True])
+def test_home_counts_the_review_left_at_finish(
+    lesson, one_review, conn, monkeypatch, missed
+):
+    monkeypatch.setattr(session, "DAILY_REVIEW_CAP", 1)
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.goto(lesson[0])
+        start = page.get_by_role("button", name="Start review")
+        start.click()
+        page.wait_for_selector("#answer")
+        # A card still open in another tab must not count twice.
+        with urllib.request.urlopen(lesson[0]) as r:
+            assert b'"reviews_due": 0' in r.read()
+        if missed:
+            page.fill("#answer", "wrong")
+            page.press("#answer", "Enter")
+            expect(page.locator(".grade strong")).to_have_text("Incorrect")
+        page.click("#finish")
+        expect(page.locator("#card")).to_contain_text("Session ended.")
+        page.reload()
+        assert page.get_by_role("heading").inner_text() == "1 review due"
+        assert (
+            conn.execute("SELECT count(*) FROM steps WHERE retry = 1").fetchone()[0]
+            == 0
+        )
+        start.click()
+        expect(page.locator("#q")).to_contain_text("Question?")
+        browser.close()
+
+
 def test_home_includes_pending_review_retries_beyond_the_cap(
     lesson, one_review, conn, monkeypatch
 ):
