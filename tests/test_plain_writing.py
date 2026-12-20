@@ -16,11 +16,19 @@ def assert_plain(prompt):
 
 
 def test_card_writing_and_revisions_only(fake):
+    question = fake.lesson["items"][0]["questions"][0]
+    fake.repairs = [question.copy()]
+    question["prompt"] = "List why rebinding changes later calls."
     lessons.generate("Python functions")
-    assert any(p.startswith("You write a short lesson") for p in fake.prompts)
-    assert any(p.startswith("You check a lesson") for p in fake.prompts)
+    writers = (
+        "You write a short lesson",
+        "You check a lesson",
+        "This practice question failed",
+    )
+    for writer in writers:
+        assert any(p.startswith(writer) for p in fake.prompts)
     for prompt in fake.prompts:
-        if prompt.startswith(("You write a short lesson", "You check a lesson")):
+        if prompt.startswith(writers):
             assert_plain(prompt)
         else:
             assert "Name the actor and action." not in prompt
