@@ -271,7 +271,8 @@ final class SessionModel: ObservableObject {
       let step = try await client.next(sid)
       polling = nil
       feedbackUnavailable = false
-      if mic == .starting || mic == .recording { _ = recorder.stop() }  // what he said was for the last card
+      // The recording belongs to the last card.
+      if mic == .starting || mic == .recording { _ = recorder.stop() }
       mic = .idle
       micNote = nil
       // A guess has no grade to wait for.
@@ -309,7 +310,17 @@ final class SessionModel: ObservableObject {
       throw APIError.status(409, "Couldn't save this answer. Try Continue again.")
     }
     if deferUntilRead(aid, { await self.next() }) { return }
-    let fb = try await saveGrade(aid, nil)
+    let fb: Feedback
+    do {
+      fb = try await saveGrade(aid, nil)
+    } catch {
+      // Saving stopped the poll. Leave a way to reload if its replacement failed.
+      if snap?.submitted?.attemptId == aid, snap?.feedback?.final == nil {
+        feedbackUnavailable = true
+      }
+      throw error
+    }
+    feedbackUnavailable = false
     update { $0.feedback = fb }
     try await advance(retryFailure: false)
   }

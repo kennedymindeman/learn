@@ -565,6 +565,31 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(SessionModel.saved()?.feedback, latest)
   }
 
+  func testContinueOffersReloadWhenTheRecoveryReadFails() async throws {
+    let api = FakeAPI()
+    let m = model(api, on: question(step: 3, card: 5))
+    api.submits = [submitted()]
+    api.feedbacks[7] = feedback(7, final: nil)
+    await m.submit("test")
+    for _ in 0..<50 where m.snap?.feedback == nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(m.snap?.feedback?.gradeStatus, "pending")
+    api.nexts = [.failure(APIError.needsGrade(7))]
+    api.feedbacks[7] = nil
+    await m.next()
+    XCTAssertNotNil(m.error)
+    XCTAssertTrue(m.feedbackUnavailable)
+    api.feedbacks[7] = feedback(7)
+    m.retryFeedback()
+    for _ in 0..<50 where m.final == nil {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    XCTAssertEqual(m.final, "good")
+    XCTAssertFalse(m.feedbackUnavailable)
+    await m.end()
+  }
+
   func testContinueWaitsForTheOutstandingPollBeforeRecovering() async {
     let api = FakeAPI()
     let m = model(api, on: question(step: 3, card: 5))
@@ -1058,7 +1083,8 @@ final class SessionModelTests: XCTestCase {
     let m = model(api, on: question(step: 3, card: 5), draft: "half typed")
     await m.transcribe(Data(count: 4))
     XCTAssertEqual(m.snap?.draft, "half typed")
-    XCTAssertEqual(m.error, "Couldn't write that out. Try again, or type it.")  // not the server's text
+    // Keep server error text out of the message.
+    XCTAssertEqual(m.error, "Couldn't write that out. Try again, or type it.")
     XCTAssertNil(m.micNote)
     XCTAssertEqual(m.mic, .idle)
     await m.submit("half typed")
