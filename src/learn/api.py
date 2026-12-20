@@ -15,6 +15,7 @@ from importlib.metadata import version
 from learn import lessons, llm, lookups, reading, session, speech, store, streak
 
 ROUTES = []
+HOME_ROUTES = []
 # Pages that drive a session as soon as they load: served only by a session's own server
 # (`learn lesson`, `learn review`), behind its token, never by `learn serve`.
 SESSION_ROUTES = []
@@ -146,6 +147,18 @@ def lesson_page(conn, lesson_id):
             step["options"] = json.loads(r["options"] or "null")
         out["steps"].append(step)
     return out
+
+
+@route("GET", "/", table=HOME_ROUTES)
+def home(conn, body):
+    return _page(
+        {
+            "title": "Learn",
+            "items": [],
+            "steps": [],
+            "reviews_due": session.reviews_due(conn),
+        }
+    )
 
 
 @route("GET", r"/lessons/(\d+)/page")
@@ -617,7 +630,7 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 def make_handler(path, allowed_hosts, token=None):
     """With `token`, a session's own server: it adds SESSION_ROUTES and refuses every
     request that doesn't carry the token, so no other page or process can use it."""
-    routes = SESSION_ROUTES + ROUTES if token else ROUTES
+    routes = (SESSION_ROUTES if token else HOME_ROUTES) + ROUTES
 
     class Handler(BaseHTTPRequestHandler):
         def _dispatch(self, method):
@@ -729,6 +742,9 @@ def make_handler(path, allowed_hosts, token=None):
                 "text/html; charset=utf-8" if html else "application/json",
             )
             self.send_header("Content-Length", str(len(data)))
+            if html and urllib.parse.urlsplit(self.path).path == "/":
+                self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
 

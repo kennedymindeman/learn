@@ -264,26 +264,36 @@ def _due(conn) -> list:
     return [c for c in store.due_cards(conn) if c["id"] not in busy]
 
 
-def estimate(conn) -> dict:
-    """Minutes of due reviews (within today's cap) and of unfinished lessons. Never counts."""
-    q = question_seconds(conn)
+def _workload(conn) -> tuple[int, int]:
+    """Review questions due within today's cap and unfinished lesson retries."""
     reviews = min(
         len(_due(conn)), max(0, DAILY_REVIEW_CAP - _reviews_served_today(conn))
     )
+    # Include retries queued after their session ended. Lesson retries have an item.
+    lesson_retries, review_retries = conn.execute(
+        "SELECT count(item_id), count(*) - count(item_id) FROM steps WHERE retry = 1"
+        f" AND served_at IS NULL AND {_OPEN_RETRY}",
+        (_cutoff(),),
+    ).fetchone()
+    return reviews + review_retries, lesson_retries
+
+
+def reviews_due(conn) -> int:
+    """Reviews within today's cap plus retries, which don't use the cap."""
+    reviews, _ = _workload(conn)
+    return reviews
+
+
+def estimate(conn) -> dict:
+    """Minutes of due reviews (within today's cap) and of unfinished lessons. Never counts."""
+    q = question_seconds(conn)
+    reviews, lesson_retries = _workload(conn)
     lesson = sum(
         q if r[0] == "question" else EXPLAIN_SECONDS
         for r in conn.execute(
             "SELECT kind FROM steps WHERE lesson_id IS NOT NULL AND served_at IS NULL"
         )
     )
-    # Retries waiting, even ones queued after their session ended: a lesson card's with
-    # its lesson, a review's with reviews.
-    lesson_retries, review_retries = conn.execute(
-        "SELECT count(item_id), count(*) - count(item_id) FROM steps WHERE retry = 1"
-        f" AND served_at IS NULL AND {_OPEN_RETRY}",
-        (_cutoff(),),
-    ).fetchone()
-    reviews += review_retries
     lesson += lesson_retries * q
     return {
         "review_minutes": math.ceil(reviews * q / 60),
