@@ -27,6 +27,8 @@ QUESTION_SECONDS = 45  # per question until attempts are timed
 STALE_AFTER = timedelta(minutes=30)  # an idle session's open cards can be reclaimed
 MAX_GRADE_TRIES = 3  # then the attempt waits for a manual grade
 FEEDBACK_WAIT_SECONDS = 4  # one GET can catch a grade or follow-up
+EASY_START_SECONDS = 3  # from seeing the question to beginning an answer
+EASY_FINISH_SECONDS = 15  # from seeing it to finishing, before speech transcription
 
 GRADES = {r.name.lower(): r for r in Rating}
 SIGNALS = (
@@ -1038,7 +1040,8 @@ def _repeat_grade(conn, card, att):
         "SELECT * FROM attempts a WHERE id = (SELECT max(id) FROM attempts"
         " WHERE card_id = ? AND id != ?) AND id < ? AND card_version = ? AND answer = ?"
         " AND settled = 1 AND review_log_id IS NOT NULL AND grade_status = 'done'"
-        " AND proposed = ? AND final = proposed AND prompt_version = ?"
+        " AND final = proposed AND ((proposed = ? AND prompt_version = ?)"
+        " OR (proposed = ? AND prompt_version = ?))"
         " AND grader_model NOT IN ('rule', '', 'unknown') AND other_reading IS NULL"
         " AND probe IS NULL AND json_valid(idea_units)"
         " AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = a.card_id)"
@@ -1052,6 +1055,8 @@ def _repeat_grade(conn, card, att):
             att["answer"],
             Rating.Good,
             grading.PROMPT_VERSION,
+            Rating.Easy,
+            grading.PROMPT_VERSION + ":from-good",
         ),
     ).fetchone()
     if previous is None:
@@ -1064,7 +1069,7 @@ def _repeat_grade(conn, card, att):
         "idea_units": marks,
         "reason": previous["reason"],
         "model": previous["grader_model"],
-        "prompt_version": previous["prompt_version"],
+        "prompt_version": grading.PROMPT_VERSION,
     }
 
 
@@ -1093,6 +1098,59 @@ def _trial_review(conn, card, att):
     )
 
 
+def _quick_recall(client):
+    """Compare times from one client clock. Only speech can finish before submission."""
+    mode = client.get("input_mode")
+    if mode not in ("typed", "keyboard", "voice", "whisper"):
+        return False
+    if (
+        client.get("events")
+        or client.get("hints")
+        or client.get("revealed_at") is not None
+    ):
+        return False
+    times = [
+        client.get(k)
+        for k in ("rendered_at", "first_input_at", "recall_end_at", "submitted_at")
+    ]
+    if any(type(t) not in (int, float) or not 0 <= t < math.inf for t in times):
+        return False
+    shown, first, finished, sent = times
+    if mode in ("typed", "keyboard") and finished != sent:
+        return False
+    return (
+        shown <= first <= finished <= sent
+        and first - shown <= EASY_START_SECONDS
+        and finished - shown <= EASY_FINISH_SECONDS
+    )
+
+
+def _rate_recall(conn, card, att, grade):
+    """Time only distinguishes Good from Easy on an already correct review.
+    Read the original submission, even if later requests added more client signals."""
+    if grade["proposed"] not in (Rating.Good, Rating.Easy) or not card["fsrs_card"]:
+        return grade
+    signals = json.loads(att["client"])
+    if not signals or "recall_end_at" not in signals[0]:
+        return grade  # older clients
+    if not conn.execute(
+        "SELECT 1 FROM steps WHERE id = ? AND lesson_id IS NULL AND retry = 0",
+        (att["step_id"],),
+    ).fetchone():
+        return grade
+    complete = card["kind"] == "exact" or _complete_marks(
+        json.loads(card["idea_units"]), grade["idea_units"]
+    )
+    easy = complete and _quick_recall(signals[0])
+    rating = Rating.Easy if easy else Rating.Good
+    # Reuse only a Good from the original grader. A timed promotion is still
+    # reusable as Good, and a demoted Easy must never enter the Good cache.
+    version = grade["prompt_version"]
+    if rating != grade["proposed"] and version == grading.PROMPT_VERSION:
+        version += ":from-" + grade["proposed"].name.lower()
+    return grade | {"proposed": rating, "reason": "", "prompt_version": version}
+
+
 def _grade_job(path, aid):
     conn = None
     try:
@@ -1110,6 +1168,7 @@ def _grade_job(path, aid):
                     g = jev.grade(card, att["answer"])
                 if g is None:
                     g = grading.grade(card, att["answer"])
+            g = _rate_recall(conn, card, att, g)
             proposed = g["proposed"] and int(g["proposed"])
             probe = grading.probe(card, att["answer"], g)
             # The first proposal stands: a late duplicate run doesn't replace it. An
