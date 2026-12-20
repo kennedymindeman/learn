@@ -400,7 +400,7 @@
         outline: 2px solid var(--accent);
         outline-offset: 1px;
       }
-      .row {
+      .row:not([hidden]) {
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -1032,16 +1032,17 @@
         $("note").textContent = e.message || String(e);
       }
 
-      async function saveGrade(c, client) {
+      async function saveGrade(c) {
         const aid = c.attempt.attempt_id;
-        const grade = c.grade !== c.saved ? c.grade : null;
-        if (!grade && !client) return;
+        // The grader decides. Only an unchecked answer needs a fallback rating.
+        const grade = c.fb.needs_grade && !c.saved ? "again" : null;
+        const client = { revealed_at: c.revealed, graded_at: now() };
         try {
           const fb = await post(`/attempts/${aid}/grade`, { grade, client });
           if (!graded(fb, aid)) throw new Error("Couldn't confirm the grade.");
           c.saved = fb.final;
         } catch (e) {
-          // A correction may have landed. Undo still uses the original verdict in c.fb.
+          // A fallback may have landed even if the reply was lost.
           c.saved = (await readAttempt(aid, graded)).final;
           throw e;
         }
@@ -1057,11 +1058,7 @@
         $("next").disabled = $("back").disabled = $("finish").disabled = true;
         const prev = cur?.attempt && !cur.step.guess ? cur : null;
         try {
-          if (prev)
-            await saveGrade(prev, {
-              revealed_at: prev.revealed,
-              graded_at: now(),
-            });
+          if (prev) await saveGrade(prev);
           const step = await post(`/sessions/${sid}/next`); // moving on applies that grade
           $("note").textContent = prev
             ? told(await get(`/attempts/${prev.attempt.attempt_id}`))
@@ -1136,7 +1133,7 @@
         moving = true;
         $("back").disabled = $("next").disabled = $("finish").disabled = true;
         try {
-          if (cur?.grade) await saveGrade(cur);
+          if (cur?.fb && !probing(cur.fb)) await saveGrade(cur);
           await post(`/sessions/${sid}/end`); // what is left open is picked up next time
           stop("Session ended.");
         } catch (e) {
@@ -1178,7 +1175,7 @@
           exTop +
           (cur.setup
             ? setupHtml(ex, (h) => gloss(h, item))
-            : `<div id="q"></div><div id="help"></div>`);
+            : `<div id="q"></div><div id="help"></div><div id="tutorForm"></div>`);
         if (!cur.setup) {
           drawQ();
           drawHelp();
@@ -1191,14 +1188,12 @@
       const locked = () => moving || cur.busy || cur.wait || view !== null;
       function ready() {
         if (cur.setup || cur.step.kind !== "question") return true;
-        return (
-          cur.attempt && (cur.step.guess || (cur.grade && !probing(cur.fb)))
-        );
+        return cur.attempt && (cur.step.guess || (cur.fb && !probing(cur.fb)));
       }
       function canGo() {
         if (view !== null) return; // look() set the buttons
         // Not while a request for this card is out: its answer would land on the wrong card.
-        const blocked = !!mic || locked();
+        const blocked = !!mic || locked() || !!(cur.tutor && cur.askDraft);
         $("finish").disabled = blocked;
         $("back").disabled = blocked || !hist.length;
         $("next").disabled = blocked || !ready();
@@ -1296,7 +1291,7 @@
           $("submit").disabled = !box.value.trim();
           $("submit").onclick = () => submit(box.value);
         }
-        if ($("correct")) $("correct").onclick = correct;
+        if ($("tutor")) $("tutor").onclick = openTutor;
         const pbox = $("probeans");
         if (pbox) {
           pbox.oninput = () => {
@@ -1308,12 +1303,6 @@
           pbox.focus();
         }
         if ($("mic")) $("mic").onclick = toggleMic;
-      }
-      function correct() {
-        if (locked()) return;
-        cur.grade = $("correct").dataset.grade;
-        drawQ();
-        canGo();
       }
       function gradeHtml() {
         const fb = cur.fb;
@@ -1334,15 +1323,13 @@
           );
         return verdictHtml(fb, fb.idea_units || []);
       }
-      function verdict(fb, marks, changed) {
-        if (fb.needs_grade && !changed)
-          return { label: "Couldn't check this answer" };
-        if (cur.grade === "again") return { label: "Incorrect" };
-        if (
-          cur.grade === "hard" &&
-          (fb.incomplete ?? marks.some((u) => !u.present))
-        )
-          return { label: "Not quite" };
+      function verdict(fb, marks) {
+        if (fb.needs_grade) return { label: "Couldn't check this answer" };
+        const partial =
+          fb.final === "hard" &&
+          !fb.other_reading &&
+          (fb.incomplete ?? marks.some((u) => !u.present));
+        if (fb.final === "again" || partial) return { label: "Incorrect" };
         return { label: "Correct", correct: true };
       }
       function comparableAnswer(text) {
@@ -1375,8 +1362,7 @@
           return { extra: full };
         return { note, extra: note === full ? "" : full };
       }
-      function reviewNote(fb, marks, correct, changed) {
-        if (changed) return {};
+      function reviewNote(fb, marks, correct) {
         if (fb.needs_grade) return { note: "You'll see it again." };
         if (fb.other_reading) return { note: fb.other_reading, extra: fb.note };
         if (correct) return {};
@@ -1409,20 +1395,16 @@
         );
       }
       function verdictHtml(fb, marks) {
-        const original = fb.final || "again",
-          changed = cur.grade !== original;
-        const { label, correct } = verdict(fb, marks, changed);
-        const { note, extra } = reviewNote(fb, marks, correct, changed);
-        const alternate = changed ? original : correct ? "again" : "good";
-        const action = changed
-          ? "Undo correction"
-          : correct
-            ? "Mark incorrect"
-            : "Mark correct";
+        const { label, correct } = verdict(fb, marks);
+        const { note, extra } = reviewNote(fb, marks, correct);
+        const tutor =
+          fb.final && !cur.attempt.held && view === null
+            ? `<button class="act quiet" id="tutor">Ask tutor · Alt+T</button>`
+            : "";
         return (
           `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${label}</strong> ${esc(note)}</p>` +
-          feedbackDetails(extra, changed || correct ? [] : marks, fb.probe) +
-          `<div class="row"><button class="act quiet" id="correct" data-grade="${esc(alternate)}">${action} · Alt+C</button>` +
+          feedbackDetails(extra, correct ? [] : marks, fb.probe) +
+          `<div class="row">${tutor}` +
           `<span class="hint">Enter for next card</span></div></div>`
         );
       }
@@ -1510,7 +1492,9 @@
           const body = await wav(recording);
           if (mic !== m) return;
           const { text } = await post(
-            `/steps/${m.card.step.step_id}/transcribe`,
+            m.box.id === "askq"
+              ? "/transcribe"
+              : `/steps/${m.card.step.step_id}/transcribe`,
             body,
           );
           if (mic !== m) return;
@@ -1525,8 +1509,9 @@
           if (m.box.id === "answer") {
             cur.draft = draft;
             cur.voice = m.ended;
-          } else cur.probeDraft = draft;
-          endMic(m, "Edit your answer or press Enter to submit.");
+          } else if (m.box.id === "askq") cur.askDraft = draft;
+          else cur.probeDraft = draft;
+          endMic(m, "Edit the text or press Enter to submit.");
           m.box.setSelectionRange(draft.length, draft.length);
         } catch (e) {
           endMic(m, `Couldn't transcribe. ${e.message}`);
@@ -1547,8 +1532,8 @@
       async function startMic() {
         const m = (mic = {
           card: cur,
-          box: $("answer") || $("probeans"),
-          send: $("submit") || $("probesend"),
+          box: $("answer") || $("probeans") || $("askq"),
+          send: $("submit") || $("probesend") || $("ask"),
         });
         m.box.readOnly = m.send.disabled = $("help").inert = true;
         canGo();
@@ -1710,7 +1695,6 @@
             const changed = fb.probe?.status !== c.fb?.probe?.status || !c.fb;
             c.fb = fb;
             c.saved = fb.final;
-            c.grade = fb.final || "again";
             if (cur === c && changed) {
               drawQ();
               drawHelp();
@@ -1748,6 +1732,39 @@
         } // it never landed
       }
 
+      function openTutor() {
+        if (locked() || mic) return;
+        cur.tutor = true;
+        drawHelp();
+        canGo();
+        const box = $("askq");
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
+      }
+      function closeTutor() {
+        if (locked() || mic) return;
+        cur.tutor = cur.picking = false;
+        drawHelp();
+        canGo();
+        $("next").focus();
+      }
+      function drawTutor() {
+        const form = $("tutorForm");
+        // Enter sends a question while the tutor is open. Hide the Next hint.
+        if ($("tutor")) $("tutor").parentElement.hidden = !!cur.tutor;
+        if (!cur.tutor || cur.wait || view !== null) {
+          form.innerHTML = "";
+          return;
+        }
+        // Keep dictation controls outside #help, which is inert while recording.
+        if (form.childElementCount) return;
+        form.innerHTML =
+          `<textarea id="askq" rows="2" aria-label="Ask the tutor" placeholder="What would you like to ask?">${esc(cur.askDraft || "")}</textarea>` +
+          answerControls("ask", "Send") +
+          `<button type="button" class="act quiet" id="closeTutor">Back to card · Esc</button>`;
+        $("mic").onclick = toggleMic;
+        $("closeTutor").onclick = closeTutor;
+      }
       // "I don't get this": an explanation card is told other ways; a question asks why first.
       function drawHelp() {
         const s = cur.step,
@@ -1796,17 +1813,21 @@
           .join("");
         if (cur.wait)
           h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
-        if (cur.err)
+        if (cur.err && !(graded && !cur.tutor && cur.retry === sendQuestion))
           h +=
             `<p class="err" role="alert">${esc(cur.err)}</p>` +
             (cur.retry
               ? `<div class="row"><button type="button" class="act" id="retry">Try again</button></div>`
               : "");
-        if (cur.help.length && !cur.wait)
+        if (cur.help.length && !cur.wait && !graded && !cur.attempt)
           h +=
             `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?">${esc(cur.askDraft || "")}</textarea>` +
             `<div class="row"><button type="button" class="act" id="ask">Ask</button></div>`;
-        if (!cur.wait && (q ? reasons.length : !cur.help.length))
+        if (
+          !cur.wait &&
+          (!graded || cur.tutor) &&
+          (q ? reasons.length : !cur.help.length)
+        )
           h +=
             cur.picking && q
               ? `<p class="kicker" style="margin-top:1rem">What's getting in the way?</p><div class="row">` +
@@ -1817,9 +1838,10 @@
                   )
                   .join("") +
                 `</div>` +
-                `<p class="hint">${reasons.includes("unknown") ? "Not knowing it shows the answer and counts as a miss; you can change the grade after." : "Each gets its own help."}</p>`
-              : `<div class="row"><button type="button" class="act quiet" id="dgt">I don't get this</button></div>`;
+                `<p class="hint">${reasons.includes("unknown") ? 'Choosing "I don\'t know" shows the answer and counts as a miss.' : "Each gets its own help."}</p>`
+              : `<div class="row"><button type="button" class="act quiet" id="dgt">${graded ? "Other help" : "I don't get this"}</button></div>`;
         $("help").innerHTML = h;
+        drawTutor();
         const on = (id, fn) => {
           const b = $(id);
           if (b) b.onclick = fn;
@@ -1831,15 +1853,16 @@
           } else confuse({}, "Finding other ways to explain it");
         });
         on("retry", () => cur.retry());
-        on("ask", () => {
-          const t = $("askq").value.trim();
-          if (t) {
-            cur.askDraft = "";
-            confuse({ question: t }, "Answering your question");
-          }
-        });
-        if ($("askq"))
-          $("askq").oninput = (e) => (cur.askDraft = e.target.value); // kept across redraws and Back
+        on("ask", sendQuestion);
+        const box = $("askq");
+        if (box) {
+          box.oninput = () => {
+            cur.askDraft = box.value;
+            $("ask").disabled = !box.value.trim();
+            canGo();
+          };
+          $("ask").disabled = !box.value.trim();
+        }
         $("help")
           .querySelectorAll("[data-r]")
           .forEach(
@@ -1881,9 +1904,14 @@
               }),
           );
       }
+      function sendQuestion() {
+        const question = $("askq")?.value.trim();
+        if (question) confuse({ question }, "Answering your question");
+      }
       async function confuse(body, wait) {
         if (locked() || mic) return;
         const step = cur.step;
+        const retry = body.question ? sendQuestion : () => confuse(body, wait);
         cur.interrupted = true;
         Object.assign(cur, { wait, err: null, retry: null, picking: false });
         drawHelp();
@@ -1892,6 +1920,7 @@
           const out = await post(`/steps/${step.step_id}/confusing`, body);
           if (cur?.step !== step) return;
           if (out.submitted) shown(out.submitted, "I don't know");
+          if (body.question && !out.error) cur.askDraft = "";
           if (body.reason) cur.tried.add(body.reason);
           out.sections.forEach((sec, index) =>
             cur.help.push({ cid: out.confusion_id, index, sec }),
@@ -1899,13 +1928,13 @@
           if (out.error)
             Object.assign(cur, {
               err: out.error,
-              retry: () => confuse(body, wait),
+              retry,
             });
         } catch (e) {
           if (cur?.step === step)
             Object.assign(cur, {
               err: e.message,
-              retry: () => confuse(body, wait),
+              retry,
             });
         }
         if (cur?.step !== step) return;
@@ -1913,6 +1942,7 @@
         drawQ();
         drawHelp();
         canGo();
+        if (cur.tutor) $("askq").focus();
       }
 
       function reviewKey(e) {
@@ -1928,15 +1958,21 @@
         if (e.key === "Escape" && mic)
           return endMic(mic, "Dictation canceled.");
         if (e.shiftKey || cur.busy || cur.wait) return;
+        if (e.key === "Escape" && cur.tutor) return closeTutor();
         reviewShortcut(e);
       }
       function reviewShortcut(e) {
         if (e.altKey && !e.ctrlKey && !e.metaKey) {
-          const id = { KeyM: "mic", KeyC: "correct", KeyB: "back" }[e.code];
+          const id = { KeyM: "mic", KeyT: "tutor", KeyB: "back" }[e.code];
           if (id && $(id)) {
             e.preventDefault();
             $(id).click();
           }
+          return;
+        }
+        if (e.target.id === "askq" && cur.tutor && e.key === "Enter") {
+          e.preventDefault();
+          if (!mic) $("ask").click();
           return;
         }
         if (
