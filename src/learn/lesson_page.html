@@ -663,7 +663,7 @@
         font-weight: 600;
       }
       .review .grade p:first-child strong {
-        display: block;
+        margin-inline-end: 0.25rem;
         font-size: 1.25rem;
       }
       .review .grade .row {
@@ -2329,7 +2329,8 @@
         const term = query.value.trim().toLowerCase();
         options.replaceChildren();
         for (const [id, label, keys] of availableCommands()) {
-          if (!label.toLowerCase().includes(term)) continue;
+          // Match from the start of a word so "end" cannot send a question.
+          if (!(" " + label.toLowerCase()).includes(" " + term)) continue;
           const option = document.createElement("div");
           option.setAttribute("role", "option");
           option.id = "command-" + id;
@@ -2382,6 +2383,14 @@
       function commandKey(e) {
         e.stopPropagation();
         if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          const [first, last] = $("palette").hidden
+            ? [$("cancelEnd"), $("finish")]
+            : [query, $("dismiss")];
+          (e.target === first && !last.disabled ? last : first).focus();
+          return;
+        }
         if (e.key === "Escape" || commandShortcut(e)) {
           e.preventDefault();
           if (!e.repeat) dismissCommands();
@@ -2412,7 +2421,6 @@
           $("keys").textContent = "⌘K";
         $("commands").hidden = false;
         $("commands").onclick = openCommands;
-        menu.onkeydown = commandKey;
         query.oninput = listCommands;
         $("dismiss").onclick = $("cancelEnd").onclick = dismissCommands;
         menu.oncancel = (e) => {
@@ -2432,6 +2440,7 @@
         });
       }
       function reviewKey(e) {
+        if (menu.open) return commandKey(e);
         if (commandShortcut(e) && !$("commands").hidden && !e.isComposing) {
           e.preventDefault();
           if (!e.repeat) openCommands();
