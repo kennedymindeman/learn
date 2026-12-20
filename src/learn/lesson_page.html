@@ -458,6 +458,12 @@
         padding-top: 1rem;
         border-top: 1px solid var(--line);
       }
+      .grade summary {
+        margin-top: 0.5rem;
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
       .units {
         margin: 0.5rem 0 0;
         padding: 0;
@@ -1339,24 +1345,67 @@
           return { label: "Not quite" };
         return { label: "Correct", correct: true };
       }
+      function shortCorrection(full, marks) {
+        // Only shorten known grader formats. Keep the original available in Details.
+        let note = full.replace(/^\d+ of \d+ ideas[.;]\s*/, "");
+        const missing = marks
+          .filter((m) => !m.present)
+          .map((m) => m.unit)
+          .join("; ");
+        if (
+          missing &&
+          (note === `not marked as stated: ${missing}.` ||
+            (note.startsWith("Right: ") &&
+              note.endsWith(`. Missing: ${missing}`)))
+        )
+          note = `Missing: ${missing}`;
+        const correction = note
+          .replace(/^(Correction|Missing): /, "")
+          .replace(/\.$/, "");
+        const reference = String(cur.attempt.reference ?? "").replace(
+          /\.$/,
+          "",
+        );
+        if (correction === reference || note.length > 120)
+          return { extra: full };
+        return { note, extra: note === full ? "" : full };
+      }
+      function reviewNote(fb, marks, correct, changed) {
+        if (changed) return {};
+        if (fb.needs_grade) return { note: "You'll see it again." };
+        if (fb.other_reading) return { note: fb.other_reading, extra: fb.note };
+        if (correct) return {};
+        const full = fb.note || "";
+        if (fb.probe?.status === "failed")
+          return { note: "Couldn't check your follow-up.", extra: full };
+        // Keep the full follow-up report out of the way of the answer.
+        if (fb.probe?.answer) return { extra: full };
+        return shortCorrection(full, marks);
+      }
+      function feedbackDetails(extra, marks, probe) {
+        const units = marks
+          .map(
+            (u) =>
+              `<li class="${u.present ? "has" : "miss"}">${esc(u.unit)}</li>`,
+          )
+          .join("");
+        const history = probe?.answer
+          ? `<p class="said">Follow-up: ${esc(probe.question)} You said: ${esc(probe.answer)}</p>`
+          : "";
+        if (!extra && !units && !history) return "";
+        return (
+          `<details><summary>Details</summary>` +
+          (extra ? `<p>${esc(extra)}</p>` : "") +
+          (units ? `<ul class="units">${units}</ul>` : "") +
+          history +
+          "</details>"
+        );
+      }
       function verdictHtml(fb, marks) {
         const original = fb.final || "again",
           changed = cur.grade !== original;
         const { label, correct } = verdict(fb, marks, changed);
-        const note =
-          changed || (correct && !fb.other_reading)
-            ? ""
-            : fb.needs_grade
-              ? "You'll see it again."
-              : fb.note;
-        const units = changed
-          ? ""
-          : marks
-              .map(
-                (u) =>
-                  `<li class="${u.present ? "has" : "miss"}">${esc(u.unit)}</li>`,
-              )
-              .join("");
+        const { note, extra } = reviewNote(fb, marks, correct, changed);
         const alternate = changed ? original : correct ? "again" : "good";
         const action = changed
           ? "Undo correction"
@@ -1365,13 +1414,7 @@
             : "Mark correct";
         return (
           `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${label}</strong> ${esc(note)}</p>` +
-          (!changed && fb.other_reading && !note?.includes(fb.other_reading)
-            ? `<p>Another reading: ${esc(fb.other_reading)}</p>`
-            : "") +
-          (units ? `<ul class="units">${units}</ul>` : "") +
-          (fb.probe?.answer
-            ? `<p class="said">Follow-up: ${esc(fb.probe.question)} You said: ${esc(fb.probe.answer)}</p>`
-            : "") +
+          feedbackDetails(extra, changed || correct ? [] : marks, fb.probe) +
           `<div class="row"><button class="act quiet" id="correct" data-grade="${esc(alternate)}">${action} · Alt+C</button>` +
           `<span class="hint">Enter for next card</span></div></div>`
         );
@@ -1892,7 +1935,7 @@
         if (
           e.altKey ||
           mic ||
-          e.target.closest("a, button, .term") ||
+          e.target.closest("a, button, summary, .term") ||
           e.target.id === "askq"
         )
           return;
