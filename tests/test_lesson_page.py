@@ -1327,6 +1327,7 @@ def test_review_microphone(conn, fake, monkeypatch):
                 return dest.stream;
             };
         }""")
+        pending = []
         for edit in (False, True):
             page.wait_for_selector("#answer:focus")
             page.keyboard.press("Alt+m")
@@ -1344,8 +1345,9 @@ def test_review_microphone(conn, fake, monkeypatch):
                 page.keyboard.press("Alt+m")
                 page.wait_for_selector("#mic[aria-pressed=true]")
                 page.wait_for_timeout(550)
-                pending = []
-                page.route("**/transcribe", pending.append, times=1)
+                page.route(
+                    "**/transcribe", lambda route: pending.append(route), times=1
+                )
                 with page.expect_request("**/transcribe") as request:
                     page.keyboard.press("Alt+m")
                 assert "/steps/" not in request.value.url
