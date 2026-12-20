@@ -256,7 +256,7 @@ private struct ReadingView: View {
             in: RoundedRectangle(cornerRadius: 22, style: .continuous)
           )
           .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.line))
-          OtherWays(model: model, snap: snap, focused: $asking)
+          OtherWays(model: model, snap: snap, focused: $asking, opened: .constant(false))
         }
         .padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 32)
       }
@@ -356,7 +356,7 @@ private struct DontGetIt: View {
       } message: {
         Text(
           reasons.contains { $0.reason == "unknown" }
-            ? "Not knowing it shows the answer and counts as a miss; you can change the grade after."
+            ? "If you don't know, we'll show the answer and count it as incorrect."
             : "Each gets its own help.")
       }
       .sensoryFeedback(.selection, trigger: picked)
@@ -378,10 +378,13 @@ private struct OtherWays: View {
   let snap: Snapshot?
   @State private var question = ""
   @FocusState.Binding var focused: Bool
+  var tutor = false
+  @Binding var opened: Bool
   @ReduceMotion private var reduce
 
   var body: some View {
-    if let ways = snap?.retellings {
+    if tutor || snap?.retellings != nil || snap?.asked != nil {
+      let ways = snap?.retellings ?? []
       VStack(alignment: .leading, spacing: 10) {
         ForEach(Array(ways.enumerated()), id: \.offset) { i, way in
           let takes = [way] + (way.deeper ?? [])
@@ -406,37 +409,66 @@ private struct OtherWays: View {
         if model.explaining == "ask" { Waiting(text: "Answering your question") }
         // A second reason on the same card: its wait shows under what the first brought.
         if let wait = model.explaining.flatMap({ Self.waiting[$0] }) { Waiting(text: wait) }
-        HStack(alignment: .bottom, spacing: 8) {
-          TextField(
-            "", text: $question, prompt: Text("What's still unclear?").foregroundStyle(Color.text3),
-            axis: .vertical
-          )
-          .font(.system(size: 15)).foregroundStyle(Color.text1).tint(.sage)
-          .lineLimit(1...4)
-          .focused($focused)
-          .padding(.horizontal, 14).padding(.vertical, 12)
-          .card(fill: .s1, stroke: focused ? .sage : .line, radius: 16)
-          .animation(Motion.change(reduce), value: focused)
-          .accessibilityIdentifier("unclearField")
-          Button("Ask") {
-            Task {
-              if await model.ask(question) {
-                question = ""
-                focused = false
-              }
-            }
+        if tutor && !focused {
+          Button(opened ? "Edit question" : "Ask tutor") {
+            if opened { focused = true } else { opened = true }
           }
           .buttonStyle(QuietButtonStyle(color: .sage))
-          .disabled(
-            question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              || model.explaining != nil
-          )
-          .accessibilityIdentifier("askUnclear")
+          .keyboardShortcut("t", modifiers: [.command, .shift])
+          .disabled(snap?.feedback?.final == nil || model.busy || model.explaining != nil)
+          .accessibilityIdentifier("askTutor")
+        }
+        if !tutor || opened {
+          questionField
+        }
+        if tutor && opened {
+          Button("Back to card") {
+            focused = false
+            opened = false
+          }
+          .buttonStyle(QuietButtonStyle(color: .sage))
+          .keyboardShortcut(.cancelAction)
+          .disabled(model.explaining == "ask")
+          .accessibilityIdentifier("closeTutor")
         }
       }
       .transition(.opacity)
     } else if let wait = model.explaining.flatMap({ Self.waiting[$0] }) {
       Waiting(text: wait).transition(.opacity)
+    }
+  }
+
+  private var questionField: some View {
+    HStack(alignment: .bottom, spacing: 8) {
+      TextField(
+        "", text: $question, prompt: Text("What's still unclear?").foregroundStyle(Color.text3),
+        axis: .vertical
+      )
+      .font(.system(size: 15)).foregroundStyle(Color.text1).tint(.sage)
+      .lineLimit(1...4)
+      .focused($focused)
+      .onAppear { if tutor { focused = true } }
+      .disabled(model.explaining == "ask")
+      .padding(.horizontal, 14).padding(.vertical, 12)
+      .card(fill: .s1, stroke: focused ? .sage : .line, radius: 16)
+      .animation(Motion.change(reduce), value: focused)
+      .accessibilityIdentifier("unclearField")
+      Button("Ask") {
+        Task {
+          if await model.ask(question) {
+            question = ""
+            focused = false
+            opened = false
+          }
+        }
+      }
+      .buttonStyle(QuietButtonStyle(color: .sage))
+      .keyboardShortcut(tutor && focused ? KeyboardShortcut(.return, modifiers: .command) : nil)
+      .disabled(
+        question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          || model.explaining != nil || model.busy
+      )
+      .accessibilityIdentifier("askUnclear")
     }
   }
 
@@ -709,7 +741,8 @@ private struct QuestionView: View {
               .id("checkAnswer")
             // Below Check answer, which stays right under the field above the keyboard.
             DontGetIt(model: model, snap: model.snap).frame(maxWidth: .infinity).padding(.top, 4)
-            OtherWays(model: model, snap: model.snap, focused: $asking).padding(.top, 8)
+            OtherWays(model: model, snap: model.snap, focused: $asking, opened: .constant(false))
+              .padding(.top, 8)
           }
           .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
         }
@@ -1112,6 +1145,7 @@ private struct WordsView: View {
 private struct FeedbackView: View {
   @ObservedObject var model: SessionModel
   @FocusState private var asking: Bool
+  @State private var tutorOpen = false
   /// The card's state as last drawn: it stays put while the card leaves, instead of
   /// showing the next card's state as it slides away.
   let snap: Snapshot?
@@ -1119,14 +1153,9 @@ private struct FeedbackView: View {
 
   var feedback: Feedback? { snap?.feedback }
   var final: String? { feedback?.final }
-  var wrong: Bool { final == "again" || feedback?.incomplete == true }
+  var wrong: Bool { feedback?.verdict == "Incorrect" }
   var failed: Bool { feedback?.needsGrade == true && final == nil }
   var pending: Bool { final == nil && !failed }
-  /// "I don't know the answer" graded a pass by hand: "That's it" beside "I don't know"
-  /// would read as a joke.
-  var regradedMiss: Bool {
-    !wrong && final != nil && snap?.answer == SessionModel.dontKnow && feedback?.proposed == "again"
-  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -1153,7 +1182,7 @@ private struct FeedbackView: View {
             )
             .accessibilityIdentifier("reference")
           }
-          if feedback?.incomplete == true, let note = feedback?.note, !note.isEmpty {
+          if feedback?.isIncomplete == true, let note = feedback?.note, !note.isEmpty {
             Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
           }
           if let why = snap?.submitted?.explanation, !why.isEmpty {
@@ -1167,9 +1196,7 @@ private struct FeedbackView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("explanation")
           }
-          OtherWays(model: model, snap: snap, focused: $asking)
-          GradeControl(feedback: feedback, asking: asking) { g in Task { await model.override(g) } }
-            .disabled(model.busy)
+          OtherWays(model: model, snap: snap, focused: $asking, tutor: !failed, opened: $tutorOpen)
           if let line = footnote {
             Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
               .contentTransition(.identity)  // swaps at once, like the verdict
@@ -1184,14 +1211,18 @@ private struct FeedbackView: View {
       .scrollIndicatorsFlash(onAppear: true)
       .sensoryFeedback(trigger: final) { old, new in
         guard new != nil else { return nil }
-        if old != nil { return .selection }  // he changed the grade
+        if old != nil { return .selection }
         return wrong ? .error : .success
       }
       // Its slot is kept while the grade is on its way, so the grade arriving doesn't
       // shrink the scroll area and move what's in it.
       DontGetIt(model: model, snap: snap).padding(.top, 8)
         .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
-      BottomButton(title: "Continue", id: "continue", disabled: model.busy, asking: asking) {
+      BottomButton(
+        title: "Continue", id: "continue",
+        disabled: model.busy || tutorOpen || model.explaining == "ask",
+        asking: asking || tutorOpen
+      ) {
         Task { await model.next() }
       }
     }
@@ -1224,7 +1255,7 @@ private struct FeedbackView: View {
           // The grade arriving: its mark pops in where the spinner was.
           Image(systemName: wrong ? "xmark" : "checkmark").font(.system(size: 14, weight: .bold))
             .frame(width: 32, height: 32)
-            .background(wrong ? Color.coralBg : regradedMiss ? .s2 : .sageBg, in: Circle())
+            .background(wrong ? Color.coralBg : .sageBg, in: Circle())
             .transition(.scale(scale: 0.4).combined(with: .opacity))
         }
       }
@@ -1235,14 +1266,12 @@ private struct FeedbackView: View {
           ? "Couldn't load your grade"
           : failed
             ? "Couldn't check this answer"
-            : pending
-              ? "Checking your answer"
-              : wrong ? "Not quite" : regradedMiss ? "Graded as known" : "That's it"
+            : feedback?.verdict ?? "Checking your answer"
       )
       .contentTransition(.identity)
     }
     .font(.system(size: 20, weight: .bold))
-    .foregroundStyle(pending || failed || regradedMiss ? Color.text2 : wrong ? .coral : .sage)
+    .foregroundStyle(pending || failed ? Color.text2 : wrong ? .coral : .sage)
     .accessibilityIdentifier("verdict")
   }
 
@@ -1312,43 +1341,6 @@ private struct AnswerBox: View {
     .padding(.horizontal, 14).padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .card(fill: fill, stroke: stroke, radius: 18)
-  }
-}
-
-/// Leave the automatic rating alone unless the learner explicitly corrects it.
-struct GradeControl: View {
-  var feedback: Feedback?
-  var asking: Bool
-  var pick: (String) -> Void
-
-  var body: some View {
-    let correction = feedback?.correction
-    let changed = feedback?.corrected == true
-    HStack {
-      Text(
-        changed
-          ? "You changed it"
-          : correction == nil
-            ? "Waiting" : feedback?.needsGrade == true ? "Knew it?" : "Wrong result?"
-      )
-      .font(.system(size: 14)).foregroundStyle(Color.text2)
-      .contentTransition(.identity)
-      .accessibilityIdentifier("gradeCaption")
-      Spacer()
-      Button(
-        changed
-          ? "Undo"
-          : correction == nil
-            ? "Change result" : correction == "good" ? "Mark correct" : "Mark incorrect"
-      ) {
-        if let correction { pick(correction) }
-      }
-      .buttonStyle(QuietButtonStyle(color: .text2))
-      .keyboardShortcut(asking ? nil : KeyboardShortcut("k", modifiers: [.command, .shift]))
-      .disabled(correction == nil)
-      .accessibilityIdentifier("correctVerdict")
-    }
-    .padding(.horizontal, 4)
   }
 }
 
@@ -1555,11 +1547,6 @@ private struct UngradedView: View {
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
           }
-          Button("Mark correct") { Task { await model.gradeLater(item.attemptId, "good") } }
-            .buttonStyle(QuietButtonStyle(color: .text2))
-            .keyboardShortcut("k", modifiers: [.command, .shift])
-            .accessibilityIdentifier("correctVerdict")
-            .disabled(model.busy)
           if let error = model.error { ErrorNote(text: error) }
         }
         .padding(.horizontal, 16).padding(.top, 10)

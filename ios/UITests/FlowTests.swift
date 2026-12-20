@@ -167,14 +167,14 @@ final class FlowTests: XCTestCase {
       "Why prefer",
       "The context manager restores the original attribute when the block ends, so nothing leaks."
     ),
-    // "Honestly" makes the synthetic grader fail; he has moved on by then.
+    // The first attempt on each of these cards triggers a synthetic grader outage.
     (
       "A mock accepts",
-      "Honestly, autospec=True, so the mock has the same signature as the object it replaces."
+      "autospec=True, so the mock has the same signature as the object it replaces."
     ),
     (
       "When is",
-      "Honestly: when you already hold the object, so you skip spelling out its import path."
+      "When you already hold the object, so you skip spelling out its import path."
     ),
   ]
 
@@ -243,8 +243,9 @@ final class FlowTests: XCTestCase {
     wait(text("earlier answer"))
     shot("68-review-again")
     XCTAssertTrue(el("continue").isEnabled)
-    el("correctVerdict").tap()
-    wait(el("done"))
+    XCTAssertFalse(el("correctVerdict").exists)
+    el("continue").tap()
+    answerUntilDone()
     shot("69-after-grading")
     el("backToToday").tap()
     wait(el("targetField"))
@@ -704,12 +705,12 @@ final class FlowTests: XCTestCase {
         once("b22-who-options")
         pick("Mrs. Bennet, to her husband, about Netherfield")
         check()
-        wait(text("Not quite"))
+        wait(text("Incorrect"))
         shot("b23-who-picked-wrong")
       case "Who says it, and when? “It is", "Who says it, and when? “She is":
         pick(answer)
         check()
-        wait(text("That's it"))
+        wait(text("Correct"))
         once(key.contains("She is") ? "b24-who-picked-right" : "b25-who-retry-right")
       case "Why does this line matter? “It is":
         type(answer)
@@ -887,7 +888,7 @@ final class FlowTests: XCTestCase {
       el("answerField").typeText(answer)
       shot("12-review-typed")
       check()
-      wait(text("That's it"))
+      wait(text("Correct"))
       shot("13-review-graded")
       el("continue").tap()
     case ("Why should a test patch", true):
@@ -895,19 +896,29 @@ final class FlowTests: XCTestCase {
       check()
       wait(el("reference"))
       shot("14-review-free-pending")
-      wait(text("That's it"))
+      wait(text("Correct"))
       shot("15-review-free-graded")
       for grade in ["again", "hard", "good", "easy"] {
         XCTAssertFalse(el("grade.\(grade)").exists)
       }
       XCTAssertTrue(el("continue").isEnabled)
-      XCTAssertEqual(el("correctVerdict").label, "Mark incorrect")
-      el("correctVerdict").tap()
-      wait(text("You changed it"))
-      wait(text("Not quite"))
-      shot("16-review-free-overridden")
-      el("correctVerdict").tap()
-      wait(text("That's it"))
+      XCTAssertFalse(el("correctVerdict").exists)
+      el("askTutor").tap()
+      wait(el("unclearField"))
+      el("unclearField").typeText("Why billing?")
+      XCTAssertFalse(el("continue").isEnabled)
+      el("closeTutor").tap()
+      XCTAssertTrue(el("continue").isEnabled)
+      app.typeKey("t", modifierFlags: [.command, .shift])
+      wait(el("unclearField"))
+      XCTAssertEqual(el("unclearField").value as? String, "Why billing?")
+      el("unclearField").typeKey(.rightArrow, modifierFlags: .command)
+      XCTAssertTrue(el("reference").exists)
+      el("unclearField").typeKey(.return, modifierFlags: .command)
+      wait(text("never reads"))
+      XCTAssertTrue(el("continue").isEnabled)
+      XCTAssertTrue(text("Correct").exists)
+      shot("16-review-free-tutor")
       el("continue").tap()
     case ("Your test does", true):
       shot("30-question-empty")
@@ -925,16 +936,26 @@ final class FlowTests: XCTestCase {
       check()
       wait(el("reference"))
       shot("35-submitted-grade-pending")
-      wait(text("Not quite"))
+      wait(text("Incorrect"))
       shot("36-wrong-explanation")
+      XCTAssertFalse(el("correctVerdict").exists)
+      app.typeKey("t", modifierFlags: [.command, .shift])
+      wait(el("unclearField"))
+      el("unclearField").typeText("Why did I miss it?")
+      el("unclearField").typeKey("m", modifierFlags: [.command, .shift])
+      el("askUnclear").tap()
+      wait(text("never reads"))
+      XCTAssertTrue(text("Incorrect").exists)
       relaunch()
+      wait(text("never reads"))
+      XCTAssertTrue(text("Incorrect").exists)
       wait(el("continue"))
       shot("37-relaunched-on-feedback")
       el("continue").tap()
     case ("Your test does", false):
       type(answer)
       check()
-      wait(text("That's it"))
+      wait(text("Correct"))
       shot("40-retry-right")
       el("continue").tap()
     case ("In one sentence", true):
@@ -957,7 +978,7 @@ final class FlowTests: XCTestCase {
       shot("85-question-reworded")
       type(answer)
       check()
-      wait(text("That's it"))
+      wait(text("Correct"))
       XCTAssertTrue(text("Which function runs").exists)  // the rewording stays once answered
       shot("43-right-idea-units")
       // Answered, and already called unclear: only the reason not yet tried is offered.
@@ -974,22 +995,25 @@ final class FlowTests: XCTestCase {
     case ("You hold a module", true):
       type(answer)
       check()
-      wait(text("That's it"))
+      wait(text("Correct"))
+      el("continue").tap()
+    case ("A mock accepts", true):
+      type("Honestly, " + answer)
+      check()
       el("continue").tap()
     case ("When is", true):
-      type(answer)
+      type("Honestly: " + answer)
       check()
       wait(text("didn't finish"))
       shot("50-needs-grade")
       XCTAssertTrue(el("continue").isEnabled)
-      el("correctVerdict").tap()
-      wait(text("You changed it"))
-      shot("51-needs-grade-picked")
+      XCTAssertFalse(el("correctVerdict").exists)
+      XCTAssertFalse(el("askTutor").exists)
       el("continue").tap()
     case ("Why prefer", true):
       speak()
       check()
-      wait(text("That's it"))
+      wait(text("Correct"))
       el("continue").tap()
     case ("Which import style", _):
       shot("44-mc-options")

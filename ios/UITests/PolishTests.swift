@@ -101,8 +101,9 @@ final class PolishTests: XCTestCase {
     ]
     let deadline = Date().addingTimeInterval(180)
     while Date() < deadline {
-      if text("earlier answer").exists {  // a grade that failed earlier: grade it to go on
-        el("correctVerdict").tap()
+      if text("earlier answer").exists {
+        XCTAssertFalse(el("correctVerdict").exists)
+        el("continue").tap()
         continue
       }
       guard el("checkAnswer").waitForExistence(timeout: 2) else { continue }
@@ -387,10 +388,8 @@ final class PolishTests: XCTestCase {
     wait(reference)
     shot("\(tag)04-checking")
     // The grade arrives: its idea unit opens under the answer and pushes everything below
-    // down. Read from the Grade buttons: a plain container's accessibility frame skips
-    // straight to where it ends, a button's follows it. One query a round, until it has
-    // moved and for a while after.
-    let grade = el("correctVerdict")
+    // down. Track the tutor button because its frame follows the animation.
+    let grade = el("askTutor")
     let before = grade.frame.minY
     var latest = before
     let graded = trace(
@@ -400,15 +399,16 @@ final class PolishTests: XCTestCase {
         return latest
       }, until: { abs(latest - before) > 1 }
     ) {}
-    XCTAssertTrue(text("Not quite").exists)
-    check("Grade row as the grade arrived", graded, reduce: reduce)
+    XCTAssertTrue(text("Incorrect").exists)
+    check("Tutor button as the grade arrived", graded, reduce: reduce)
     shot("\(tag)05-wrong")
     // The Why: long, so held short with Show more, and never under the bottom buttons.
     let more = el("explanation.more")
     wait(more)
     XCTAssertEqual(more.label, "Show more")
     check(
-      "Grade row as the Why opened", trace(0.8, { grade.frame.minY }) { more.tap() }, reduce: reduce
+      "Tutor button as the Why opened", trace(0.8, { grade.frame.minY }) { more.tap() },
+      reduce: reduce
     )
     XCTAssertEqual(more.label, "Show less")
     XCTAssertTrue(text("Step 6").exists)
@@ -439,23 +439,23 @@ final class PolishTests: XCTestCase {
     // show the next card's "Checking your answer" or "Waiting" on its way out.
     answer("no idea")
     el("checkAnswer").tap()
-    // As its grade arrives, each status line shows one string at a time: never the verdict,
-    // the grade's caption or the footnote twice over (old and new fading into each other).
+    // The verdict, tutor button and footnote should each appear only once.
     let verdicts = app.staticTexts.matching(
-      NSPredicate(format: "label IN %@", ["Checking your answer", "Not quite", "That's it"]))
-    let captions = app.staticTexts.matching(identifier: "gradeCaption")
+      NSPredicate(format: "label IN %@", ["Checking your answer", "Incorrect", "Correct"]))
+    let tutors = app.buttons.matching(identifier: "askTutor")
     let footnotes = app.staticTexts.matching(identifier: "footnote")
     var doubled: [String] = []
     let settle = Date().addingTimeInterval(30)
     var settledAt: Date?
     while Date() < settle, settledAt.map({ Date().timeIntervalSince($0) < 1 }) ?? true {
       if verdicts.count > 1 { doubled.append("verdict") }
-      if captions.count > 1 || footnotes.count > 1 { doubled.append("caption or footnote") }
-      if settledAt == nil, text("Not quite").exists { settledAt = Date() }
+      if tutors.count > 1 || footnotes.count > 1 { doubled.append("tutor button or footnote") }
+      if settledAt == nil, text("Incorrect").exists { settledAt = Date() }
     }
     XCTAssertNotNil(settledAt, "the grade never arrived")
     XCTAssertEqual(doubled, [], "a status line showed two strings at once")
-    XCTAssertEqual(captions.firstMatch.label, "Wrong result?")
+    XCTAssertEqual(tutors.firstMatch.label, "Ask tutor")
+    XCTAssertTrue(tutors.firstMatch.isEnabled)
     let leftover = app.staticTexts.matching(
       NSPredicate(format: "label == 'Checking your answer' OR label == 'Waiting'"))
     XCTAssertEqual(leftover.count, 0)
@@ -488,8 +488,9 @@ final class PolishTests: XCTestCase {
     var book = false
     let deadline = Date().addingTimeInterval(240)
     while !(reworded && contrast && book), Date() < deadline {
-      if text("earlier answer").exists {  // a grade that failed earlier: grade it to go on
-        el("correctVerdict").tap()
+      if text("earlier answer").exists {
+        XCTAssertFalse(el("correctVerdict").exists)
+        el("continue").tap()
         continue
       }
       guard el("checkAnswer").waitForExistence(timeout: 2) else {
@@ -534,7 +535,7 @@ final class PolishTests: XCTestCase {
   func unclearAfterAnswering(_ tag: String) {
     answer(reasonAnswer)
     el("checkAnswer").tap()
-    wait(text("That's it"))
+    wait(text("Correct"))
     shot("\(tag)01-answered")
     el("dontGetIt").tap()
     let unclear = app.buttons["The question is unclear"]
@@ -560,7 +561,7 @@ final class PolishTests: XCTestCase {
   func obviousAfterAnswering(_ tag: String, reduce: Bool) {
     answer(reasonAnswer)
     el("checkAnswer").tap()
-    wait(text("That's it"))
+    wait(text("Correct"))
     el("dontGetIt").tap()
     let obvious = app.buttons["This is obvious to me"]
     wait(obvious, 10)
@@ -588,23 +589,26 @@ final class PolishTests: XCTestCase {
     el("continue").tap()
   }
 
-  /// "I don't know the answer" before answering: the answer shows as a miss, with why and a
-  /// background card. Graded a pass by hand, the verdict turns neutral and the help stays.
+  /// Asking the tutor after a miss keeps the original outcome and the background card.
   func dontKnowBeforeAnswering(_ tag: String) {
     el("dontGetIt").tap()
     let dontKnow = app.buttons["I don't know the answer"]
     wait(dontKnow, 10)
     XCTAssertFalse(app.buttons["This is obvious to me"].exists)  // offered once answered
     dontKnow.tap()
-    wait(text("Not quite"))
+    wait(text("Incorrect"))
     XCTAssertTrue(el("reference").exists)
     wait(el("offeredCard"))
     shot("\(tag)07-dont-know-miss")
-    el("correctVerdict").tap()
-    wait(text("Graded as known"))
-    XCTAssertFalse(text("That's it").exists)
-    XCTAssertTrue(el("offeredCard").exists)  // the help stays through the regrade
-    shot("\(tag)08-dont-know-regraded")
+    XCTAssertFalse(el("correctVerdict").exists)
+    el("askTutor").tap()
+    wait(el("unclearField"))
+    el("unclearField").typeText("What did I miss?")
+    el("askUnclear").tap()
+    wait(text("never reads"))
+    XCTAssertTrue(text("Incorrect").exists)
+    XCTAssertTrue(el("offeredCard").exists)
+    shot("\(tag)08-dont-know-tutor")
     el("continue").tap()
   }
 
