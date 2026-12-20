@@ -171,7 +171,7 @@ def _ask(marker, request, deadline):
     expires = _reserve(marker)
     if expires is None or time.monotonic() >= deadline:
         return None
-    key = (CONFIG / "typesafe/api-key").read_text().strip()
+    key = (CONFIG / "typesafe/api-key").read_text(encoding="utf-8").strip()
     if not key:
         raise ValueError("empty key")
     conn = http.client.HTTPSConnection("api.typesafe.ai", timeout=WAIT_SECONDS)
