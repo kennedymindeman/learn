@@ -7,7 +7,7 @@ import tomllib
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -166,7 +166,8 @@ def test_override_over_http(call, conn):
     assert call("GET", f"/attempts/{att['attempt_id']}")[1]["applied"]
 
 
-def test_progress_and_pauses(call):
+def test_progress_and_pauses(call, monkeypatch):
+    monkeypatch.setattr(store, "now", lambda: datetime(2026, 12, 18, tzinfo=UTC))
     status, out = call("POST", "/pauses", {"start": "2026-12-20", "end": "2026-12-31"})
     assert status == 201
     status, prog = call("GET", "/progress")
