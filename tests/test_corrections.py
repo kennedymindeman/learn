@@ -131,6 +131,32 @@ def test_startup_busy_and_timeout_leave_original_grade(
     assert session.next_step(conn, sid)["retry"]
 
 
+def test_configuration_io_runs_off_the_caller_thread(process, monkeypatch):
+    caller = threading.current_thread()
+    reads = []
+    model = corrections._model
+
+    def record_read():
+        reads.append(threading.current_thread())
+        return model()
+
+    monkeypatch.setattr(corrections, "_model", record_read)
+    process.stdout = io.StringIO('"ready"\n' + json.dumps(NOTE) + "\n")
+    corrections.warm()
+    assert corrections._worker.ready.wait(1)
+    assert corrections.correct(QUESTION, KEY, "oldest", IDEAS) == NOTE
+    assert reads and caller not in reads
+
+
+def test_disabled_while_warm_skips_generation(process, monkeypatch):
+    process.stdout = io.StringIO('"ready"\n' + json.dumps(NOTE) + "\n")
+    corrections.warm()
+    assert corrections._worker.ready.wait(1)
+    monkeypatch.setenv("LEARN_CORRECTION_MODEL", "")
+    assert corrections.correct(QUESTION, KEY, "oldest", IDEAS) is None
+    assert not process.stdin.getvalue()
+
+
 def test_reuse_and_failure(process):
     process.stdout = io.StringIO(
         '"ready"\n"Use `==` to compare values."\n{"grade":"pass"}\n'

@@ -51,23 +51,26 @@ def _exchange(proc, timeout, request=None):
 
 
 class _Worker(threading.Thread):
-    def __init__(self, model):
+    def __init__(self):
         super().__init__(daemon=True)
-        self.model = model
         self.ready = threading.Event()
         self.requests = queue.Queue(maxsize=1)
 
     def run(self):
+        # A slow configuration file or sleeping disk must not hold up a card.
+        model = _model()
+        if model is None:
+            return
         try:
             with subprocess.Popen(
-                [PYTHON, "-I", WORKER, self.model],
+                [PYTHON, "-I", WORKER, model],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 encoding="utf-8",
             ) as proc:
                 try:
-                    self.serve(proc)
+                    self.serve(proc, model)
                 finally:
                     self.ready.clear()
                     proc.kill()
@@ -75,7 +78,7 @@ class _Worker(threading.Thread):
             # Never log the question or the learner's answer.
             _log.warning("Local correction unavailable (%s)", type(e).__name__)
 
-    def serve(self, proc):
+    def serve(self, proc, model):
         if _exchange(proc, 60) != "ready":
             raise ValueError("worker failed to start")
         while True:
@@ -86,6 +89,8 @@ class _Worker(threading.Thread):
                 return
             result = None
             try:
+                if _model() != model:
+                    return
                 result = _exchange(proc, 5, request)
             finally:
                 reply.set_result(result)
@@ -94,13 +99,13 @@ class _Worker(threading.Thread):
 def warm():
     """Start loading in the background when a scheduled question is shown."""
     global _worker
-    model = _model()
-    if model is None:
+    setting = os.environ.get("LEARN_CORRECTION_MODEL")
+    if setting is not None and not Path(setting).is_absolute():
         return
     with _lock:
         if _worker and _worker.is_alive():
             return
-        _worker = _Worker(model)
+        _worker = _Worker()
         try:
             _worker.start()
         except RuntimeError as e:
@@ -109,9 +114,8 @@ def warm():
 
 def correct(question, key, answer, missing) -> str | None:
     """Only the calling grade job can use this reply. A late one is discarded."""
-    model = _model()
     with _lock:
-        if not _worker or model != _worker.model or not _worker.ready.is_set():
+        if not _worker or not _worker.ready.is_set():
             return None
         data = {"question": question, "key": key, "answer": answer, "missing": missing}
         request = json.dumps(data)
