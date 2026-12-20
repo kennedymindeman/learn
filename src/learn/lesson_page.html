@@ -809,7 +809,7 @@
       <div class="right">
         <p id="note" role="status"></p>
         <p id="retryAnswer" role="status"></p>
-        <div class="card" id="card" aria-live="polite"></div>
+        <div class="card" id="card" tabindex="-1" aria-live="polite"></div>
         <nav class="steps">
           <button class="go" id="back">Back</button>
           <div class="dots" id="dots" aria-hidden="true"></div>
@@ -838,6 +838,11 @@
         </div>
         <div id="options" role="listbox" aria-label="Commands"></div>
         <p id="empty" class="hint" role="status"></p>
+      </div>
+      <div id="gradeNotes" hidden>
+        <button id="closeNotes" class="act quiet">Close notes</button>
+        <h2>Grading notes</h2>
+        <div id="notesBody"></div>
       </div>
       <div id="confirmEnd" hidden>
         <h2>End review?</h2>
@@ -1667,7 +1672,7 @@
           : answer;
       }
       function shortCorrection(full, marks, afterFollowUp = false) {
-        // Only shorten known grader formats. Keep the original available in Details.
+        // Only shorten known grader formats. Keep the original available in Grading notes.
         let note = full.replace(/^\d+ of \d+ ideas[.;]\s*/, "");
         const missing = marks
           .filter((m) => !m.present)
@@ -1714,11 +1719,11 @@
           : "";
         if (!extra && !units && !history) return "";
         return (
-          `<details><summary>Details</summary>` +
+          `<template id="notes">` +
           (extra ? `<p>${esc(extra)}</p>` : "") +
           (units ? `<ul class="units">${units}</ul>` : "") +
           history +
-          "</details>"
+          "</template>"
         );
       }
       function verdictHtml(fb, marks) {
@@ -1726,7 +1731,7 @@
         const { note, extra } = reviewNote(fb, marks, correct);
         const tutor =
           fb.final && !cur.attempt.held && view === null
-            ? `<button class="act quiet" id="tutor">Ask tutor · Alt+T</button>`
+            ? `<button hidden id="tutor">Ask tutor</button>`
             : "";
         return (
           `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${label}</strong> ${esc(note)}</p>` +
@@ -1752,8 +1757,8 @@
 
       function answerControls(id, label) {
         return (
-          `<div class="row"><button class="act primary" id="${id}">${label}</button>` +
-          `<button class="act" id="mic" aria-pressed="false">Dictate · Alt+M</button></div>` +
+          `<button hidden id="${id}">${label}</button>` +
+          `<button hidden id="mic" aria-pressed="false">Dictate</button>` +
           `<p id="micNote" class="hint" role="status">Enter to submit · Shift+Enter for a new line</p>`
         );
       }
@@ -1804,7 +1809,7 @@
         m.box.readOnly = false;
         $("help").inert = false;
         $("mic").setAttribute("aria-pressed", "false");
-        $("mic").textContent = "Dictate · Alt+M";
+        $("mic").textContent = "Dictate";
         $("micNote").textContent = message;
         m.send.disabled = !m.box.value.trim();
         canGo();
@@ -1886,7 +1891,7 @@
           cur.first ??= now();
           m.timer = setTimeout(toggleMic, 300000);
           $("mic").setAttribute("aria-pressed", "true");
-          $("mic").textContent = "Stop · Alt+M";
+          $("mic").textContent = "Stop";
           $("micNote").textContent = "Recording… Esc to cancel";
         } catch (e) {
           endMic(
@@ -2073,7 +2078,7 @@
         cur.tutor = cur.picking = false;
         drawHelp();
         canGo();
-        $("next").focus();
+        $("card").focus({ preventScroll: true });
       }
       function drawTutor() {
         const form = $("tutorForm");
@@ -2088,7 +2093,7 @@
         form.innerHTML =
           `<textarea id="askq" rows="2" aria-label="Ask the tutor" placeholder="What would you like to ask?">${esc(cur.askDraft || "")}</textarea>` +
           answerControls("ask", "Send") +
-          `<button type="button" class="act quiet" id="closeTutor">Back to card · Esc</button>`;
+          `<button hidden id="closeTutor">Back to card</button>`;
         $("mic").onclick = toggleMic;
         $("closeTutor").onclick = closeTutor;
       }
@@ -2149,7 +2154,7 @@
         if (cur.help.length && !cur.wait && !graded && !cur.attempt)
           h +=
             `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?">${esc(cur.askDraft || "")}</textarea>` +
-            `<div class="row"><button type="button" class="act" id="ask">Ask</button></div>`;
+            `<button hidden id="ask">Ask</button>`;
         if (
           !cur.wait &&
           (!graded || cur.tutor) &&
@@ -2166,7 +2171,7 @@
                   .join("") +
                 `</div>` +
                 `<p class="hint">${reasons.includes("unknown") ? 'Choosing "I don\'t know" shows the answer and counts as a miss.' : "Each gets its own help."}</p>`
-              : `<div class="row"><button type="button" class="act quiet" id="dgt">${graded ? "Other help" : "I don't get this"}</button></div>`;
+              : `<button hidden id="dgt">${graded ? "Other help" : "I don't get this"}</button>`;
         $("help").innerHTML = h;
         drawTutor();
         const on = (id, fn) => {
@@ -2272,8 +2277,8 @@
         if (cur.tutor) $("askq").focus();
       }
 
-      // Use the same buttons (and their locks) as the card. Only End review
-      // takes a second step, with focus on Cancel.
+      // Palette actions and shortcuts share the same buttons and disabled states.
+      // The review keeps these off the card but leaves static lesson navigation intact.
       const menu = $("menu"),
         query = $("query"),
         options = $("options");
@@ -2301,7 +2306,7 @@
           ],
           ["back", "Back", "Alt+B"],
           ["mic", "Dictate", "Alt+M"],
-          ["tutor", "Ask tutor", "Alt+T"],
+          ["tutor", "Ask tutor"],
           ["closeTutor", "Back to card", "Esc"],
           ["dgt", $("dgt")?.textContent],
           ["retry", "Try again"],
@@ -2314,9 +2319,12 @@
           )
             return false;
           return (
-            button && !button.disabled && !button.closest("[hidden], [inert]")
+            button &&
+            !button.disabled &&
+            !button.parentElement.closest("[hidden], [inert]")
           );
         });
+        if ($("notes")) commands.push(["notes", "Grading notes"]);
         if (!$("finish").disabled) commands.push(["finish", "End review"]);
         return commands;
       }
@@ -2362,31 +2370,40 @@
       function chooseCommand(id, label) {
         const command = availableCommands().find(([key]) => key === id);
         if (command?.[1] !== label) return;
+        if (id === "notes") {
+          $("palette").hidden = true;
+          $("gradeNotes").hidden = false;
+          $("notesBody").replaceChildren($("notes").content.cloneNode(true));
+          $("closeNotes").focus();
+          return;
+        }
         if (id === "finish") {
           $("palette").hidden = true;
           $("confirmEnd").hidden = false;
           $("cancelEnd").focus();
           return;
         }
-        menu.close();
+        dismissCommands();
         $(id).click();
       }
       function openCommands() {
         closeFrom(0);
         $("palette").hidden = false;
         $("confirmEnd").hidden = true;
+        $("gradeNotes").hidden = true;
         query.value = "";
         menu.showModal();
         listCommands(true);
       }
       function dismissCommands() {
         menu.close();
-        // A server reply may have replaced the control the dialog opened from.
-        if (document.activeElement === document.body) {
+        $("notesBody").replaceChildren();
+        // A tap on the header or a late server reply can leave the draft unfocused.
+        if ([document.body, $("commands")].includes(document.activeElement)) {
           const target = document.querySelector(
-            "#resend, #card textarea:enabled, #next:enabled",
+            "#resend, #card textarea:enabled",
           );
-          target?.focus();
+          (target || $("card")).focus({ preventScroll: true });
         }
       }
       function commandKey(e) {
@@ -2394,6 +2411,7 @@
         if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault();
+          if (!$("gradeNotes").hidden) return $("closeNotes").focus();
           const [first, last] = $("palette").hidden
             ? [$("cancelEnd"), $("finish")]
             : [query, $("dismiss")];
@@ -2431,6 +2449,7 @@
         $("commands").hidden = false;
         $("commands").onclick = openCommands;
         query.oninput = () => listCommands(true);
+        $("closeNotes").onclick = dismissCommands;
         $("dismiss").onclick = $("cancelEnd").onclick = dismissCommands;
         menu.oncancel = (e) => {
           e.preventDefault();
@@ -2475,7 +2494,7 @@
       }
       function reviewShortcut(e) {
         if (e.altKey && !e.ctrlKey && !e.metaKey) {
-          const id = { KeyM: "mic", KeyT: "tutor", KeyB: "back" }[e.code];
+          const id = { KeyM: "mic", KeyB: "back" }[e.code];
           if (id && $(id)) {
             e.preventDefault();
             $(id).click();
@@ -2490,7 +2509,7 @@
         if (
           e.altKey ||
           mic ||
-          e.target.closest("a, button, summary, .term") ||
+          e.target.closest("a, button, .term") ||
           e.target.id === "askq"
         )
           return;
@@ -2540,12 +2559,12 @@
         }
         $("card").classList.remove("home");
         $("card").textContent = "Loading…";
-        document.querySelector("nav.steps").style.display = "";
         runSession();
       }
 
       function runSession() {
         document.body.classList.add("review");
+        document.querySelector("nav.steps").style.display = "none";
         document.addEventListener("keydown", reviewKey);
         document.addEventListener("visibilitychange", () => {
           if (document.hidden && mic) endMic(mic, "Dictation canceled.");
