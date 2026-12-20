@@ -449,6 +449,9 @@
         margin-top: 1rem;
         white-space: pre-wrap;
       }
+      .yours .label:not(:first-child) {
+        margin-top: 0.75rem;
+      }
       .label {
         display: block;
         font-size: 0.85rem;
@@ -1936,8 +1939,7 @@
             h +=
               `<textarea id="answer" rows="4" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
               answerControls("submit", "Check answer");
-          else
-            h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
+          else h += submittedAnswers(cur.answer, cur.fb?.probe);
           if (a && s.guess)
             h += `<div class="after"><strong>${cur.answer === a.reference ? "Yes." : esc(a.reference) + "."}</strong> The next cards say why.</div>`;
           // A free answer's reference waits for its grade: a follow-up may ask about an idea it states.
@@ -1953,6 +1955,14 @@
         document.querySelectorAll("#card code").forEach((c) => {
           if (c.textContent.length > 26) c.classList.add("wrap");
         });
+      }
+      function submittedAnswers(answer, probe) {
+        let h = `<div class="yours"><span class="label">Your answer</span>${esc(answer)}`;
+        if (probe?.answer)
+          h +=
+            `<span class="label">Follow-up</span>${md(probe.question)}` +
+            `<span class="label">Your reply</span>${esc(probe.answer)}`;
+        return h + "</div>";
       }
       function wireAnswers(s) {
         $("q")
