@@ -282,6 +282,14 @@ class FakeLLM:
         self.prompts, self.search = [], []
 
     def __call__(self, prompt, search=False):
+        if prompt.startswith("Review one missed card"):
+            self.prompts.append(prompt)
+            self.search.append(search)
+            return {
+                "kind": "uncertain",
+                "reason": "There isn't enough evidence.",
+                "cards": [],
+            }, "fake-model"
         return self.reply(prompt, search), "fake-model"
 
     def reading(self):

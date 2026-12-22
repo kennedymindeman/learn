@@ -1397,8 +1397,12 @@ def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("reply", [False, True])
-def test_optional_tutor_question(one_review, conn, fake, monkeypatch, reply):
+@pytest.mark.parametrize(
+    "reply,large_text", [(False, False), (True, False), (True, True)]
+)
+def test_optional_tutor_question(
+    one_review, conn, fake, monkeypatch, reply, large_text
+):
     question = "You push <A> then <B> onto a stack. Which comes off first?"
 
     def feedback(prompt):
@@ -1410,6 +1414,9 @@ def test_optional_tutor_question(one_review, conn, fake, monkeypatch, reply):
     monkeypatch.setattr(llm, "ask", feedback)
 
     def drive(page):
+        if large_text:
+            # The action row moves between the two presses of a double-click.
+            page.evaluate("document.documentElement.style.fontSize = '18px'")
         page.fill("#answer", "The first item in comes off first.")
         page.keyboard.press("Enter")
         expect(page.get_by_text(question, exact=True)).to_be_visible()

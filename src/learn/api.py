@@ -13,7 +13,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from importlib.metadata import version
 
-from learn import drafts, lessons, llm, lookups, reading, session, speech, store, streak
+from learn import (
+    drafts,
+    lessons,
+    llm,
+    lookups,
+    reading,
+    repairs,
+    session,
+    speech,
+    store,
+    streak,
+)
 
 ROUTES = []
 HOME_ROUTES = []
@@ -631,6 +642,11 @@ def post_probe(conn, body, aid):
     status is no longer "checking". 409 once it is answered or closed: GET it to see where
     it stands. A probe left unanswered closes when he moves on, and the grade stands."""
     return 202, session.answer_probe(conn, int(aid), body.get("answer"))
+
+
+@route("POST", r"/attempts/(\d+)/repair")
+def post_repair(conn, body, aid):
+    return 200, repairs.act(conn, int(aid), body)
 
 
 @route("POST", r"/attempts/(\d+)/grade")
