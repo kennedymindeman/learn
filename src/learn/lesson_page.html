@@ -2488,6 +2488,8 @@
 
       function openTutor() {
         if (locked() || mic) return;
+        // After a visit to the tutor, Next cannot be a second tap on Check.
+        lastCheck = -Infinity;
         cur.tutor = true;
         drawHelp();
         canGo();
