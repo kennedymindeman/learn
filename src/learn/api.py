@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from importlib.metadata import version
 
-from learn import lessons, llm, lookups, reading, session, speech, store, streak
+from learn import drafts, lessons, llm, lookups, reading, session, speech, store, streak
 
 ROUTES = []
 HOME_ROUTES = []
@@ -201,10 +201,7 @@ def _page(data):
     return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
-@route("POST", "/cards")
-def post_card(conn, body):
-    """An agent posts a card the learner approved; it enters reviews like an import. A two-part
-    question or an unasked idea unit is refused; missing idea units are derived."""
+def _checked_card(body):
     for f in ("prompt", "answer", "source"):
         if not isinstance(body.get(f), str) or not body[f].strip():
             raise ValueError("prompt, answer and source are required strings")
@@ -212,14 +209,49 @@ def post_card(conn, body):
     if not isinstance(units, list) or not all(isinstance(u, str) for u in units):
         raise ValueError("idea_units must be a list of strings")
     units = lessons.approved_units(body["prompt"], body["answer"], units)
-    cid = store.add_approved_card(
-        conn,
-        body["prompt"],
-        body["answer"],
-        body["source"],
-        units,
-        str(body.get("notes", "")),
+    return {
+        "prompt": body["prompt"],
+        "answer": body["answer"],
+        "source": body["source"],
+        "idea_units": units,
+        "notes": str(body.get("notes", "")),
+    }
+
+
+@route("POST", "/drafts", table=HOME_ROUTES)
+def post_draft(conn, body):
+    return 201, drafts.create(conn, _checked_card(body))
+
+
+DRAFT = r"/drafts/([a-f0-9]{32})"
+
+
+@route("GET", DRAFT + "/page", table=HOME_ROUTES)
+def draft_page(conn, body, token):
+    return 200, resources.files("learn").joinpath("draft_page.html").read_text(
+        encoding="utf8"
     )
+
+
+@route("GET", DRAFT, table=HOME_ROUTES)
+def get_draft(conn, body, token):
+    return 200, drafts.view(conn, token)
+
+
+@route("POST", DRAFT + "/attempt", table=HOME_ROUTES)
+def practice_draft(conn, body, token):
+    return 200, drafts.attempt(conn, token, body.get("given"))
+
+
+@route("POST", DRAFT + "/(save|skip|edit)", table=HOME_ROUTES)
+def decide_draft(conn, body, token, action):
+    return 200, drafts.decide(conn, token, action)
+
+
+@route("POST", "/cards")
+def post_card(conn, body):
+    """An agent posts a card the learner approved; it enters reviews like an import."""
+    cid = store.add_approved_card(conn, **_checked_card(body))
     if cid is None:
         raise LookupError("a card with this source and prompt already exists")
     return 201, {"card_id": cid}
@@ -742,7 +774,8 @@ def make_handler(path, allowed_hosts, token=None):
                 "text/html; charset=utf-8" if html else "application/json",
             )
             self.send_header("Content-Length", str(len(data)))
-            if html and urllib.parse.urlsplit(self.path).path == "/":
+            path = urllib.parse.urlsplit(self.path).path
+            if (html and path == "/") or path.startswith("/drafts/"):
                 self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()
