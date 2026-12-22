@@ -223,6 +223,25 @@ def test_review_actions_on_a_long_card(lesson, conn, size):
         browser.close()
 
 
+def test_check_answer_double_click_submits_once(lesson, one_review):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        submitted = []
+        page.on(
+            "request",
+            lambda r: submitted.append(r) if r.url.endswith("/attempts") else None,
+        )
+        page.goto(lesson[0])
+        page.get_by_role("button", name="Start review").click()
+        page.fill("#answer", "right")
+        page.get_by_role("button", name="Check answer").dblclick()
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        assert len(submitted) == 1
+        end_review(page)
+        browser.close()
+
+
 @pytest.mark.parametrize("missed", [False, True])
 def test_home_counts_the_review_left_at_finish(
     lesson, one_review, conn, monkeypatch, missed
