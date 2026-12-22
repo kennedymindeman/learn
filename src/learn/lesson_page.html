@@ -2755,6 +2755,16 @@
         box.focus();
         $("tutorForm").scrollIntoView({ block: "nearest" });
         box.setSelectionRange(box.value.length, box.value.length);
+        // Opening the reply can move the action row out from under a double-click.
+        // Keep the second press from taking focus wherever it lands.
+        document.addEventListener(
+          "mousedown",
+          (event) => {
+            if (event.detail > 1 && document.activeElement === box)
+              event.preventDefault();
+          },
+          { once: true, capture: true },
+        );
       }
       function closeTutor() {
         if (locked() || mic) return;
@@ -3216,11 +3226,6 @@
             helper.disabled || moving || !!mic || !!cur?.busy || !!cur?.wait;
           secondary.textContent =
             helper.id === "next" ? "Next card" : helper.textContent;
-          secondary.onmousedown = (event) => {
-            // The second press would take focus away from the new reply box.
-            if (helper.id === "next" && event.detail > 1)
-              event.preventDefault();
-          };
           secondary.onclick = (event) => {
             // A double tap on Reply to tutor must not skip the card.
             if (helper.id !== "next" || event.detail < 2) helper.click();
