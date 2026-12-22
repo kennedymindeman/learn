@@ -31,6 +31,19 @@ struct SessionView: View {
               close()
             }
           }, edit: { editing = true })
+        if let notice = model.snap?.draftNotice {
+          Label(notice, systemImage: "exclamationmark.circle")
+            .font(.subheadline)
+            .foregroundStyle(Color.text1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .card(fill: .s2, radius: 12)
+            .padding(.horizontal, 16).padding(.top, 12)
+            .accessibilityIdentifier("draftNotice")
+            .onChange(of: notice, initial: true) {
+              AccessibilityNotification.Announcement(notice).post()
+            }
+        }
         ZStack {
           content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -729,16 +742,21 @@ private struct QuestionView: View {
             if let error = model.error, model.retryReason == nil {
               ErrorNote(text: error).padding(.top, 10)
             }
-            Button("Check answer") { Task { await model.submit(answer) } }
-              .keyboardShortcut(asking ? nil : KeyboardShortcut(.return, modifiers: .command))
-              .buttonStyle(PrimaryButtonStyle())
-              .disabled(
-                answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
-                  || model.mic != .idle
-              )
-              .accessibilityIdentifier("checkAnswer")
-              .padding(.top, 12)
-              .id("checkAnswer")
+            Button("Check answer") {
+              Task {
+                guard model.step?.stepId == step.stepId else { return }
+                await model.submit(answer)
+              }
+            }
+            .keyboardShortcut(asking ? nil : KeyboardShortcut(.return, modifiers: .command))
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(
+              answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
+                || model.mic != .idle
+            )
+            .accessibilityIdentifier("checkAnswer")
+            .padding(.top, 12)
+            .id("checkAnswer")
             // Below Check answer, which stays right under the field above the keyboard.
             DontGetIt(model: model, snap: model.snap).frame(maxWidth: .infinity).padding(.top, 4)
             OtherWays(model: model, snap: model.snap, focused: $asking, opened: .constant(false))
