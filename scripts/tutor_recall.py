@@ -5,7 +5,7 @@
 Compare scheduled misses with and without a completed Ask tutor exchange.
 The data cannot show who saw the question or whether tutoring caused a change.
 Count the very next scheduled answer only if at least 24 hours passed, the
-version stayed the same and there was no recorded help before submission.
+version is still current and there was no recorded help on the submitted step.
 """
 
 import sqlite3
@@ -26,6 +26,7 @@ SELECT max(c.reply IS NOT NULL) AS replied, n.*
 FROM scheduled p
 JOIN attempts m ON m.id = p.id
 JOIN attempts n ON n.id = p.next_id AND n.card_version = m.card_version
+JOIN cards k ON k.id = n.card_id AND k.version = n.card_version
 JOIN review_logs r ON r.id = m.review_log_id AND r.origin = 'review'
 JOIN review_logs t ON t.id = n.review_log_id AND t.origin = 'review'
 LEFT JOIN confusions c ON c.attempt_id = m.id AND c.mode = 'ask'
@@ -54,7 +55,10 @@ def report(conn):
         card = store.get_card(conn, review["card_id"])
         group = "Tutor replied" if review["replied"] else "No tutor request"
         results[group].append(lessons._tutor_grade(conn, card, review) == "passed")
-    print("Next scheduled review at least 24 hours later, with no recorded help")
+    print("Tutor use on the initial scheduled attempt, excluding retries")
+    print(
+        "Next scheduled review at least 24 hours later, no recorded help on that step"
+    )
     for group, outcomes in results.items():
         print(f"{group}   {sum(outcomes)} correct out of {len(outcomes)}")
     print("These counts cannot show whether tutoring caused a difference.")

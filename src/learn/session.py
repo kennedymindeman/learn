@@ -972,11 +972,13 @@ def dont_know(conn, step_id: int) -> dict | None:
         conn.execute("BEGIN IMMEDIATE")
         with conn:
             aid, card, _ = _record(conn, step["session_id"], step_id, DONT_KNOW, {})
+            practice = _repeated_miss(conn, card, _attempt(conn, aid))
             conn.execute(
                 "UPDATE attempts SET grade_status = 'done', proposed = ?, final = ?,"
+                " tutor_question = ?,"
                 " reason = 'You said you didn''t know it.', grader_model = 'rule'"
                 " WHERE id = ?",
-                (int(Rating.Again), int(Rating.Again), aid),
+                (int(Rating.Again), int(Rating.Again), practice, aid),
             )
     card = reading.shown(conn, card)
     return {
@@ -1265,6 +1267,10 @@ def _practice_question(conn, card, att, grade, probe):
         and len(att["answer"].split()) >= 4
     ):
         return "Where does your explanation first differ from the correction?"
+    return _repeated_miss(conn, card, att)
+
+
+def _repeated_miss(conn, card, att):
     previous = conn.execute(
         "SELECT a.* FROM attempts a JOIN steps s ON s.id = a.step_id"
         " WHERE a.card_id = ? AND a.id < ? AND s.body = '' ORDER BY a.id DESC LIMIT 1",
@@ -1279,6 +1285,10 @@ def _practice_question(conn, card, att, grade, probe):
         or lessons._tutor_grade(conn, card, previous) != "failed"
     ):
         return None
+    if not att["answer"].strip() or att["answer"] == DONT_KNOW:
+        return (
+            "Which part of the explanation could help you recall the answer next time?"
+        )
     if card["kind"] == "mc":
         return "Which detail in the question rules out the option you picked?"
     if card["kind"] == "exact":

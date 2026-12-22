@@ -2167,6 +2167,11 @@
         if (view === null && !cur.replied && !cur.attempt?.held)
           return cur.fb?.tutor_question;
       }
+      function tutorPromptHtml() {
+        const question = tutorQuestion();
+        if (!question) return "";
+        return `<div class="after"><div class="answer"><span class="label">Tutor</span><span id="tutorQuestion">${esc(question)}</span></div></div>`;
+      }
       function verdictHtml(fb, marks) {
         const { label, correct } = verdict(fb, marks);
         const { note, extra } = reviewNote(fb, marks, correct);
@@ -2595,9 +2600,7 @@
             );
           })
           .join("");
-        const question = tutorQuestion();
-        if (question)
-          h += `<div class="after"><div class="answer"><span class="label">Tutor</span><span id="tutorQuestion">${esc(question)}</span></div></div>`;
+        h += tutorPromptHtml();
         if (cur.wait)
           h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
         if (cur.err && !(graded && !cur.tutor && cur.retry === sendQuestion))
@@ -2694,10 +2697,11 @@
       }
       function sendQuestion() {
         const question = $("askq")?.value.trim();
+        const practice = !!tutorQuestion();
         if (question)
           confuse(
-            { question },
-            tutorQuestion() ? "Reading your reply" : "Answering your question",
+            practice ? { question, practice } : { question },
+            practice ? "Reading your reply" : "Answering your question",
           );
       }
       async function confuse(body, wait) {
@@ -2714,10 +2718,8 @@
           if (out.submitted) shown(out.submitted, "I don't know");
           if (body.question && !out.error) {
             cur.askDraft = "";
-            if (tutorQuestion()) {
-              cur.replied = true;
-              cur.tutor = false;
-            }
+            if (body.practice)
+              Object.assign(cur, { replied: true, tutor: false });
           }
           if (body.reason) cur.tried.add(body.reason);
           out.sections.forEach((sec, index) =>
@@ -2732,7 +2734,7 @@
           if (cur?.step === step)
             Object.assign(cur, {
               err:
-                body.question && tutorQuestion() && e instanceof TypeError
+                body.practice && e instanceof TypeError
                   ? "No response from the tutor. Your reply is still here."
                   : e.message,
               retry,

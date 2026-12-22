@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 from fsrs import Rating
 
-from learn import jev, lessons, llm, session, store
+from learn import api, jev, lessons, llm, session, store
 
 PROMPT = "How does a stack work?"
 UNIT = "last in, first out"
@@ -108,6 +108,27 @@ def test_second_miss_offers_practice_until_overridden(conn, monkeypatch):
     assert (
         session.set_grade(conn, second["attempt_id"], "good")["tutor_question"] is None
     )
+
+
+def test_dont_know_on_retry_and_recover_a_lost_tutor_response(conn, fake):
+    sid, _ = review(conn)
+    _, first = answer(conn, sid)
+    assert first["final"] == "again" and not first["tutor_question"]
+    step = session.next_step(conn, sid)["step_id"]
+    _, out = api.post_confusing(conn, {"reason": "unknown"}, step)
+    aid = out["submitted"]["attempt_id"]
+    fb = session.feedback(conn, aid)
+    assert fb["final"] == "again" and fb["tutor_question"]
+    reply = {"question": "The last one goes first.", "practice": True}
+    result = api.post_confusing(conn, reply, step)
+    calls = len(fake.prompts)
+    assert api.post_confusing(conn, reply, step) == result
+    assert len(fake.prompts) == calls
+    reply["question"] = "The top plate goes first."
+    assert api.post_confusing(conn, reply, step) != result
+    assert len(fake.prompts) == calls + 1
+    assert session.feedback(conn, aid) == fb
+    assert session.next_step(conn, sid)["retry"]
 
 
 def test_classifier_contradiction_needs_no_second_grading_call(conn, monkeypatch):
