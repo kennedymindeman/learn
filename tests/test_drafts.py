@@ -113,6 +113,33 @@ def test_skip_or_edit_never_schedules(client, conn):
     empty(conn)
 
 
+def test_draft_keeps_clarity_only_with_feedback(client, conn, monkeypatch):
+    clarity = {
+        "rewrite": "Git revert undoes a change in a new commit.",
+        "tip": "Start with the command so the reader knows what makes the change.",
+    }
+    monkeypatch.setattr(
+        grading,
+        "grade",
+        lambda card, given: {
+            "proposed": Rating.Good,
+            "other_reading": None,
+            "reason": "",
+            "clarity": clarity,
+        },
+    )
+    url = new(client)
+    given = "It undoes it with a new commit, git revert does."
+    assert "clarity" not in client("GET", url)
+    result = client("POST", url + "/attempt", {"given": given})
+    assert result == client("GET", url)
+    assert result["given"] == given and result["clarity"] == clarity
+    empty(conn)
+    client("POST", url + "/save", {})
+    assert "clarity" not in client("GET", url)
+    assert store.get_card(conn, 1)["answer"] == CARD["answer"]
+
+
 def test_hesitant_pass_keeps_the_graders_feedback(client, conn, monkeypatch):
     monkeypatch.setattr(
         grading,

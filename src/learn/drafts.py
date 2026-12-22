@@ -57,15 +57,19 @@ def view(conn, token):
 
 def _feedback(data, given):
     if not given:
-        return "Compare the answer below with the question.", ""
+        return "Compare the answer below with the question.", "", None
     result = grading.grade(
         dict(data, kind="free", idea_units=json.dumps(data["idea_units"])), given
     )
     other = result["other_reading"] or ""
     if other:
-        return "Your answer fits another reading of the question.", other
+        return "Your answer fits another reading of the question.", other, None
     if result["proposed"] is None:
-        return "The grader was unavailable. Compare your answer with the card.", ""
+        return (
+            "The grader was unavailable. Compare your answer with the card.",
+            "",
+            None,
+        )
     label = {
         Rating.Good: "Correct.",
         Rating.Easy: "Correct.",
@@ -74,7 +78,7 @@ def _feedback(data, given):
         Rating.Again: "Check the answer below.",
     }[result["proposed"]]
     feedback = f"{label} {result['reason']}".strip()
-    return feedback or "Compare your answer with the card.", ""
+    return feedback or "Compare your answer with the card.", "", result.get("clarity")
 
 
 def attempt(conn, token, given):
@@ -84,8 +88,14 @@ def attempt(conn, token, given):
     if data["state"] != "question":
         raise LookupError("This draft already had its practice round.")
     # Grading can be slow. Never hold a writer lock while waiting for it.
-    feedback, other = _feedback(data, given.strip())
-    data.update(state="feedback", given=given, feedback=feedback, other_reading=other)
+    feedback, other, clarity = _feedback(data, given.strip())
+    data.update(
+        state="feedback",
+        given=given,
+        feedback=feedback,
+        other_reading=other,
+        clarity=clarity,
+    )
     with conn:
         conn.execute("BEGIN IMMEDIATE")
         if _read(conn, token)["state"] != "question":

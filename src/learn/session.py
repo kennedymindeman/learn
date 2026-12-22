@@ -1121,6 +1121,7 @@ def _repeat_grade(conn, card, att):
         "proposed": Rating.Good,
         "idea_units": marks,
         "reason": previous["reason"],
+        "clarity": _clarity(previous),
         "model": previous["grader_model"],
         "prompt_version": grading.PROMPT_VERSION,
     }
@@ -1260,7 +1261,7 @@ def _grade_job(path, aid):
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
                 " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
-                " prompt_version = ?, probe = CASE WHEN final IS NULL THEN ? END"
+                " prompt_version = ?, clarity = ?, probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
                 (
                     "done" if proposed else "failed",
@@ -1271,6 +1272,7 @@ def _grade_job(path, aid):
                     g.get("other_reading"),
                     g["model"],
                     g["prompt_version"],
+                    json.dumps(g["clarity"]) if g.get("clarity") else None,
                     probe and json.dumps(probe),
                     aid,
                 ),
@@ -1740,6 +1742,17 @@ def _feedback_marks(conn, card, att):
     return marks, bool(missing)
 
 
+def _clarity(att):
+    """Repeat the original wording advice only after questions have closed."""
+    if not att["clarity"] or (att["probe"] and not att["probe_result"]):
+        return None
+    try:
+        value = json.loads(att["clarity"])
+    except (ValueError, TypeError):
+        return None
+    return grading.clarity_feedback(value, att["answer"], "")
+
+
 def _view(conn, att) -> dict:
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     step = conn.execute(
@@ -1766,6 +1779,7 @@ def _view(conn, att) -> dict:
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
         "note": att["reason"],
+        "clarity": None if guess else _clarity(att),
         "idea_units": marks,
         "incomplete": incomplete,
         "other_reading": att["other_reading"],

@@ -68,6 +68,7 @@ def test_keyboard_attempt_and_lost_save_reply(browser_page):
     page.keyboard.press("Enter")
     for key in ("answer", "feedback", "notes", "source"):
         expect(page.get_by_text(RESULT[key])).to_be_visible()
+    expect(page.get_by_text("A clearer way to say it")).not_to_be_visible()
     assert writes == [(BASE + "/attempt", {"given": "revert"})]
     assert page.evaluate("document.body.scrollWidth <= innerWidth")
     for _ in range(3):
@@ -76,6 +77,17 @@ def test_keyboard_attempt_and_lost_save_reply(browser_page):
     page.keyboard.press("Enter")
     expect(page.get_by_role("status")).to_contain_text("added to your deck")
     assert writes[1:] == [(BASE + "/save", {})]
+
+
+def test_reopen_draft_with_clarity_feedback(browser_page):
+    page = browser_page
+    clarity = {"rewrite": "Use git revert <commit>.", "tip": "Start with the command."}
+    result = dict(RESULT, given="The command I use is git revert.", clarity=clarity)
+    page.route(BASE, lambda r: r.fulfill(json=result))
+    page.goto(BASE + "/page")
+    for text in (result["given"], "A clearer way to say it", *clarity.values()):
+        expect(page.get_by_text(text, exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Save")).to_be_enabled()
 
 
 def test_revise_ambiguous_draft(browser_page):
