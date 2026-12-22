@@ -69,10 +69,12 @@ def _feedback(data, given):
     label = {
         Rating.Good: "Correct.",
         Rating.Easy: "Correct.",
-        Rating.Hard: "Partly correct.",
+        # Hard can mean either a hesitant correct answer or a near miss.
+        Rating.Hard: "",
         Rating.Again: "Check the answer below.",
     }[result["proposed"]]
-    return f"{label} {result['reason']}".strip(), ""
+    feedback = f"{label} {result['reason']}".strip()
+    return feedback or "Compare your answer with the card.", ""
 
 
 def attempt(conn, token, given):
