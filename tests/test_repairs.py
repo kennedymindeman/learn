@@ -6,7 +6,7 @@ import pytest
 
 from learn import api, diagnosis, lessons, llm, session, store
 from test_diagnosis import SPLIT, STACK
-from test_tutor_question import review, answer
+from test_tutor_question import UNIT, answer, review
 
 REWRITE = dict(kind="rewrite", reason="Specify the data structure.", cards=[STACK])
 
@@ -128,7 +128,45 @@ def test_tutor_reply_changes_proposal(conn, missed, monkeypatch):
     assert act(conn, aid) == revised
 
 
-@pytest.mark.parametrize("change", ["move", "override", "edit", "duplicate"])
+def test_edit_between_display_and_answer_blocks_repair(conn, fake):
+    sid, cid = review(conn)
+    step = session.next_step(conn, sid)["step_id"]
+    changed = "In what order does a stack remove items?"
+    api.post_card_edit(conn, {"prompt": changed}, cid)
+    aid = session.submit(conn, sid, step, "Oldest first")["attempt_id"]
+    session.drain()
+    assert not session.feedback(conn, aid)["repair_available"]
+    assert act(conn, aid)["state"] == "off"
+    assert act(conn, aid, "save", revision=0)["state"] == "off"
+    assert store.get_card(conn, cid)["prompt"] == changed
+    assert not conn.execute(
+        "SELECT 1 FROM steps WHERE repair_after IS NOT NULL"
+    ).fetchone()
+
+
+def test_saved_decision_survives_end(conn, missed):
+    sid, _, aid = missed
+    result = practice(conn, aid, practice(conn, aid, act(conn, aid)))
+    saved = act(conn, aid, "save", revision=result["revision"])
+    api.post_end(conn, {}, sid)
+    assert saved["state"] == "saved"
+    assert act(conn, aid) == saved
+
+
+def test_end_during_check_discards_proposal(conn, missed, monkeypatch):
+    sid, _, aid = missed
+
+    def delayed(*_):
+        with store.connect() as other:
+            api.post_end(other, {}, sid)
+        return REWRITE
+
+    monkeypatch.setattr(diagnosis, "check", delayed)
+    assert act(conn, aid)["state"] == "off"
+    assert session._attempt(conn, aid)["repair"] is None
+
+
+@pytest.mark.parametrize("change", ["move", "override", "edit", "duplicate", "end"])
 def test_late_save_cannot_edit_the_deck(conn, missed, change):
     sid, cid, aid = missed
     result = practice(conn, aid, practice(conn, aid, act(conn, aid)))
@@ -143,6 +181,8 @@ def test_late_save_cannot_edit_the_deck(conn, missed, change):
             session.set_grade(conn, aid, "good")
         if change == "edit":
             store.edit_card(conn, cid, explanation="An updated description")
+        if change == "end":
+            api.post_end(conn, {}, sid)
         stale = act(conn, aid, "save", revision=result["revision"])
         assert stale["state"] == "off" and not stale["cards"]
     assert store.get_card(conn, cid)["prompt"] != STACK["prompt"]
@@ -174,6 +214,64 @@ def test_another_reading_or_failed_grade_blocks_save(conn, missed, monkeypatch, 
     with pytest.raises(LookupError):
         act(conn, aid, "save", revision=done["revision"])
     assert store.get_card(conn, cid)["version"] == 1
+
+
+@pytest.mark.parametrize("kind", ["mc", "exact", "free"])
+@pytest.mark.parametrize(
+    "reading,expected",
+    [
+        (None, "unavailable"),
+        ({}, "unavailable"),
+        ({"has_other_reading": False}, "unavailable"),
+        ({"has_other_reading": False, "other_reading": "A queue."}, "unavailable"),
+        ({"has_other_reading": True, "other_reading": None}, "unavailable"),
+        ({"has_other_reading": True, "other_reading": "A queue."}, "ambiguous"),
+        ({"has_other_reading": False, "other_reading": None}, "clear"),
+    ],
+)
+def test_practice_miss_requires_a_reading_check(
+    conn, fake, monkeypatch, kind, reading, expected
+):
+    sid, cid = review(conn, kind)
+    wrong = "first in, first out"
+    if kind == "mc":
+        store.edit_card(conn, cid, options=[UNIT, wrong, "random"], keep_state=True)
+    _, fb = answer(conn, sid)
+    aid = fb["attempt_id"]
+    assert fb["final"] == "again"
+    version = store.get_card(conn, cid)["version"]
+
+    def ask(prompt):
+        if prompt.startswith("Review one missed card"):
+            part = STACK if kind == "free" else {"prompt": STACK["prompt"]}
+            return dict(REWRITE, cards=[part]), "test"
+        if reading is None:
+            raise OSError
+        return dict(
+            reading,
+            same=False,
+            verdict="fail",
+            idea_units=[dict(unit=UNIT, present=False)],
+        ), "test"
+
+    monkeypatch.setattr(llm, "ask", ask)
+    proposal = act(conn, aid)
+    done = act(conn, aid, "try", revision=proposal["revision"], index=0, given=wrong)
+    revision = done["revision"]
+    if expected == "clear":
+        assert done["can_save"]
+        assert act(conn, aid, "save", revision=revision)["state"] == "saved"
+        assert store.get_card(conn, cid)["prompt"] == STACK["prompt"]
+        return
+    assert not done["can_save"]
+    part = done["cards"][0]
+    if expected == "ambiguous":
+        assert part["other_reading"] == reading["other_reading"]
+    else:
+        assert "unavailable" in part["feedback"]
+    with pytest.raises(LookupError):
+        act(conn, aid, "save", revision=revision)
+    assert store.get_card(conn, cid)["version"] == version
 
 
 def test_slip_during_model_call_wins(conn, missed, monkeypatch):

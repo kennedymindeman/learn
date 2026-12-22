@@ -2530,51 +2530,58 @@
         } // it never landed
       }
 
-      // The initial check and tutor recheck can finish after a slip or a move
-      // to another card. Only the most recent request can change this panel.
-      async function repairRequest(action, fields = {}) {
-        const c = cur,
-          path = `/attempts/${c.attempt.attempt_id}/repair`;
-        const token = (c.repairToken = {});
-        const revision = c.repair?.revision;
-        const checking = action === "check";
-        c.checkingRepair = checking;
-        c.repairError = "";
-        if (!checking) {
-          c.busy = true;
+      async function sendRepair(path, action, revision, fields) {
+        try {
+          const result = await post(
+            path,
+            action === "check" || action === "slip"
+              ? { action }
+              : { action, revision, ...fields },
+          );
+          return { result };
+        } catch (e) {
+          // Never replay a save or a practice answer after a lost response.
+          const result =
+            action === "check"
+              ? null
+              : await post(path, { action: "check" }).catch(() => null);
+          if (e.status) return { result, error: e.message };
+          if (result && result.revision !== revision && result.state !== "off")
+            return { result };
+          return { result, error: "Couldn’t confirm the card. Check again." };
+        }
+      }
+
+      function waitForRepair(action) {
+        cur.checkingRepair = action === "check";
+        cur.repairError = "";
+        if (!cur.checkingRepair) {
+          cur.busy = true;
           canGo();
           if ($("practice").open)
             $("practice").innerHTML =
               `<p class="waiting" role="status">${action === "save" ? "Saving changes…" : "Checking your answer…"}</p>`;
         }
         drawRepair();
-        let result, error;
-        try {
-          result = await post(
-            path,
-            checking || action === "slip"
-              ? { action }
-              : { action, revision, ...fields },
-          );
-        } catch (e) {
-          error = e;
-          // Never replay a save or a practice answer after a lost response.
-          if (!checking)
-            result = await post(path, { action: "check" }).catch(() => null);
-        }
+      }
+
+      // A check can finish after a slip or a move to another card.
+      async function repairRequest(action, fields = {}) {
+        const c = cur,
+          path = `/attempts/${c.attempt.attempt_id}/repair`;
+        const token = (c.repairToken = {});
+        const revision = c.repair?.revision;
+        waitForRepair(action);
+        const { result, error } = await sendRepair(
+          path,
+          action,
+          revision,
+          fields,
+        );
         if (token !== c.repairToken) return;
         c.checkingRepair = false;
-        if (!checking) c.busy = false;
-        if (
-          error &&
-          (error.status ||
-            !result ||
-            result.revision === revision ||
-            result.state === "off")
-        )
-          c.repairError = error.status
-            ? error.message
-            : "Couldn’t confirm the card. Check again.";
+        if (action !== "check") c.busy = false;
+        c.repairError = error;
         if (result && result.revision !== revision) c.practiceDraft = "";
         c.repair = result;
         if (cur !== c || view !== null) return;
@@ -2590,28 +2597,33 @@
         if (view !== null || !cur.fb?.repair_available || cur.tutor || cur.wait)
           return;
         if (!cur.repairToken) return repairRequest("check");
-        const r = cur.repair;
         panel.inert = !!cur.busy;
+        panel.onclick = chooseRepair;
+        panel.innerHTML = repairHtml(cur.repair);
+      }
+
+      function repairHtml(r) {
+        const state = r?.state;
         const done = {
           saved: "Saved. You’ll see the fix after three other cards.",
           skipped: "Kept the original card.",
           slip: "Marked as a slip. Your grade stays the same.",
-        }[r?.state];
-        if (done || r?.state === "off") {
-          panel.textContent = done || cur.repairError || "";
-          return;
-        }
-        panel.onclick = chooseRepair;
-        panel.innerHTML = repairOptions(r);
+        }[state];
+        if (done) return done;
+        if (state === "off") return esc(cur.repairError);
+        if (cur.checkingRepair)
+          return (
+            '<p class="hint">Checking the question…</p>' + repairOptions(null)
+          );
+        const proposal = ["question", "feedback"].includes(state);
+        const reason = cur.repairError || r?.reason;
+        return (
+          `<p class="hint">${esc(reason)}</p>` +
+          repairOptions(proposal ? r : null)
+        );
       }
-
       function repairOptions(r) {
-        const proposal =
-          !cur.checkingRepair && ["question", "feedback"].includes(r?.state);
-        const reason = cur.checkingRepair
-          ? "Checking the question…"
-          : cur.repairError || r?.reason;
-        const preview = proposal
+        const preview = r
           ? r.cards.map((card) => `<p>${esc(card.prompt)}</p>`).join("")
           : "";
         const tryLabel =
@@ -2621,8 +2633,8 @@
               ? "Try both cards"
               : "Try rewrite";
         return (
-          `<p class="hint">${esc(reason)}</p>${preview}<div class="row">` +
-          (proposal
+          `${preview}<div class="row">` +
+          (r
             ? `<button class="act" id="previewFix">${tryLabel}</button><button class="act quiet" id="skipFix">Skip</button>`
             : "") +
           (cur.repairError
@@ -2923,6 +2935,11 @@
             practice ? "Reading your reply" : "Answering your question",
           );
       }
+      function tutorAnswered(practice) {
+        cur.askDraft = "";
+        if (cur.fb?.repair_available) repairRequest("check");
+        if (practice) Object.assign(cur, { replied: true, tutor: false });
+      }
       async function confuse(body, wait) {
         if (locked() || mic) return;
         const step = cur.step;
@@ -2935,12 +2952,7 @@
           const out = await post(`/steps/${step.step_id}/confusing`, body);
           if (cur?.step !== step) return;
           if (out.submitted) shown(out.submitted, "I don't know");
-          if (body.question && !out.error) {
-            cur.askDraft = "";
-            if (cur.fb?.repair_available) repairRequest("check");
-            if (body.practice)
-              Object.assign(cur, { replied: true, tutor: false });
-          }
+          if (body.question && !out.error) tutorAnswered(body.practice);
           if (body.reason) cur.tried.add(body.reason);
           out.sections.forEach((sec, index) =>
             cur.help.push({ cid: out.confusion_id, index, sec }),
@@ -3249,7 +3261,6 @@
         });
       }
       function reviewKey(e) {
-        if ($("practice").open) return;
         if (menu.open) return commandKey(e);
         if (commandShortcut(e) && !$("commands").hidden && !e.isComposing) {
           e.preventDefault();
@@ -3379,7 +3390,9 @@
         document.body.classList.remove("landing");
         document.body.classList.add("study", "review");
         document.querySelector("nav.steps").style.display = "none";
-        document.addEventListener("keydown", reviewKey);
+        document.addEventListener("keydown", (event) => {
+          if (!$("practice").open) reviewKey(event);
+        });
         document.addEventListener("visibilitychange", () => {
           if (document.hidden && mic) endMic(mic, "Dictation canceled.");
           if (!cur || view !== null) return;

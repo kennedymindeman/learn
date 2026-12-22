@@ -28,6 +28,12 @@ def available(conn, card, att, step):
         and not step["done_at"]
         and not (att["probe"] and att["probe_result"] not in ("wrong", "right"))
         and (att["other_reading"] or lessons._tutor_grade(conn, card, att) == "failed")
+        and not session._ended(conn, att["session_id"])
+        # The attempt records the version at submission, after the learner saw the card.
+        and not conn.execute(
+            "SELECT 1 FROM card_versions WHERE card_id = ? AND created_at >= ?",
+            (card["id"], step["served_at"]),
+        ).fetchone()
         and not reading.section_of(conn, att["session_id"])
     )
 
@@ -69,7 +75,7 @@ def _view(data):
 
 def _can_save(data):
     return data["state"] == "feedback" and all(
-        part["graded"] and not part["other_reading"] for part in data["cards"]
+        part.get("checked") and not part["other_reading"] for part in data["cards"]
     )
 
 
@@ -116,13 +122,15 @@ def _practice(data, card, body):
         options=json.dumps(part.get("options")),
     )
     result = grading.grade(question, given.strip())
+    if not result["reading_checked"]:
+        result["proposed"] = None
     feedback, other, clarity = drafts.practice_feedback(result)
     part.update(
         given=given,
         feedback=feedback,
         other_reading=other,
         clarity=clarity,
-        graded=result["proposed"] is not None,
+        checked=result["proposed"] is not None,
     )
     data["index"] += 1
     if data["index"] == len(data["cards"]):
