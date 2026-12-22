@@ -7,8 +7,7 @@ from fsrs import Rating
 from learn import llm
 from learn.writing import PLAIN
 
-# Only the wording changed. An identical, fully credited Good can still be reused.
-PROMPT_VERSION = "grade-v8"
+PROMPT_VERSION = "grade-v9"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
@@ -95,7 +94,19 @@ Reply with only a JSON object:
   "has_other_reading": true or false, "other_reading": null or "..."}}
 For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
 For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
-  "expects": "what a reply that knows the unit says"}}. Omit unused fields."""
+  "expects": "what a reply that knows the unit says"}}. Omit unused fields.
+
+After grading the original answer, consider its clarity separately. If a correct or
+partly correct explanation is hard to follow, add "clarity": {{"rewrite": "...", "tip": "..."}}.
+Rewrite the learner's own point in one direct sentence. Keep their meaning, examples
+and uncertainty. Don't fill in missing ideas, copy the reference or correct facts here.
+In one short tip, name a specific edit and how it helps the reader. For example, for
+"It checks the file and then if it changed it reads it again, the app does", try
+"The app checks the file and rereads it only if it changed." and "Naming the app first makes it
+clear who checks the file." Use the learner's language and plain text.
+Omit clarity for already clear answers, names or values alone, nonanswers, false claims,
+another valid reading, or when you can't improve the wording without changing the idea.
+Wording alone must never lower the recall verdict."""
 
 SAME_VALUE = (
     """Does this answer mean the same value as the reference, for this question?
@@ -172,6 +183,29 @@ def _credit(units, marks) -> tuple[int, int]:
 def _text(value) -> str:
     """A grader's note or reason; "" when it isn't text, so no "None" or repr is shown."""
     return value if isinstance(value, str) else ""
+
+
+def clarity_feedback(value, given, reference=""):
+    """Keep only a short, distinct rewrite and an actionable tip."""
+    if not isinstance(value, dict) or len(given.split()) < 3:
+        return None
+    rewrite = " ".join(_text(value.get("rewrite")).split())
+    tip = " ".join(_text(value.get("tip")).split())
+    if len(rewrite) > 240 or len(tip) > 140:
+        return None
+    if not any(map(str.isalnum, rewrite)) or not any(map(str.isalnum, tip)):
+        return None
+    seen = {_norm(given), _norm(reference), "", "null", "none", "n/a"}
+    if _norm(rewrite) in seen or _norm(tip) in seen | {_norm(rewrite)}:
+        return None
+    return {"rewrite": rewrite, "tip": tip}
+
+
+def _wording_advice(reply, verdict, other_reading, given, reference):
+    if verdict == "fail" or other_reading:
+        return {}
+    advice = clarity_feedback(reply.get("clarity"), given, reference)
+    return {"clarity": advice} if advice else {}
 
 
 def _marks(r1, units) -> list:
@@ -259,7 +293,7 @@ def grade(card, given: str) -> dict:
     """Propose a grade for an answer to `card` (a cards row).
 
     Returns {proposed: Rating|None, reason, idea_units, model, prompt_version,
-    other_reading} and an optional follow-up candidate for `probe` to check.
+    other_reading}, optional clarity feedback and a possible follow-up for `probe` to check.
     `proposed` is None when the grader failed, so a person must grade.
     `other_reading` is set when the answer misses but is right under another reasonable
     reading of the question: the question's fault, so Hard, not Again.
@@ -311,6 +345,7 @@ def grade(card, given: str) -> dict:
             out["probe"] = r1["probe"]
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
+    out |= _wording_advice(r1, verdict, out["other_reading"], given, card["answer"])
     if missed:
         got, of = _credit(units, marks)
         # A lowered pass: his note says why it passed, so it gives way to the units unmarked.

@@ -57,6 +57,7 @@
       }
       header,
       dt,
+      #tip,
       label,
       footer {
         color: var(--muted);
@@ -88,7 +89,8 @@
       #error {
         margin-top: 1rem;
       }
-      #feedback {
+      #feedback,
+      #tip {
         margin-top: 0.4rem;
       }
       #feedback:empty,
@@ -176,6 +178,13 @@
             <dd id="response"></dd>
             <dd id="feedback"></dd>
             <dd id="other_reading"></dd>
+          </dl>
+          <dl id="clarity" hidden>
+            <dt>A clearer way to say it</dt>
+            <dd id="rewrite"></dd>
+            <dd id="tip"></dd>
+          </dl>
+          <dl>
             <dt>Card answer</dt>
             <dd id="answer"></dd>
             <dd id="notes"></dd>
@@ -223,6 +232,9 @@
           return;
         }
         byId("response").textContent = data.given || "I don't know";
+        byId("clarity").hidden = !data.clarity?.rewrite || !data.clarity.tip;
+        byId("rewrite").textContent = data.clarity?.rewrite;
+        byId("tip").textContent = data.clarity?.tip;
         for (const id of [
           "feedback",
           "other_reading",

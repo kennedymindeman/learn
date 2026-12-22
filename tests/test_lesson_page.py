@@ -976,6 +976,39 @@ def one_review(conn, fake):
     )
 
 
+def test_review_clarity_stays_with_the_answer(one_review, conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Another question?", "B", "src", idea_units=["X"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=9), origin="lesson"
+    )
+    given = "I think it's right because X comes before Y."
+    clarity = {"rewrite": "X comes before Y.", "tip": "Lead with <b>the order</b>."}
+
+    def feedback(prompt):
+        result, model = fake(prompt)
+        return dict(result, clarity=clarity), model
+
+    monkeypatch.setattr(llm, "ask", feedback)
+
+    def drive(page):
+        page.fill("#answer", given)
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        expect(page.get_by_text("A clearer way to say it")).to_be_visible()
+        expect(page.locator("#q")).to_contain_text(clarity["rewrite"])
+        expect(page.get_by_text(clarity["tip"], exact=True)).to_be_visible()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer")
+        expect(page.get_by_text("A clearer way to say it")).not_to_be_visible()
+        command(page, "Back")
+        expect(page.locator(".yours")).to_contain_text(given)
+        expect(page.locator("#q")).to_contain_text(clarity["rewrite"])
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
 @pytest.mark.parametrize("reading", [None, "A refers to the first item."])
 def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
     def omitted(prompt):
