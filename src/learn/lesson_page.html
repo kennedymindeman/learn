@@ -1937,6 +1937,23 @@
         $("next").disabled = blocked || !ready();
       }
 
+      function clarityHtml({ step, attempt, fb }) {
+        const advice = fb?.clarity;
+        if (
+          step.type !== "free" ||
+          !advice?.rewrite ||
+          !advice.tip ||
+          fb.grade_status !== "done" ||
+          attempt.held ||
+          fb.held
+        )
+          return "";
+        return (
+          `<div class="after"><div class="answer"><span class="label">A clearer way to say it</span>${esc(advice.rewrite)}</div>` +
+          `<p>${esc(advice.tip)}</p></div>`
+        );
+      }
+
       function drawQ() {
         const s = cur.step,
           item = glossOf(cur.data && ITEMS.get(cur.data.item_id)),
@@ -2005,18 +2022,7 @@
           // A free answer's reference waits for its grade: a follow-up may ask about an idea it states.
           else if (a && waiting) h += gradeHtml();
           else if (a) {
-            const clarity = cur.fb?.clarity;
-            if (
-              s.type === "free" &&
-              clarity?.rewrite &&
-              clarity.tip &&
-              cur.fb.grade_status === "done" &&
-              !a.held &&
-              !cur.fb.held
-            )
-              h +=
-                `<div class="after"><div class="answer"><span class="label">A clearer way to say it</span>${esc(clarity.rewrite)}</div>` +
-                `<p>${esc(clarity.tip)}</p></div>`;
+            h += clarityHtml(cur);
             h +=
               `<div class="after"><div class="answer"><span class="label">Reference</span>${md(a.reference)}</div>${a.explanation ? g(md(a.explanation)) : ""}` +
               `${cur.data ? sourceLine(cur.data) : ""}</div>` +

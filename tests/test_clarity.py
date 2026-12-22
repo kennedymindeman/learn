@@ -69,6 +69,8 @@ def test_rewrite_survives_reopen_and_repeat_without_another_call(conn, monkeypat
         dict(CLARITY, rewrite=GIVEN.upper()),
         dict(CLARITY, rewrite=REFERENCE),
         dict(CLARITY, tip=" "),
+        dict(CLARITY, rewrite="—"),
+        dict(CLARITY, tip="..."),
         dict(CLARITY, tip="x" * 141),
     ],
 )

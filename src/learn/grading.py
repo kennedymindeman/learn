@@ -191,12 +191,21 @@ def clarity_feedback(value, given, reference=""):
         return None
     rewrite = " ".join(_text(value.get("rewrite")).split())
     tip = " ".join(_text(value.get("tip")).split())
-    if not (0 < len(rewrite) <= 240 and 0 < len(tip) <= 140):
+    if len(rewrite) > 240 or len(tip) > 140:
+        return None
+    if not any(map(str.isalnum, rewrite)) or not any(map(str.isalnum, tip)):
         return None
     seen = {_norm(given), _norm(reference), "", "null", "none", "n/a"}
     if _norm(rewrite) in seen or _norm(tip) in seen | {_norm(rewrite)}:
         return None
     return {"rewrite": rewrite, "tip": tip}
+
+
+def _wording_advice(reply, verdict, other_reading, given, reference):
+    if verdict == "fail" or other_reading:
+        return {}
+    advice = clarity_feedback(reply.get("clarity"), given, reference)
+    return {"clarity": advice} if advice else {}
 
 
 def _marks(r1, units) -> list:
@@ -336,9 +345,7 @@ def grade(card, given: str) -> dict:
             out["probe"] = r1["probe"]
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
-    if verdict != "fail" and not out["other_reading"]:
-        if clarity := clarity_feedback(r1.get("clarity"), given, card["answer"]):
-            out["clarity"] = clarity
+    out |= _wording_advice(r1, verdict, out["other_reading"], given, card["answer"])
     if missed:
         got, of = _credit(units, marks)
         # A lowered pass: his note says why it passed, so it gives way to the units unmarked.

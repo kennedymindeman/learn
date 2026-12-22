@@ -1742,9 +1742,9 @@ def _feedback_marks(conn, card, att):
     return marks, bool(missing)
 
 
-def _clarity(att):
+def _clarity(att, guess=None):
     """Repeat the original wording advice only after questions have closed."""
-    if not att["clarity"] or (att["probe"] and not att["probe_result"]):
+    if guess or not att["clarity"] or (att["probe"] and not att["probe_result"]):
         return None
     try:
         value = json.loads(att["clarity"])
@@ -1779,7 +1779,7 @@ def _view(conn, att) -> dict:
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
         "note": att["reason"],
-        "clarity": None if guess else _clarity(att),
+        "clarity": _clarity(att, guess),
         "idea_units": marks,
         "incomplete": incomplete,
         "other_reading": att["other_reading"],
