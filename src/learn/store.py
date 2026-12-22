@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS steps (
     diagram TEXT,                           -- SVG for this card, over its item's
     retry INTEGER NOT NULL DEFAULT 0,
     queued_at_serial INTEGER,               -- retries wait until RETRY_GAP more steps served
+    repair_after INTEGER,                   -- step whose answer starts a repair's practice gap
     served_at TEXT,
     done_at TEXT
 );
@@ -148,6 +149,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     other_reading TEXT,                     -- the reading it was right under (grading.grade)
     clarity TEXT,                           -- optional JSON {rewrite, tip} for this answer
     tutor_question TEXT,                    -- optional practice after grading, never scored
+    repair TEXT,                            -- JSON diagnosis, practice and decision for this attempt
     grader_model TEXT, prompt_version TEXT, overridden_at TEXT,
     moved_on_at TEXT,                       -- the grade applies once he has moved on
     -- Effects of applying the grade, so an override can undo them.
@@ -306,6 +308,8 @@ ADDED_COLUMNS = [
     ("attempts", "probe_result"),
     ("attempts", "clarity"),
     ("attempts", "tutor_question"),
+    ("attempts", "repair"),
+    ("steps", "repair_after"),
 ]
 
 
@@ -339,7 +343,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
                 r[1] for r in conn.execute(f"PRAGMA table_info({table})")
             }:
                 try:  # a database from before the column
-                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+                    kind = "INTEGER" if column == "repair_after" else "TEXT"
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
                 except (
                     sqlite3.OperationalError
                 ):  # fine if another connection added it first

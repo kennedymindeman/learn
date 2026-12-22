@@ -454,7 +454,8 @@
         font-size: 0.85rem;
         color: var(--muted);
       }
-      .grade {
+      .grade,
+      #repair {
         margin-top: 1rem;
         padding-top: 1rem;
         border-top: 1px solid var(--line);
@@ -901,7 +902,18 @@
           font-size: 0.95rem;
         }
       }
-      #menu {
+      #repair:empty {
+        display: none;
+      }
+      #repair,
+      #practice {
+        overflow-wrap: anywhere;
+      }
+      #practice::backdrop {
+        background: var(--bg);
+      }
+      #menu,
+      #practice {
         width: min(29rem, calc(100vw - 1.5rem));
         max-width: none;
         max-height: 80dvh;
@@ -912,6 +924,9 @@
         border-radius: 0.65rem;
         box-shadow: 0 18px 60px #23170536;
         font-size: 1rem;
+      }
+      #practice {
+        padding: 1.25rem;
       }
       #menu::backdrop {
         background: #241b1266;
@@ -1213,6 +1228,7 @@
         <span></span><kbd aria-hidden="true">Enter</kbd>
       </button>
     </div>
+    <dialog id="practice" aria-label="Try the proposed fix"></dialog>
     <dialog id="menu" aria-label="Review commands">
       <div id="palette">
         <div class="search">
@@ -1907,7 +1923,7 @@
           exTop +
           (cur.setup
             ? setupHtml(ex, (h) => gloss(h, item))
-            : `<div id="q"></div><div id="help"></div><div id="tutorForm"></div>`);
+            : `<div id="q"></div><div id="help"></div><div id="tutorForm"></div><div id="repair"></div>`);
         if (!cur.setup) {
           drawQ();
           drawHelp();
@@ -2514,6 +2530,208 @@
         } // it never landed
       }
 
+      // The initial check and tutor recheck can finish after a slip or a move
+      // to another card. Only the most recent request can change this panel.
+      async function repairRequest(action, fields = {}) {
+        const c = cur,
+          path = `/attempts/${c.attempt.attempt_id}/repair`;
+        const token = (c.repairToken = {});
+        const revision = c.repair?.revision;
+        const checking = action === "check";
+        c.checkingRepair = checking;
+        c.repairError = "";
+        if (!checking) {
+          c.busy = true;
+          canGo();
+          if ($("practice").open)
+            $("practice").innerHTML =
+              `<p class="waiting" role="status">${action === "save" ? "Saving changes…" : "Checking your answer…"}</p>`;
+        }
+        drawRepair();
+        let result, error;
+        try {
+          result = await post(
+            path,
+            checking || action === "slip"
+              ? { action }
+              : { action, revision, ...fields },
+          );
+        } catch (e) {
+          error = e;
+          // Never replay a save or a practice answer after a lost response.
+          if (!checking)
+            result = await post(path, { action: "check" }).catch(() => null);
+        }
+        if (token !== c.repairToken) return;
+        c.checkingRepair = false;
+        if (!checking) c.busy = false;
+        if (
+          error &&
+          (error.status ||
+            !result ||
+            result.revision === revision ||
+            result.state === "off")
+        )
+          c.repairError = error.status
+            ? error.message
+            : "Couldn’t confirm the card. Check again.";
+        if (result && result.revision !== revision) c.practiceDraft = "";
+        c.repair = result;
+        if (cur !== c || view !== null) return;
+        drawRepair();
+        canGo();
+        if ($("practice").open) drawPractice();
+      }
+
+      function drawRepair() {
+        const panel = $("repair");
+        if (!panel) return;
+        panel.replaceChildren();
+        if (view !== null || !cur.fb?.repair_available || cur.tutor || cur.wait)
+          return;
+        if (!cur.repairToken) return repairRequest("check");
+        const r = cur.repair;
+        panel.inert = !!cur.busy;
+        const done = {
+          saved: "Saved. You’ll see the fix after three other cards.",
+          skipped: "Kept the original card.",
+          slip: "Marked as a slip. Your grade stays the same.",
+        }[r?.state];
+        if (done || r?.state === "off") {
+          panel.textContent = done || cur.repairError || "";
+          return;
+        }
+        panel.onclick = chooseRepair;
+        panel.innerHTML = repairOptions(r);
+      }
+
+      function repairOptions(r) {
+        const proposal =
+          !cur.checkingRepair && ["question", "feedback"].includes(r?.state);
+        const reason = cur.checkingRepair
+          ? "Checking the question…"
+          : cur.repairError || r?.reason;
+        const preview = proposal
+          ? r.cards.map((card) => `<p>${esc(card.prompt)}</p>`).join("")
+          : "";
+        const tryLabel =
+          r?.state === "feedback"
+            ? "Review changes"
+            : r?.kind === "split"
+              ? "Try both cards"
+              : "Try rewrite";
+        return (
+          `<p class="hint">${esc(reason)}</p>${preview}<div class="row">` +
+          (proposal
+            ? `<button class="act" id="previewFix">${tryLabel}</button><button class="act quiet" id="skipFix">Skip</button>`
+            : "") +
+          (cur.repairError
+            ? '<button class="act" id="recheck">Check again</button>'
+            : "") +
+          '<button class="act quiet" id="slip">I slipped</button></div>'
+        );
+      }
+      function chooseRepair(e) {
+        if (locked() || mic || e.detail > 1) return;
+        const id = e.target.id;
+        if (id === "previewFix") {
+          drawPractice();
+          $("practice").showModal();
+        }
+        if (id === "skipFix") repairRequest("skip");
+        if (id === "slip") repairRequest("slip");
+        if (id === "recheck") repairRequest("check");
+      }
+
+      function practiceResult(card) {
+        return (
+          `<p>${esc(card.prompt)}</p><div class="yours"><span class="label">Your answer</span>${esc(card.given)}</div>` +
+          (card.clarity
+            ? `<p><span class="label">A clearer way to say it</span>${esc(card.clarity.rewrite)}</p><p class="hint">${esc(card.clarity.tip)}</p>`
+            : "") +
+          `<p>${esc(card.feedback)}</p><span class="label">Reference</span>${esc(card.answer)}` +
+          (card.notes ? `<p class="hint">${esc(card.notes)}</p>` : "") +
+          (card.other_reading
+            ? `<p class="err">${esc(card.other_reading)}</p>`
+            : "")
+        );
+      }
+
+      function practicePrompt(r, card) {
+        return (
+          `<span class="kicker">Practice ${r.index + 1} of ${r.cards.length}</span><p>${esc(card.prompt)}</p>` +
+          (card.options?.length
+            ? '<div class="opts">' +
+              card.options
+                .map((o, i) => `<button data-choice="${i}">${esc(o)}</button>`)
+                .join("") +
+              "</div>"
+            : `<textarea rows="3" id="tryAnswer" placeholder="Your answer" aria-label="Practice answer" autofocus>${esc(cur.practiceDraft)}</textarea>`)
+        );
+      }
+
+      function practiceHtml(r) {
+        const card = r.cards[r.index];
+        const split = r.kind === "split";
+        const html =
+          r.state === "question"
+            ? practicePrompt(r, card)
+            : '<span class="kicker">Review the changes</span>' +
+              r.cards.map(practiceResult).join("") +
+              (r.can_save
+                ? '<p class="hint">Save to see the fix after three other cards.</p>'
+                : '<p class="err">Couldn’t verify this fix. Keep the original card.</p>');
+        return (
+          html +
+          (cur.repairError
+            ? `<p class="err" role="alert">${esc(cur.repairError)}</p>`
+            : "") +
+          '<div class="row">' +
+          (r.state === "feedback" && r.can_save
+            ? `<button class="act primary" id="approveFix">${split ? "Save both cards" : "Save rewrite"}</button>`
+            : "") +
+          (r.state === "question" && !card.options?.length
+            ? '<button class="act primary" id="tryFix">Check answer</button>'
+            : "") +
+          '<button class="act quiet" id="exitFix">Back to card</button></div>'
+        );
+      }
+
+      function drawPractice() {
+        const box = $("practice"),
+          r = cur.repair;
+        if (!["question", "feedback"].includes(r?.state)) return box.close();
+        box.innerHTML = practiceHtml(r);
+        box.scrollTop = 0;
+        box.oncancel = (e) => {
+          if (cur.busy) e.preventDefault();
+        };
+        box.onclick = (e) => {
+          if (locked() || e.detail > 1) return;
+          if (e.target.id === "exitFix") return box.close();
+          if (e.target.id === "approveFix") return repairRequest("save");
+          const given =
+            e.target.id === "tryFix"
+              ? $("tryAnswer").value
+              : r.cards[r.index]?.options?.[e.target.dataset.choice];
+          if (given?.trim()) repairRequest("try", { index: r.index, given });
+        };
+        const answer = $("tryAnswer");
+        if (!answer) return;
+        answer.oninput = () => {
+          cur.practiceDraft = answer.value;
+          $("tryFix").disabled = !answer.value.trim();
+        };
+        answer.oninput();
+        answer.onkeydown = (e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            if (!e.repeat) $("tryFix").click();
+          }
+        };
+        answer.focus();
+      }
+
       function openTutor() {
         if (locked() || mic) return;
         // After a visit to the tutor, Next cannot be a second tap on Check.
@@ -2632,6 +2850,7 @@
               : `<button hidden id="dgt">${graded ? "Other help" : "I don't get this"}</button>`;
         $("help").innerHTML = h;
         drawTutor();
+        drawRepair();
         const on = (id, fn) => {
           const b = $(id);
           if (b) b.onclick = fn;
@@ -2718,6 +2937,7 @@
           if (out.submitted) shown(out.submitted, "I don't know");
           if (body.question && !out.error) {
             cur.askDraft = "";
+            if (cur.fb?.repair_available) repairRequest("check");
             if (body.practice)
               Object.assign(cur, { replied: true, tutor: false });
           }
@@ -3024,6 +3244,7 @@
         });
       }
       function reviewKey(e) {
+        if ($("practice").open) return;
         if (menu.open) return commandKey(e);
         if (commandShortcut(e) && !$("commands").hidden && !e.isComposing) {
           e.preventDefault();

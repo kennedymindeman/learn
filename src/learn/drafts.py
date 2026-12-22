@@ -61,6 +61,11 @@ def _feedback(data, given):
     result = grading.grade(
         dict(data, kind="free", idea_units=json.dumps(data["idea_units"])), given
     )
+    return practice_feedback(result)
+
+
+def practice_feedback(result):
+    """Show one unscored attempt, including any other defensible reading."""
     other = result["other_reading"] or ""
     if other:
         return "Your answer fits another reading of the question.", other, None

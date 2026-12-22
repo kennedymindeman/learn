@@ -252,12 +252,14 @@ def _reviews_served_today(conn) -> int:
 
 def _due(conn) -> list:
     """Due cards not already shown in a session nor waiting on a grade to take effect, nor
-    revealing a card that must be answered first (reading.held_back)."""
+    queued for repair practice or revealing a card that must be answered first."""
     busy = {
         r[0]
         for r in conn.execute(
             "SELECT card_id FROM attempts WHERE settled = 0 UNION SELECT card_id FROM steps"
             " WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL"
+            " UNION SELECT card_id FROM steps WHERE repair_after IS NOT NULL"
+            " AND retry = 1 AND served_at IS NULL"
         )
     }
     busy |= reading.held_back(conn)
@@ -269,7 +271,7 @@ def _reviews_on_restart(conn) -> tuple[int, int, int]:
     unanswered = slots = retries = 0
     midnight = store.midnight(conn)
     for row in conn.execute(
-        "SELECT s.served_at, s.retry, a.id AS attempt_id, a.final"
+        "SELECT s.served_at, s.retry, a.id AS attempt_id, a.final, a.settled"
         " FROM steps s LEFT JOIN attempts a ON a.step_id = s.id"
         " WHERE s.served_at IS NOT NULL AND s.done_at IS NULL"
         " AND s.lesson_id IS NULL AND s.item_id IS NULL AND s.card_id IS NOT NULL"
@@ -279,7 +281,7 @@ def _reviews_on_restart(conn) -> tuple[int, int, int]:
         (_cutoff(),),
     ):
         if row["attempt_id"] is not None:
-            if row["final"] == Rating.Again:
+            if row["final"] == Rating.Again and not row["settled"]:
                 retries += 1
         elif row["retry"]:
             retries += 1
@@ -592,10 +594,64 @@ def opens(conn, lesson_id: int) -> str | None:
     return "now" if today else "tomorrow"
 
 
+def queue_repair(conn, att, card_ids):
+    """In the approval transaction, chain each repair to the question before its gap.
+    Existing retry rows keep their ids but cannot show the old question again."""
+    previous = att["step_id"]
+    for cid in card_ids:
+        conn.execute(
+            f"UPDATE steps SET {TAKEN_BACK}, retry = 0 WHERE card_id = ? AND retry = 1"
+            " AND served_at IS NULL",
+            (store.now().isoformat(), cid),
+        )
+        previous = conn.execute(
+            "INSERT INTO steps (session_id, kind, card_id, retry, repair_after)"
+            " VALUES (?, 'question', ?, 1, ?)",
+            (att["session_id"], cid, previous),
+        ).lastrowid
+
+
+def _repair_turn(conn, sid):
+    """Count answered questions across restarts. A split sibling waits for the
+    preceding repair's answer and then its own gap. If work runs out, allow a
+    shorter gap only on a fresh visit, after the previous session ended."""
+    pending = conn.execute(
+        "SELECT id, card_id, repair_after FROM steps WHERE repair_after IS NOT NULL"
+        f" AND retry = 1 AND served_at IS NULL AND {_OPEN_RETRY} ORDER BY id",
+        (_cutoff(),),
+    ).fetchall()
+    held = reading.held_back(conn) if pending else set()
+    fallback = None
+    for step in pending:
+        if step["card_id"] in held:
+            continue
+        before = conn.execute(
+            "SELECT a.id, a.moved_on_at, a.session_id, s.ended_at, s.last_seen_at"
+            " FROM steps p LEFT JOIN attempts a ON a.step_id = p.id"
+            " LEFT JOIN sessions s ON s.id = a.session_id WHERE p.id = ?",
+            (step["repair_after"],),
+        ).fetchone()
+        if before is None:  # the preceding sibling was deleted with its history
+            return step["id"], None
+        if not before["moved_on_at"]:
+            continue
+        intervening = conn.execute(
+            "SELECT 1 FROM attempts WHERE id > ? AND received_at >= ? AND card_id != ? LIMIT ?",
+            (before["id"], before["moved_on_at"], step["card_id"], RETRY_GAP),
+        ).fetchall()
+        if len(intervening) == RETRY_GAP:
+            return step["id"], None
+        if before["session_id"] != sid and (
+            before["ended_at"] or before["last_seen_at"] <= _cutoff()
+        ):
+            fallback = fallback or step["id"]
+    return None, fallback
+
+
 def _pick(conn, sid):
-    """Choose the next step: a due review, a retry whose gap has passed, a lesson step
-    (only when no reviews can be served; a new lesson only within the budget), then any
-    retry.
+    """Choose a ready repair, a due review, a retry whose gap has passed, a lesson step
+    (only when no reviews can be served; a new lesson only within the budget), then a
+    remaining retry or a repair deferred from an earlier session.
     A section break serves only its own steps."""
     serial = _serial(conn, sid)
     if section := reading.section_of(conn, sid):
@@ -603,6 +659,9 @@ def _pick(conn, sid):
             conn, sid, serial, reading.retries(conn, section)
         )
         return reading.pick(conn, sid, section, [r["id"] for r in retries], ready)
+    repair, deferred = _repair_turn(conn, sid)
+    if repair:
+        return repair
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
     due = _due(conn)
     if due and room:  # the INSERT is part of the caller's transaction
@@ -616,7 +675,7 @@ def _pick(conn, sid):
         serial,
         conn.execute(
             "SELECT id, session_id, queued_at_serial, card_id FROM steps WHERE retry = 1"
-            f" AND served_at IS NULL AND {_OPEN_RETRY} ORDER BY id",
+            f" AND served_at IS NULL AND repair_after IS NULL AND {_OPEN_RETRY} ORDER BY id",
             (_cutoff(),),
         ).fetchall(),
     )
@@ -643,7 +702,7 @@ def _pick(conn, sid):
                     (now, now, step["id"]),
                 )
             return step["id"]
-    return retries[0]["id"] if retries else None
+    return retries[0]["id"] if retries else deferred
 
 
 def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
@@ -1280,6 +1339,7 @@ def _repeated_miss(conn, card, att):
         previous is None
         or previous["card_version"] != att["card_version"]
         or previous["grade_status"] != "done"
+        or json.loads(previous["repair"] or "{}").get("state") == "slip"
         or previous["other_reading"]
         or (previous["probe"] and previous["probe_result"] not in ("wrong", "right"))
         or lessons._tutor_grade(conn, card, previous) != "failed"
@@ -1501,7 +1561,8 @@ def _try_settle(conn, aid):
 
     A card not yet in FSRS graduates on a pass (one Good review, Hard for a multiple-choice
     pick), but not on one right only under another reading. A card in FSRS gets an FSRS review on its first attempt, not on retries.
-    A miss queues a retry. The claim and every effect commit together or not at all.
+    A repair replaces the original review if still due. A miss queues a retry.
+    The claim and every effect commit together or not at all.
     """
     with _lock, conn:
         _apply(conn, aid)
@@ -1580,7 +1641,14 @@ def _apply(conn, aid):
                 attempt_id=aid,
                 commit=False,
             )
-    elif not step["retry"] and not later:
+    elif not later and (
+        not step["retry"]
+        # The old attempt was retired on approval. Only a still-due card needs
+        # a replacement scheduled review. New split cards already have an interval.
+        or step["repair_after"]
+        and card["due"]
+        and card["due"] <= att["received_at"]
+    ):
         _, log_id = store.record_review(
             conn,
             card["id"],
@@ -1820,6 +1888,8 @@ def _clarity(att, guess=None):
 
 
 def _view(conn, att) -> dict:
+    from learn import repairs
+
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     step = conn.execute(
         "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
@@ -1847,6 +1917,7 @@ def _view(conn, att) -> dict:
         "note": att["reason"],
         "clarity": _clarity(att, guess),
         "tutor_question": None if guess else lessons.tutor_question(card, att),
+        "repair_available": not guess and repairs.available(conn, card, att, step),
         "idea_units": marks,
         "incomplete": incomplete,
         "other_reading": att["other_reading"],
