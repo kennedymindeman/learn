@@ -53,7 +53,7 @@
         padding: 0.08em 0.35em;
         border-radius: 6px;
       }
-      code.wrap {
+      code:where(.wrap) {
         white-space: normal;
         overflow-wrap: anywhere;
       }
@@ -659,7 +659,8 @@
         flex: 1;
         min-width: 0;
       }
-      .review #title {
+      .review #title,
+      .review #meta {
         line-height: 1.25;
         white-space: nowrap;
         text-overflow: ellipsis;
@@ -2872,6 +2873,31 @@
         e.key.toLowerCase() === "k";
       // The action row follows the same controls as Enter and Commands. It stays
       // outside the card so it can stay in reach while a long answer scrolls.
+      function actionTargets() {
+        if (view !== null) return [$("next"), null];
+        if (cur?.tutor) return [$("ask"), $("closeTutor")];
+        const answer = $("submit") || $("probesend");
+        return [
+          answer || (!cur || ready() ? $("next") : null),
+          $("tutor") || $("dgt"),
+        ];
+      }
+
+      // The button can switch to Next card between the clicks of a double click.
+      let lastCheck = -Infinity;
+      function activatePrimary(event, target) {
+        if (event.detail > 1) return;
+        if (
+          event.detail &&
+          target.id === "next" &&
+          event.timeStamp - lastCheck < 300
+        )
+          return;
+        if (target.id === "submit" || target.id === "probesend")
+          lastCheck = event.timeStamp;
+        target.click();
+      }
+
       function showActions() {
         const row = $("actions");
         if ($("commands").hidden || $("resend") || (!cur && moving)) {
@@ -2880,19 +2906,7 @@
         }
         const primary = $("primary");
         const secondary = $("secondary");
-        const answering = $("submit") || $("probesend");
-        const target =
-          view !== null
-            ? $("next")
-            : cur?.tutor
-              ? $("ask")
-              : answering || (!cur || ready() ? $("next") : null);
-        const helper =
-          view !== null
-            ? null
-            : cur?.tutor
-              ? $("closeTutor")
-              : $("tutor") || $("dgt");
+        const [target, helper] = actionTargets();
         row.hidden = !target && !helper;
         primary.hidden = !target;
         secondary.hidden = !helper;
@@ -2904,7 +2918,8 @@
                 ? "Next card"
                 : "Try again"
               : target.textContent;
-          primary.onclick = () => target.click();
+          primary.querySelector("kbd").hidden = !cur;
+          primary.onclick = (event) => activatePrimary(event, target);
         }
         if (helper) {
           secondary.disabled =

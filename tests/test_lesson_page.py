@@ -181,7 +181,11 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
 
 @pytest.mark.parametrize("size", [(1280, 800), (320, 600)])
 def test_review_actions_on_a_long_card(lesson, conn, size):
-    prompt = "Read this line before answering. " * 70 + "\n\nWhat happens next?"
+    code = "if True:\n    print(1)\n    print(2)"
+    prompt = (
+        "Read this line before answering. " * 70
+        + f"\n\n```py\n{code}\n```\nWhat happens next?"
+    )
     cid = store.add_card(conn, prompt, "Reference answer", "src", idea_units=["X", "Y"])
     store.record_review(
         conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
@@ -195,6 +199,11 @@ def test_review_actions_on_a_long_card(lesson, conn, size):
         page.get_by_role("button", name="Start review").tap()
         check = page.get_by_role("button", name="Check answer")
         expect(check).to_be_disabled()
+        # A lesson item can have a long title in the sticky header.
+        page.locator("#meta").evaluate(
+            "(el) => el.textContent = 'How Python binds a name imported from a module · About 1 min left'"
+        )
+        assert page.locator(".prompt pre code").inner_text() == code
         assert page.locator(".prompt").bounding_box()["y"] < size[1] / 2
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.fill("#answer", "close")
@@ -238,6 +247,20 @@ def test_check_answer_double_click_submits_once(lesson, one_review):
         page.get_by_role("button", name="Check answer").dblclick()
         expect(page.locator(".grade strong")).to_have_text("Correct")
         assert len(submitted) == 1
+        next_card = page.get_by_role("button", name="Next card")
+        expect(next_card).to_be_enabled()
+        advances = []
+        page.on(
+            "request", lambda r: advances.append(r.url) if r.method == "POST" else None
+        )
+        # Reproduce click two after the grade arrives, independent of server speed.
+        next_card.dispatch_event("click", {"detail": 2})
+        assert not page.locator("#next").is_disabled()
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        expect(next_card).to_be_enabled()
+        assert not advances
+        next_card.press("Enter")
+        expect(page.locator(".grade")).to_have_count(0)
         end_review(page)
         browser.close()
 
