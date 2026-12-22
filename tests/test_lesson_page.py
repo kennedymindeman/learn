@@ -1397,6 +1397,49 @@ def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("reply", [False, True])
+def test_optional_tutor_question(one_review, conn, fake, monkeypatch, reply):
+    question = "You push <A> then <B> onto a stack. Which comes off first?"
+
+    def feedback(prompt):
+        result, model = fake(prompt)
+        if prompt.startswith("You grade one"):
+            result["tutor_question"] = question
+        return result, model
+
+    monkeypatch.setattr(llm, "ask", feedback)
+
+    def drive(page):
+        page.fill("#answer", "The first item in comes off first.")
+        page.keyboard.press("Enter")
+        expect(page.get_by_text(question, exact=True)).to_be_visible()
+        expect(page.locator("#primary")).to_contain_text("Next card")
+        expect(page.locator("#askq")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if reply:
+            page.get_by_role("button", name="Reply to tutor").dblclick()
+            expect(page.get_by_role("textbox", name="Your reply")).to_be_focused()
+            expect(page.get_by_role("button", name="Next card")).to_be_visible()
+            page.keyboard.type("B, since it went on last.")
+            expect(page.locator("#primary")).to_contain_text("Send reply")
+            page.keyboard.press("Enter")
+            expect(page.locator("#help .told")).to_contain_text("Here is why.")
+            expect(page.locator("#secondary")).to_have_text("Ask tutor")
+            expect(page.locator("#primary")).to_contain_text("Next card")
+        expect(page.locator(".grade strong")).to_have_text("Incorrect")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        expect(page.get_by_text(question, exact=True)).to_have_count(0)
+        command(page, "Back")
+        expect(page.locator(".grade strong")).to_have_text("Incorrect")
+        expect(page.locator("#tutor, #askq, #tutorQuestion")).to_have_count(0)
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (360, 800), drive)
+    assert conn.execute("SELECT COUNT(*) FROM confusions").fetchone()[0] == int(reply)
+
+
 def test_tutor_retry_keeps_question_and_grade(one_review, monkeypatch):
     def drive(page):
         page.fill("#answer", "right")

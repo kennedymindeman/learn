@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     proposed INTEGER, final INTEGER, reason TEXT,
     other_reading TEXT,                     -- the reading it was right under (grading.grade)
     clarity TEXT,                           -- optional JSON {rewrite, tip} for this answer
+    tutor_question TEXT,                    -- optional practice after grading, never scored
     grader_model TEXT, prompt_version TEXT, overridden_at TEXT,
     moved_on_at TEXT,                       -- the grade applies once he has moved on
     -- Effects of applying the grade, so an override can undo them.
@@ -304,6 +305,7 @@ ADDED_COLUMNS = [
     ("attempts", "probe_answer"),
     ("attempts", "probe_result"),
     ("attempts", "clarity"),
+    ("attempts", "tutor_question"),
 ]
 
 

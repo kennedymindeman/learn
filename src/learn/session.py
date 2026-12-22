@@ -1233,6 +1233,59 @@ def _review_note(conn, card, att, grade, probe):
     return note
 
 
+def _practice_question(conn, card, att, grade, probe):
+    """Use the grader's example first. Two misses in a row also merit practice."""
+    rating = grade["proposed"]
+    if (
+        rating not in (Rating.Again, Rating.Hard)
+        or grade.get("other_reading")
+        or card["version"] != att["card_version"]
+    ):
+        return None
+    if rating == Rating.Hard:
+        marks = grade["idea_units"]
+        if (
+            card["kind"] != "free"
+            or marks is None
+            or not grading._unmarked(
+                grading._required(json.loads(card["idea_units"]), marks), marks
+            )
+        ):
+            return None  # a correct but hesitant answer
+    question = grade.get("tutor_question")
+    if question and (
+        not probe or grading._norm(question) != grading._norm(probe["question"])
+    ):
+        return question
+    # The optional classifier detects contradictions but can't write an example.
+    if (
+        grade["model"] == jev.MODEL
+        and rating == Rating.Again
+        and grading._norm(card["prompt"]).startswith(("why ", "how "))
+        and len(att["answer"].split()) >= 4
+    ):
+        return "Where does your explanation first differ from the correction?"
+    previous = conn.execute(
+        "SELECT a.* FROM attempts a JOIN steps s ON s.id = a.step_id"
+        " WHERE a.card_id = ? AND a.id < ? AND s.body = '' ORDER BY a.id DESC LIMIT 1",
+        (card["id"], att["id"]),
+    ).fetchone()
+    if (
+        previous is None
+        or previous["card_version"] != att["card_version"]
+        or previous["grade_status"] != "done"
+        or previous["other_reading"]
+        or (previous["probe"] and previous["probe_result"] not in ("wrong", "right"))
+        or lessons._tutor_grade(conn, card, previous) != "failed"
+    ):
+        return None
+    if card["kind"] == "mc":
+        return "Which detail in the question rules out the option you picked?"
+    if card["kind"] == "exact":
+        return "What would help you remember the part that differs from your answer?"
+    return "What clue in the question points to the idea you missed?"
+
+
 def _grade_job(path, aid):
     conn = None
     try:
@@ -1254,6 +1307,7 @@ def _grade_job(path, aid):
             proposed = g["proposed"] and int(g["proposed"])
             probe = grading.probe(card, att["answer"], g)
             note = _review_note(conn, card, att, g, probe)
+            question = _practice_question(conn, card, att, g, probe)
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade, and
             # then a follow-up is moot. With a follow-up, the proposal is the grade that
@@ -1261,7 +1315,8 @@ def _grade_job(path, aid):
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
                 " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
-                " prompt_version = ?, clarity = ?, probe = CASE WHEN final IS NULL THEN ? END"
+                " prompt_version = ?, clarity = ?, tutor_question = ?,"
+                " probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
                 (
                     "done" if proposed else "failed",
@@ -1273,6 +1328,7 @@ def _grade_job(path, aid):
                     g["model"],
                     g["prompt_version"],
                     json.dumps(g["clarity"]) if g.get("clarity") else None,
+                    question,
                     probe and json.dumps(probe),
                     aid,
                 ),
@@ -1780,6 +1836,7 @@ def _view(conn, att) -> dict:
         "applied": bool(att["settled"]),
         "note": att["reason"],
         "clarity": _clarity(att, guess),
+        "tutor_question": None if guess else lessons.tutor_question(card, att),
         "idea_units": marks,
         "incomplete": incomplete,
         "other_reading": att["other_reading"],
