@@ -155,6 +155,9 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
         page.reload()
         expect(page.get_by_role("heading")).to_have_text("1 review due")
+        expect(page.locator(".detail")).to_have_text(
+            "About 1 min. Your lesson follows."
+        )
         expect(page.locator("#commands")).to_be_hidden()
         assert not conn.execute("SELECT * FROM sessions").fetchall()
         page.get_by_role("button", name="Start review").click()
@@ -170,8 +173,95 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         ] == [1]
         page.get_by_role("link", name="Return to Learn").click()
         expect(page.get_by_role("heading")).to_have_text("No reviews due")
+        expect(page.locator(".detail")).to_have_text("Your lesson is ready.")
         page.get_by_role("button", name="Start review").click()
         expect(page.locator("#q")).to_be_visible()  # unfinished lesson
+        browser.close()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (320, 600)])
+def test_review_actions_on_a_long_card(lesson, conn, size):
+    code = "if True:\n    print(1)\n    print(2)"
+    prompt = (
+        "Read this line before answering. " * 70
+        + f"\n\n```py\n{code}\n```\nWhat happens next?"
+    )
+    cid = store.add_card(conn, prompt, "Reference answer", "src", idea_units=["X", "Y"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": size[0], "height": size[1]}, has_touch=True
+        )
+        page.goto(lesson[0])
+        page.get_by_role("button", name="Start review").tap()
+        check = page.get_by_role("button", name="Check answer")
+        expect(check).to_be_disabled()
+        # A lesson item can have a long title in the sticky header.
+        page.locator("#meta").evaluate(
+            "(el) => el.textContent = 'How Python binds a name imported from a module · About 1 min left'"
+        )
+        assert page.locator(".prompt pre code").inner_text() == code
+        assert page.locator(".prompt").bounding_box()["y"] < size[1] / 2
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.fill("#answer", "close")
+        check.tap()
+        expect(page.locator("#probeans")).to_be_focused()
+        expect(page.locator(".after")).to_have_count(0)
+        page.fill("#probeans", "right")
+        page.get_by_role("button", name="Answer follow-up").tap()
+        verdict = page.locator(".grade strong")
+        expect(verdict).to_have_text("Correct")
+        expect(verdict).to_be_in_viewport()
+        assert (
+            verdict.bounding_box()["y"]
+            >= page.locator("header").bounding_box()["height"]
+        )
+        expect(page.get_by_role("button", name="Next card")).to_be_in_viewport()
+        page.get_by_role("button", name="Ask tutor").tap()
+        expect(page.locator("#askq")).to_be_focused()
+        box = page.locator("#askq").bounding_box()
+        assert box["y"] + box["height"] <= page.locator("#actions").bounding_box()["y"]
+        page.get_by_role("button", name="Back to card").tap()
+        expect(verdict).to_be_in_viewport()
+        page.get_by_role("button", name="Next card").tap()
+        expect(page.locator(".grade")).to_have_count(0)
+        end_review(page)
+        browser.close()
+
+
+def test_check_answer_double_click_submits_once(lesson, one_review):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        submitted = []
+        page.on(
+            "request",
+            lambda r: submitted.append(r) if r.url.endswith("/attempts") else None,
+        )
+        page.goto(lesson[0])
+        page.get_by_role("button", name="Start review").click()
+        page.fill("#answer", "right")
+        page.get_by_role("button", name="Check answer").dblclick()
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        assert len(submitted) == 1
+        next_card = page.get_by_role("button", name="Next card")
+        expect(next_card).to_be_enabled()
+        advances = []
+        page.on(
+            "request", lambda r: advances.append(r.url) if r.method == "POST" else None
+        )
+        # Reproduce click two after the grade arrives, independent of server speed.
+        next_card.dispatch_event("click", {"detail": 2})
+        assert not page.locator("#next").is_disabled()
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        expect(next_card).to_be_enabled()
+        assert not advances
+        next_card.press("Enter")
+        expect(page.locator(".grade")).to_have_count(0)
+        end_review(page)
         browser.close()
 
 
