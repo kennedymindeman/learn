@@ -421,6 +421,21 @@ def post_confusing(conn, body, step_id):
         raise ValueError("send one of reason, deeper and question")
     if reason is not None and reason not in lessons.REASONS:
         raise ValueError(f"reason must be one of {', '.join(lessons.REASONS)}")
+    if question and body.get("practice") is True:
+        # Recover a completed reply if the connection dropped before it arrived.
+        # An edited draft or a later Ask tutor message is a new request.
+        saved = conn.execute(
+            "SELECT c.id, c.asked, c.reply FROM confusions c"
+            " JOIN attempts a ON a.id = c.attempt_id"
+            " WHERE c.step_id = ? AND c.mode = 'ask' AND a.tutor_question IS NOT NULL"
+            " ORDER BY c.id DESC LIMIT 1",
+            (int(step_id),),
+        ).fetchone()
+        if saved and saved["asked"] == question.strip() and saved["reply"]:
+            return 200, {
+                "confusion_id": saved["id"],
+                "sections": json.loads(saved["reply"]),
+            }
     missed = reason == "unknown" and session.dont_know(conn, int(step_id))
     try:
         cid, sections = lessons.confused(

@@ -7,7 +7,7 @@ from fsrs import Rating
 from learn import llm
 from learn.writing import PLAIN
 
-PROMPT_VERSION = "grade-v9"
+PROMPT_VERSION = "grade-v10"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
@@ -45,7 +45,16 @@ RULES = (
     + PLAIN
 )
 
-RECALL = """You grade one free-recall answer.
+TUTOR = """
+After grading, only if a wrong answer reveals a specific conceptual mix-up, add
+"tutor_question" for optional practice after the correction. Ask one short question
+that applies the distinction to a fresh, concrete example. For a stack confused with
+a queue, try "You push A and then B onto a stack. Which comes off first, and why?"
+Don't give away the answer or repeat the card or a grading follow-up. Omit this
+field for a simple fact, spelling slip, nonanswer or another valid reading."""
+
+RECALL = (
+    """You grade one free-recall answer.
 {rules}
 
 Question: {prompt}
@@ -107,6 +116,8 @@ clear who checks the file." Use the learner's language and plain text.
 Omit clarity for already clear answers, names or values alone, nonanswers, false claims,
 another valid reading, or when you can't improve the wording without changing the idea.
 Wording alone must never lower the recall verdict."""
+    + TUTOR
+)
 
 SAME_VALUE = (
     """Does this answer mean the same value as the reference, for this question?
@@ -139,6 +150,7 @@ that reading. A pick wrong under every reading has none: has_other_reading false
 other_reading null.
 Reply with only a JSON object: {{"has_other_reading": true or false,
   "other_reading": null or "..."}}"""
+    + TUTOR
     + PLAIN
 )
 
@@ -267,6 +279,23 @@ def _exact(card, given) -> dict:
     }
 
 
+def _tutor_question(reply, card, given):
+    question = " ".join(_text(reply.get("tutor_question")).split())
+    if (
+        0 < len(question) <= 180
+        and question.endswith("?")
+        and question.count("?") == 1
+        and question.isprintable()
+        and any(c.isalpha() for c in question)
+        and _norm(question.rstrip("?"))
+        not in {
+            _norm(text.rstrip("?")) for text in (card["prompt"], card["answer"], given)
+        }
+    ):
+        return {"tutor_question": question}
+    return {}
+
+
 def _mc(card, given) -> dict:
     """A correct choice is weaker evidence than recall, so it never counts as Good. Only a
     wrong pick asks the model, for a second reading; without one, or if the model fails,
@@ -286,7 +315,9 @@ def _mc(card, given) -> dict:
     except Exception:  # noqa: BLE001 -- the rule grade stands without the model
         return out
     other = _reading(r)
-    return {"model": model} | _another(other, out["reason"]) if other else out
+    if other:
+        return {"model": model} | _another(other, out["reason"])
+    return out | _tutor_question(r, card, given)
 
 
 def grade(card, given: str) -> dict:
@@ -347,6 +378,8 @@ def grade(card, given: str) -> dict:
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
     out |= _wording_advice(r1, verdict, out["other_reading"], given, card["answer"])
     if missed:
+        if not out["other_reading"] and (missed == Rating.Again or unmarked):
+            out |= _tutor_question(r1, card, given)
         got, of = _credit(units, marks)
         # A lowered pass: his note says why it passed, so it gives way to the units unmarked.
         # Otherwise partial credit: the ideas he did state count, though the card misses.

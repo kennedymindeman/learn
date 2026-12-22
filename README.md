@@ -49,6 +49,7 @@ During review, open the command palette with Ctrl+K or Command+K, or tap **Comma
 
 - Type your answer and press Enter to submit it. Shift+Enter adds a line. You can also choose **Dictate** or select a multiple-choice answer.
 - Read the correction on the card. Choose **Grading notes** for more detail when available, or **Ask tutor** to ask a question. Press Enter to advance. Missed cards come back later.
+- If you mix up two ideas or miss the same card twice in a row, you may see a practice question below the correction. Choose **Reply to tutor** or press Enter for **Next card**. Your reply leaves the grade and review schedule alone.
 - Choose **Back** to reread an earlier card and **Next card** to return. **End review** asks for confirmation. Unsent text can be lost.
 
 You can also end a terminal session with Ctrl+C. The command serves the page from a server of its own on 127.0.0.1 and a free port, stopped when the session ends; it never uses a running `learn serve`. That server answers only requests carrying a random token made for the session, and the page sends it with every request, so other web pages and other local programs can't use the server. The URL the command opens in the browser doesn't hold the token: it is a one-time address that redirects to the page with the token, then answers 403, so a program that reads the browser's command line finds nothing it can use unless it fetches that address before the browser does. The page's own URL, token included, is printed in the terminal.

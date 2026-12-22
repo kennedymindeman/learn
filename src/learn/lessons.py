@@ -248,6 +248,8 @@ CONFUSED_ASK = """Answer his question about a card. The learner still asks: {que
 Earlier questions and explanations on this card:
 {seen}
 
+If he is answering the optional tutor question below the grade, treat his message as
+a reply. Explain the key distinction using his reasoning. Accept other sound answers.
 If he questions the grade, check his reasoning fairly. You can explain a mistake
 in the grading, but you cannot change the grade.
 Answer his question directly in the first sentence. Stop there if that answers it.
@@ -1441,6 +1443,18 @@ def _tutor_grade(conn, card, att):
     return "passed"
 
 
+def tutor_question(card, att):
+    """The same optional, ungraded question for the review page and the tutor."""
+    if (
+        att["grade_status"] == "done"
+        and att["overridden_at"] is None
+        and att["card_version"] == card["version"]
+        and (not att["probe"] or att["probe_result"] == "wrong")
+    ):
+        return att["tutor_question"]
+    return None
+
+
 def _confused_about(conn, step):
     """What "I don't get this" on a step is about: its mode, the attempt once graded, what
     the model needs to know, and the answer no reply may give away (before answering)."""
@@ -1509,6 +1523,8 @@ def _confused_about(conn, step):
             f"\nFollow-up: {json.loads(att['probe'])['question']}"
             f"\nHis reply: {att['probe_answer']}"
         )
+    if not guess and (practice := tutor_question(card, att)):
+        follow_up += f"\nOptional tutor question (ungraded): {practice}"
     return (
         "feedback",
         att["id"],

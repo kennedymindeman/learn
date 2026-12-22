@@ -2163,12 +2163,21 @@
           "</template>"
         );
       }
+      function tutorQuestion() {
+        if (view === null && !cur.replied && !cur.attempt?.held)
+          return cur.fb?.tutor_question;
+      }
+      function tutorPromptHtml() {
+        const question = tutorQuestion();
+        if (!question) return "";
+        return `<div class="after"><div class="answer"><span class="label">Tutor</span><span id="tutorQuestion">${esc(question)}</span></div></div>`;
+      }
       function verdictHtml(fb, marks) {
         const { label, correct } = verdict(fb, marks);
         const { note, extra } = reviewNote(fb, marks, correct);
         const tutor =
           fb.final && !cur.attempt.held && view === null
-            ? `<button hidden id="tutor">Ask tutor</button>`
+            ? `<button hidden id="tutor">${tutorQuestion() ? "Reply to tutor" : "Ask tutor"}</button>`
             : "";
         const icon = `<svg width="22" height="22" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="${correct ? "M7 12l3.5 3.5L17 9" : "M8.5 8.5l7 7m0-7l-7 7"}"/></svg>`;
         return (
@@ -2535,9 +2544,12 @@
         }
         // Keep dictation controls outside #help, which is inert while recording.
         if (form.childElementCount) return;
+        const replying = tutorQuestion();
+        const label = replying ? "Your reply" : "Ask the tutor";
+        const hint = replying ? "Your reply" : "What would you like to ask?";
         form.innerHTML =
-          `<textarea id="askq" rows="2" aria-label="Ask the tutor" placeholder="What would you like to ask?">${esc(cur.askDraft || "")}</textarea>` +
-          answerControls("ask", "Send question") +
+          `<textarea id="askq" rows="2" aria-label="${label}" placeholder="${hint}"${replying ? ' aria-describedby="tutorQuestion"' : ""}>${esc(cur.askDraft || "")}</textarea>` +
+          answerControls("ask", replying ? "Send reply" : "Send question") +
           `<button hidden id="closeTutor">Back to card</button>`;
         $("mic").onclick = toggleMic;
         $("closeTutor").onclick = closeTutor;
@@ -2588,6 +2600,7 @@
             );
           })
           .join("");
+        h += tutorPromptHtml();
         if (cur.wait)
           h += `<p class="waiting" role="status">${esc(cur.wait)}…</p>`;
         if (cur.err && !(graded && !cur.tutor && cur.retry === sendQuestion))
@@ -2684,7 +2697,12 @@
       }
       function sendQuestion() {
         const question = $("askq")?.value.trim();
-        if (question) confuse({ question }, "Answering your question");
+        const practice = !!tutorQuestion();
+        if (question)
+          confuse(
+            practice ? { question, practice } : { question },
+            practice ? "Reading your reply" : "Answering your question",
+          );
       }
       async function confuse(body, wait) {
         if (locked() || mic) return;
@@ -2698,7 +2716,11 @@
           const out = await post(`/steps/${step.step_id}/confusing`, body);
           if (cur?.step !== step) return;
           if (out.submitted) shown(out.submitted, "I don't know");
-          if (body.question && !out.error) cur.askDraft = "";
+          if (body.question && !out.error) {
+            cur.askDraft = "";
+            if (body.practice)
+              Object.assign(cur, { replied: true, tutor: false });
+          }
           if (body.reason) cur.tried.add(body.reason);
           out.sections.forEach((sec, index) =>
             cur.help.push({ cid: out.confusion_id, index, sec }),
@@ -2711,7 +2733,10 @@
         } catch (e) {
           if (cur?.step === step)
             Object.assign(cur, {
-              err: e.message,
+              err:
+                body.practice && e instanceof TypeError
+                  ? "No response from the tutor. Your reply is still here."
+                  : e.message,
               retry,
             });
         }
@@ -2721,6 +2746,10 @@
         drawHelp();
         canGo();
         if (cur.tutor) $("askq").focus();
+        else if (cur.replied) {
+          $("card").focus({ preventScroll: true });
+          $("help").lastElementChild?.scrollIntoView({ block: "nearest" });
+        }
       }
 
       // Palette actions and shortcuts share the same buttons and disabled states.
@@ -2744,7 +2773,11 @@
         const commands = [
           ["submit", "Check answer", "Enter"],
           ["probesend", "Answer follow-up", "Enter"],
-          ["ask", "Send question", cur?.tutor ? "Enter" : ""],
+          [
+            "ask",
+            cur?.tutor ? $("ask")?.textContent : "Send question",
+            cur?.tutor ? "Enter" : "",
+          ],
           [
             "next",
             cur ? "Next card" : "Try again",
@@ -2752,7 +2785,7 @@
           ],
           ["back", "Back", "Alt+B"],
           ["mic", "Dictate", "Alt+M"],
-          ["tutor", "Ask tutor"],
+          ["tutor", $("tutor")?.textContent],
           ["closeTutor", "Back to card", "Esc"],
           ["dgt", $("dgt")?.textContent],
           ["retry", "Try again"],
@@ -2896,7 +2929,11 @@
       // outside the card so it can stay in reach while a long answer scrolls.
       function actionTargets() {
         if (view !== null) return [$("next"), null];
-        if (cur?.tutor) return [$("ask"), $("closeTutor")];
+        if (cur?.tutor)
+          return [
+            $("ask"),
+            tutorQuestion() && !cur.askDraft ? $("next") : $("closeTutor"),
+          ];
         const answer = $("submit") || $("probesend");
         return [
           answer || (!cur || ready() ? $("next") : null),
@@ -2945,8 +2982,12 @@
         if (helper) {
           secondary.disabled =
             helper.disabled || moving || !!mic || !!cur?.busy || !!cur?.wait;
-          secondary.textContent = helper.textContent;
-          secondary.onclick = () => helper.click();
+          secondary.textContent =
+            helper.id === "next" ? "Next card" : helper.textContent;
+          secondary.onclick = (event) => {
+            // A double tap on Reply to tutor must not skip the card.
+            if (helper.id !== "next" || event.detail < 2) helper.click();
+          };
         }
       }
 
