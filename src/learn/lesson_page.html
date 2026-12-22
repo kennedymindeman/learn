@@ -523,343 +523,381 @@
       #empty:empty {
         display: none;
       }
+      /* The browser session shares Today's warm surfaces and sage controls. */
       .study {
-        color-scheme: light;
-        --paper: #f8f5ed;
-        --bg: var(--paper);
-        --surface: #fffdf7;
-        --raised: #f3efe5;
-        --line: #d6cebf;
-        --ink: #26241f;
-        --muted: #6b6359;
-        --accent: #ab4025;
-        --accent-soft: #ad452413;
-        --on-accent: #fffaf1;
-        --warn: var(--accent);
-        --shadow: #45351e12;
-        --book:
-          "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino,
-          Georgia, serif;
+        --bg: #0f0e0d;
+        --surface: #1b1917;
+        --raised: #252220;
+        --line: #ffeedc1f;
+        --ink: #f3eee7;
+        --muted: #b4aba0;
+        --accent: #8bcf94;
+        --accent-soft: #8bcf941f;
+        --on-accent: #10200f;
+        --warn: #ee8f80;
+        --inset: clamp(1rem, 4vw, 2rem);
+        --width: min(43rem, 100% - 2rem);
         height: auto;
         min-height: 100%;
+        padding: clamp(0.5rem, 10vh, 6rem) 0 2rem;
         font-size: 1.0625rem;
+        overflow-wrap: anywhere;
       }
-      @media (prefers-color-scheme: dark) {
-        .study {
-          color-scheme: dark;
-          --paper: #1f1d1a;
-          --surface: #282521;
-          --raised: #332f29;
-          --line: #514a40;
-          --ink: #f6efdf;
-          --muted: #c1b7a7;
-          --accent: #ef9676;
-          --accent-soft: #ef96761c;
-          --on-accent: #231910;
-          --shadow: #0002;
-        }
+      .study header,
+      .study main,
+      #actions {
+        width: var(--width);
+        margin-inline: auto;
       }
       .study header {
-        width: min(90%, 72rem);
-        margin: 0 auto;
-        padding: 1.55rem 0 1.25rem;
-        border-bottom: 1px solid var(--line);
-        gap: 0.3rem 0.8rem;
         align-items: center;
-        overflow-wrap: anywhere;
+        gap: 0.5rem;
+        padding: 0.75rem 0;
+        background: var(--bg);
       }
       .study #deck {
         display: block;
         color: var(--accent);
+        width: 2rem;
       }
-      .study #brand {
+      .landing #brand,
+      .review #title {
         display: block;
+        font-size: 1.5rem;
+        font-weight: 680;
+        letter-spacing: -0.03em;
         color: var(--ink);
-        font: bold 2.1rem/1 var(--book);
-        letter-spacing: -0.055em;
-        padding-top: 0.2rem;
-        margin-left: -0.35rem;
       }
       .landing #title {
         margin-left: auto;
-        font: italic 1.12rem/1.4 var(--book);
+        font-weight: 400;
         color: var(--muted);
       }
-      .landing main.solo {
-        grid-template-columns: minmax(0, 68rem);
-        min-height: min(39rem, 75vh);
-        align-content: center;
-      }
-      .home {
-        display: grid;
-        grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.22fr);
-        align-items: center;
+      .study main {
+        flex: none;
+        align-items: start;
         padding: 0;
-        background: none;
-      }
-      .home .cover {
-        padding-inline-start: clamp(0rem, 4vw, 3.5rem);
-      }
-      .home .kicker,
-      .review .kicker,
-      .review .label {
-        color: var(--accent);
-        font: 650 0.92rem/1.4 system-ui;
-        font-variant-caps: all-small-caps;
-        letter-spacing: 0.12em;
-      }
-      .home .kicker {
-        display: flex;
-        align-items: center;
         gap: 1rem;
       }
-      .home .kicker::before {
-        content: "";
-        width: 2.75rem;
-        height: 2px;
-        background: var(--accent);
+      .study .right {
+        gap: 0.75rem;
       }
-      .home h1 {
-        margin: 1.4rem 0 2.15rem;
-        font: italic clamp(2.15rem, 4.4vw, 3.9rem)/1.06 var(--book);
-        letter-spacing: -0.055em;
+      .study .card,
+      .study .figure {
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        padding: var(--inset);
       }
-      .home h1 span {
-        display: inline-block;
-        width: 100%;
-        vertical-align: top;
-        margin: 0 0 0.6rem -0.04em;
-        font:
-          normal clamp(6rem, 11vw, 9rem)/0.94 Georgia,
-          serif;
-        letter-spacing: -0.075em;
+      .study .home {
+        --paper: #1b1d18;
+        background: linear-gradient(125deg, #22281f, var(--paper) 55%, #1a1917);
+        border-color: #8bcf9447;
       }
-      .bookplate {
-        width: 100%;
-        display: block;
-      }
-      .home #start {
-        display: inline-flex;
+      .cover {
+        display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 2rem;
-        border: 0;
-        padding: 0.9rem 1.35rem;
-        font: 600 1rem/1.4 system-ui;
-        background: var(--accent);
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+      }
+      .bookplate {
+        width: 34%;
+        color: #c9d8c2;
+        flex: none;
+      }
+      .home h1 {
+        font-size: clamp(1.7rem, 5vw, 2.4rem);
+        line-height: 1.2;
+        letter-spacing: -0.035em;
+        margin: 0.6rem 0;
+      }
+      .home .detail {
+        color: var(--muted);
+      }
+      .study .act,
+      .review .opts button {
+        font-weight: 550;
+        border-radius: 14px;
+        border-color: transparent;
+      }
+      .study .act.primary:where(:not([hidden])) {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        min-height: 50px;
+        width: 100%;
         color: var(--on-accent);
-        border-radius: 0.38rem;
-        cursor: pointer;
+        border-radius: 16px;
+        font-size: 1.0625rem;
+        font-weight: 650;
+        text-decoration: none;
       }
-      .home #start:enabled:hover {
-        filter: brightness(0.9);
+      .study .act:disabled {
+        color: var(--muted);
+        background: var(--raised);
+        opacity: 1;
       }
-      .home #start:disabled {
-        cursor: progress;
+      .study button:enabled:hover {
+        border-color: var(--accent);
+      }
+      .study .primary:is(a, :enabled):hover {
+        filter: brightness(1.08);
       }
       .review header {
-        flex-wrap: nowrap;
         position: sticky;
         top: 0;
         z-index: 10;
-        background: var(--paper);
+        flex-wrap: nowrap;
+        gap: 0.7rem;
+      }
+      .heading {
+        display: contents;
+      }
+      .review .heading {
+        display: block;
+        flex: 1;
+        min-width: 0;
       }
       .review #title {
-        border-left: 1px solid var(--line);
-        padding-left: 1rem;
-        margin-left: 0.25rem;
-        font: italic 1.25rem/1.3 var(--book);
+        line-height: 1.25;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        overflow: hidden;
+      }
+      .review #meta {
+        display: block;
+        font-size: 0.9rem;
       }
       .review #commands:not([hidden]) {
-        flex: none;
-        margin-left: auto;
         display: flex;
         align-items: center;
         gap: 0.65rem;
-        padding: 0.35rem 0.65rem;
-        border: 1px solid var(--line);
+        font-size: 0.9rem;
         background: var(--surface);
-        font-size: 0.88rem;
       }
       .review kbd {
-        display: inline-block;
         border: 1px solid var(--line);
         border-bottom-width: 2px;
-        border-radius: 4px;
+        border-radius: 6px;
         padding: 0.12rem 0.38rem;
-        color: var(--muted);
-        font: 500 0.78rem/1.3 system-ui;
+        font: 500 0.8rem/1.3 system-ui;
         white-space: nowrap;
       }
-      .review main.solo {
-        grid-template-columns: minmax(0, 48rem);
+      .review #commands kbd {
+        color: var(--muted);
       }
-      .review .card {
-        border: 1px solid var(--line);
-        border-radius: 0.45rem;
-        box-shadow:
-          0 4px 0 -1px var(--surface),
-          0 4px 0 var(--line),
-          0 12px 32px var(--shadow);
-        padding: clamp(1.3rem, 4vw, 3rem);
+      .study .kicker,
+      .review .label {
+        font-size: 0.9rem;
+        font-weight: 600;
       }
-      .prompt {
-        font: clamp(1.65rem, 2.7vw, 2.25rem)/1.27 var(--book);
-        letter-spacing: -0.028em;
+      .study .kicker {
+        color: var(--accent);
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+      }
+      .study .kicker svg,
+      .grade svg {
+        flex: none;
+      }
+      .study .kicker + * {
+        margin-top: 0.6rem;
+      }
+      .review .prompt {
+        font-size: clamp(1.25rem, 2.4vw, 1.65rem);
+        font-weight: 600;
+        line-height: 1.34;
+        letter-spacing: -0.02em;
         text-wrap: pretty;
-        margin: 0.3rem 0 1.8rem;
       }
-      .prompt code {
-        font-size: 0.76em;
+      .review .prompt.long {
+        font-size: 1.125rem;
+        font-weight: 500;
+        line-height: 1.5;
+      }
+      .review pre {
+        background: #141311;
+        border-radius: 14px;
+        padding: 0.8rem;
+        line-height: 1.55;
+        font-weight: 400;
+        letter-spacing: normal;
+      }
+      .review :not(pre) > code {
         white-space: normal;
-      }
-      .prompt pre code {
-        font-size: inherit;
-        white-space: pre;
-      }
-      .review textarea,
-      .review #card {
-        scroll-margin-top: 10rem;
-      }
-      .review #card:focus-visible {
-        outline: 1px solid var(--accent);
-        outline-offset: 4px;
       }
       .review .term {
         text-decoration-color: var(--accent);
       }
       .review .tip {
-        background: var(--surface);
+        background: var(--raised);
         border-color: var(--line);
-        box-shadow: 0 10px 30px var(--shadow);
+      }
+      .review textarea,
+      .review #card,
+      .review .grade,
+      .review #help,
+      #note,
+      #retryAnswer {
+        scroll-margin-block: 0.75rem;
+      }
+      .review #card:focus {
+        outline: none;
       }
       .review textarea {
-        padding: 1rem 1.1rem;
-        border-radius: 0.3rem;
-        background: var(--paper);
+        padding: 0.9rem 1rem;
+        border-radius: 16px;
         caret-color: var(--accent);
       }
-      .review textarea:focus-visible {
-        outline: 1px solid var(--accent);
+      .review textarea:focus {
+        outline: 2px solid var(--accent);
         outline-offset: 0;
       }
       .review textarea::placeholder,
       #query::placeholder {
         color: var(--muted);
       }
-      .review .act,
+      .review .opts {
+        flex-direction: column;
+      }
       .review .opts button {
-        border-radius: 0.4rem;
+        font-weight: 450;
+        padding: 0.75rem 1rem;
+        overflow-wrap: anywhere;
       }
-      .review .act.primary {
-        color: var(--on-accent);
-      }
-      .review .act:disabled {
-        background: var(--raised);
-        border-color: var(--line);
+      .review .opts button:disabled:not(.right):not(.picked) {
         color: var(--muted);
         opacity: 1;
       }
-      .review button:enabled:hover {
+      .review .opts button.right {
         border-color: var(--accent);
       }
+      .review .opts button.picked:not(.right) {
+        background: #ee8f801c;
+        border-color: var(--warn);
+      }
+      .review #q:has(.grade, .waiting, .after) .prompt {
+        font-size: 1rem;
+        font-weight: 450;
+        color: var(--muted);
+        letter-spacing: normal;
+      }
       .review .yours {
-        padding: 1rem 1.15rem;
+        padding: 0.85rem 1rem;
         background: var(--raised);
-        border-radius: 0.35rem;
+        border-radius: 16px;
       }
       .review .label {
-        color: var(--muted);
         margin-bottom: 0.25rem;
       }
+      .review .after {
+        border: 0;
+        padding: 0 1rem;
+      }
       .review .after .answer {
-        font: bold 1.25rem/1.45 var(--book);
-        letter-spacing: -0.012em;
+        font-weight: 500;
+        margin: 0.25rem 0;
       }
-      .review .grade p:first-child strong {
-        margin-inline-end: 0.35rem;
-        font: bold 1.35rem/1.4 var(--book);
+      .review .grade.result {
+        border: none;
+        padding: 0;
+        margin: 0 0 0.75rem;
       }
-      .review .grade strong.pass {
-        color: var(--ink);
+      .grade strong {
+        font-size: 1.3rem;
+        margin-right: 0.4rem;
+        letter-spacing: -0.02em;
       }
-      .review .grade strong.pass::before {
-        content: "✓ ";
-        color: var(--accent);
+      .grade strong svg {
+        vertical-align: -0.12em;
+        margin-right: 0.4rem;
       }
       .review .closing {
-        font: 2rem/1.25 var(--book);
+        font-size: 1.5rem;
+        font-weight: 600;
         letter-spacing: -0.025em;
       }
-      .review #micNote {
-        margin-top: 0.65rem;
+      .review .card .hint,
+      .review .card .waiting {
+        margin-top: 0.6rem;
       }
-      .review .told {
-        border-radius: 0.4rem;
+      .review #note,
+      .review #retryAnswer {
+        margin: 0;
+        font-size: 0.95rem;
       }
-      @media (max-width: 760px) {
+      .review #note.error {
+        color: var(--warn);
+      }
+      html:has(.review) {
+        scroll-padding-block: 5rem;
+      }
+      #actions:not([hidden]) {
+        display: flex;
+        position: sticky;
+        bottom: 0;
+        padding: 0.75rem 0;
+        gap: 0.75rem;
+        background: var(--bg);
+        z-index: 5;
+      }
+      #actions #secondary {
+        flex: none;
+        color: var(--muted);
+        background: var(--surface);
+      }
+      #actions kbd {
+        border-color: currentColor;
+        font-size: 0.75rem;
+      }
+      #actions .primary:disabled kbd {
+        border-color: var(--line);
+      }
+      @media (min-width: 1000px) {
+        .review:has(main:not(.solo)) {
+          --width: min(74rem, 100% - 4rem);
+        }
+        .review main:not(.solo) {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+        }
+        .review main:not(.solo) + #actions {
+          width: calc((var(--width) - 1rem) * 1.15 / 2.15);
+          margin-right: calc((100% - var(--width)) / 2);
+        }
+      }
+      @media (max-width: 600px) {
+        .study {
+          padding-top: 0;
+        }
         .study header {
-          width: calc(100% - 2.5rem);
-          padding: 1rem 0;
-        }
-        .landing main.solo {
-          align-content: start;
-          padding: 1.7rem 1.25rem 2rem;
-        }
-        .home {
-          grid-template-columns: 1fr;
-          text-align: center;
-        }
-        .home .cover {
-          padding: 0;
-        }
-        .home .kicker {
-          justify-content: center;
-          gap: 0.75rem;
-        }
-        .home .kicker::before,
-        .home .kicker::after {
-          content: "";
-          height: 1px;
-          width: 1.7rem;
-          background: var(--accent);
-        }
-        .home h1 {
-          margin: 0.8rem 0 1.5rem;
-        }
-        .home h1 span {
-          font-size: 5.5rem;
-          margin-bottom: 0.25rem;
-        }
-        .bookplate {
-          margin: 1.4rem auto 0;
-          width: min(100%, 25rem);
-        }
-        .review header {
-          flex-wrap: wrap;
-        }
-        .review #title,
-        .review #meta {
-          order: 1;
-          flex-basis: 100%;
-          border: 0;
-          padding: 0;
-          margin: 0;
+          font-size: 0.88rem;
         }
         .review #title {
-          margin-top: 0.35rem;
+          font-size: 1.25rem;
         }
-        .review main {
-          padding: 1.25rem;
+        .review #meta {
+          font-size: 0.82rem;
         }
-        .study #deck {
-          width: 2rem;
+        .review #commands kbd,
+        #actions kbd {
+          display: none;
         }
-        .study #brand {
-          font-size: 1.8rem;
+        .cover {
+          flex-wrap: wrap;
+          margin-block: 0.5rem 1.25rem;
         }
-        .landing #title {
-          font-size: 1rem;
+        .bookplate {
+          width: 52%;
+          margin: 0 auto;
+        }
+        #actions {
+          gap: 0.5rem;
+        }
+        #actions .act {
+          padding-inline: 0.55rem;
+          font-size: 0.95rem;
         }
       }
       #menu {
@@ -926,7 +964,7 @@
       }
       #menu h2 {
         margin: 0;
-        font: 1.75rem/1.25 var(--book);
+        font: 600 1.5rem/1.25 system-ui;
         letter-spacing: -0.025em;
       }
       #confirmEnd .row {
@@ -962,7 +1000,9 @@
         <path d="M20 0L22 5 20 10 18 5Z" />
       </svg>
       <span id="brand">Learn</span>
-      <span class="title" id="title"></span><span id="meta"></span>
+      <div class="heading">
+        <span class="title" id="title"></span><span id="meta"></span>
+      </div>
       <button
         class="act"
         id="commands"
@@ -1166,6 +1206,12 @@
         </nav>
       </div>
     </main>
+    <div id="actions" hidden>
+      <button type="button" class="act" id="secondary" hidden></button>
+      <button type="button" class="act primary" id="primary" hidden>
+        <span></span><kbd aria-hidden="true">Enter</kbd>
+      </button>
+    </div>
     <dialog id="menu" aria-label="Review commands">
       <div id="palette">
         <div class="search">
@@ -1694,11 +1740,15 @@
       const post = (path, body) => call("POST", path, body),
         get = (path) => call("GET", path);
 
+      const reviewIcon = `<svg width="18" height="18" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6M3 20v-6h6M4 8a9 9 0 0 1 17 2M20 16a9 9 0 0 1-17-2"/></svg>`;
+
       function stop(text) {
         cur = null;
         $("menu").close();
         $("commands").hidden = true;
         $("meta").textContent = "";
+        $("note").textContent = "";
+        window.scrollTo(0, 0);
         $("main").classList.add("solo");
         const next = HOME
           ? '<a href="/">Return to Learn</a>'
@@ -1708,7 +1758,9 @@
         document.querySelector("nav.steps").style.display = "none";
       }
       function fail(e) {
+        $("note").classList.add("error");
         $("note").textContent = e.message || String(e);
+        $("note").scrollIntoView({ block: "nearest" });
       }
 
       async function saveGrade(c) {
@@ -1739,6 +1791,7 @@
         try {
           if (prev) await saveGrade(prev);
           const step = await post(`/sessions/${sid}/next`); // moving on applies that grade
+          $("note").classList.remove("error");
           $("note").textContent = prev
             ? told(await get(`/attempts/${prev.attempt.attempt_id}`))
             : "";
@@ -1769,11 +1822,11 @@
       }
       const told = (fb) =>
         fb.graduated
-          ? `Into your reviews; first review ${fb.next_review.slice(0, 10)}.`
+          ? `First review ${fb.next_review.slice(0, 10)}.`
           : fb.final === "again"
             ? "That one comes back later in this session."
             : fb.next_review
-              ? `Next review ${fb.next_review.slice(0, 10)}.`
+              ? `Previous card due ${fb.next_review.slice(0, 10)}.`
               : "";
 
       // Back steps through the cards already done in this session, read-only: their answers and
@@ -1839,7 +1892,7 @@
         const diagram = s.diagram; // the session API picks it: the card's own, else its item's
         $("title").textContent = s.lesson_bar?.title || "Review";
         const left = s.review_minutes + s.lesson_minutes;
-        $("meta").textContent = [item?.title, left && `about ${left} min left`]
+        $("meta").textContent = [item?.title, left && `About ${left} min left`]
           .filter(Boolean)
           .join(" · ");
         $("main").classList.toggle("solo", !diagram);
@@ -1861,7 +1914,8 @@
           if (document.hidden) cur.interrupted = true;
         }
         canGo();
-        $("answer")?.focus();
+        ($("answer") || $("card")).focus({ preventScroll: true });
+        window.scrollTo(0, 0);
       }
       const locked = () => moving || cur.busy || cur.wait || view !== null;
       function ready() {
@@ -1908,12 +1962,19 @@
               : s.retry
                 ? "Again, from earlier"
                 : s.lesson
-                  ? "Check"
-                  : ""; // a review's header already says Review
-          const kick = [tag, s.book && esc(s.book)].filter(Boolean).join(" · ");
+                  ? "Your turn"
+                  : "";
+          const type = s.options
+            ? "Pick one"
+            : s.type === "exact"
+              ? "Short answer"
+              : "In your own words";
+          const kick = [tag, s.book && esc(s.book), type]
+            .filter(Boolean)
+            .join(" · ");
           h =
-            (kick ? `<p class="kicker">${kick}</p>` : "") +
-            `<div class="prompt">${g(md(s.prompt))}</div>`;
+            (!a ? `<p class="kicker">${reviewIcon} ${kick}</p>` : "") +
+            `<div class="prompt${s.prompt.length > 160 ? " long" : ""}">${g(md(s.prompt))}</div>`;
           if (s.guess && (whyStep ??= s.step_id) === s.step_id) h += WHY_GUESS;
           if (s.options)
             h +=
@@ -1934,7 +1995,7 @@
               `</div>`;
           else if (!a)
             h +=
-              `<textarea id="answer" rows="4" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
+              `<textarea id="answer" rows="${s.type === "exact" ? 1 : 3}" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
               answerControls("submit", "Check answer");
           else
             h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
@@ -1944,11 +2005,13 @@
           else if (a && waiting) h += gradeHtml();
           else if (a)
             h +=
-              `<div class="after"><div class="answer">${md(a.reference)}</div>${a.explanation ? g(md(a.explanation)) : ""}` +
+              `<div class="after"><div class="answer"><span class="label">Reference</span>${md(a.reference)}</div>${a.explanation ? g(md(a.explanation)) : ""}` +
               `${cur.data ? sourceLine(cur.data) : ""}</div>` +
               gradeHtml();
         }
         $("q").innerHTML = h;
+        const result = $("q").querySelector(".result");
+        if (result) $("q").prepend(result);
         wireAnswers(s);
         document.querySelectorAll("#card code").forEach((c) => {
           if (c.textContent.length > 26) c.classList.add("wrap");
@@ -1986,6 +2049,7 @@
           $("probesend").disabled = !pbox.value.trim();
           $("probesend").onclick = () => answerProbe(pbox.value);
           pbox.focus();
+          pbox.closest(".grade").scrollIntoView({ block: "nearest" });
         }
         if ($("mic")) $("mic").onclick = toggleMic;
       }
@@ -2003,7 +2067,7 @@
           return (
             `<div class="grade"><p class="kicker">One quick follow-up first</p>${md(fb.probe.question)}` +
             `<textarea id="probeans" rows="2" aria-label="Your follow-up answer" placeholder="A few words">${esc(cur.probeDraft || "")}</textarea>` +
-            answerControls("probesend", "Answer") +
+            answerControls("probesend", "Answer follow-up") +
             "</div>"
           );
         return verdictHtml(fb, fb.idea_units || []);
@@ -2086,11 +2150,11 @@
           fb.final && !cur.attempt.held && view === null
             ? `<button hidden id="tutor">Ask tutor</button>`
             : "";
+        const icon = `<svg width="22" height="22" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="${correct ? "M7 12l3.5 3.5L17 9" : "M8.5 8.5l7 7m0-7l-7 7"}"/></svg>`;
         return (
-          `<div class="grade"><p><strong class="${correct ? "pass" : ""}">${label}</strong> ${esc(note)}</p>` +
+          `<div class="grade result"><p><strong class="${correct ? "pass" : ""}">${icon}${label}</strong> ${esc(note)}</p>` +
           feedbackDetails(extra, correct ? [] : marks, fb.probe) +
-          `<div class="row">${tutor}` +
-          `<span class="hint">Enter for next card</span></div></div>`
+          `<div>${tutor}</div></div>`
         );
       }
 
@@ -2385,6 +2449,9 @@
               drawQ();
               drawHelp();
               canGo();
+              $("q")
+                .querySelector(".result")
+                ?.scrollIntoView({ block: "nearest" });
             }
             if (fb.probe?.status !== "checking") return;
           }
@@ -2425,6 +2492,7 @@
         canGo();
         const box = $("askq");
         box.focus();
+        $("tutorForm").scrollIntoView({ block: "nearest" });
         box.setSelectionRange(box.value.length, box.value.length);
       }
       function closeTutor() {
@@ -2433,10 +2501,11 @@
         drawHelp();
         canGo();
         $("card").focus({ preventScroll: true });
+        $("q").querySelector(".result")?.scrollIntoView({ block: "nearest" });
       }
       function drawTutor() {
         const form = $("tutorForm");
-        // Enter sends a question while the tutor is open. Hide the Next hint.
+        // While the tutor is open its question owns Enter.
         if ($("tutor")) $("tutor").parentElement.hidden = !!cur.tutor;
         if (!cur.tutor || cur.wait || view !== null) {
           form.innerHTML = "";
@@ -2446,7 +2515,7 @@
         if (form.childElementCount) return;
         form.innerHTML =
           `<textarea id="askq" rows="2" aria-label="Ask the tutor" placeholder="What would you like to ask?">${esc(cur.askDraft || "")}</textarea>` +
-          answerControls("ask", "Send") +
+          answerControls("ask", "Send question") +
           `<button hidden id="closeTutor">Back to card</button>`;
         $("mic").onclick = toggleMic;
         $("closeTutor").onclick = closeTutor;
@@ -2508,7 +2577,7 @@
         if (cur.help.length && !cur.wait && !graded && !cur.attempt)
           h +=
             `<textarea id="askq" rows="2" aria-label="What's still unclear?" placeholder="What's still unclear?">${esc(cur.askDraft || "")}</textarea>` +
-            `<button hidden id="ask">Ask</button>`;
+            `<button class="act" id="ask">Ask</button>`;
         if (
           !cur.wait &&
           (!graded || cur.tutor) &&
@@ -2633,7 +2702,7 @@
       }
 
       // Palette actions and shortcuts share the same buttons and disabled states.
-      // The review keeps these off the card but leaves static lesson navigation intact.
+
       const menu = $("menu"),
         query = $("query"),
         options = $("options");
@@ -2801,6 +2870,50 @@
         !e.altKey &&
         !e.shiftKey &&
         e.key.toLowerCase() === "k";
+      // The action row follows the same controls as Enter and Commands. It stays
+      // outside the card so it can stay in reach while a long answer scrolls.
+      function showActions() {
+        const row = $("actions");
+        if ($("commands").hidden || $("resend") || (!cur && moving)) {
+          row.hidden = true;
+          return;
+        }
+        const primary = $("primary");
+        const secondary = $("secondary");
+        const answering = $("submit") || $("probesend");
+        const target =
+          view !== null
+            ? $("next")
+            : cur?.tutor
+              ? $("ask")
+              : answering || (!cur || ready() ? $("next") : null);
+        const helper =
+          view !== null
+            ? null
+            : cur?.tutor
+              ? $("closeTutor")
+              : $("tutor") || $("dgt");
+        row.hidden = !target && !helper;
+        primary.hidden = !target;
+        secondary.hidden = !helper;
+        if (target) {
+          primary.disabled = target.disabled || !!mic;
+          primary.querySelector("span").textContent =
+            target.id === "next"
+              ? cur
+                ? "Next card"
+                : "Try again"
+              : target.textContent;
+          primary.onclick = () => target.click();
+        }
+        if (helper) {
+          secondary.disabled =
+            helper.disabled || moving || !!mic || !!cur?.busy || !!cur?.wait;
+          secondary.textContent = helper.textContent;
+          secondary.onclick = () => helper.click();
+        }
+      }
+
       function bindCommands() {
         if (/Mac|iPhone|iPad/.test(navigator.platform))
           $("keys").textContent = "⌘K";
@@ -2823,7 +2936,10 @@
           finish();
         };
         // A grade, retry or microphone permission can arrive while searching.
-        new MutationObserver(() => listCommands()).observe($("main"), {
+        new MutationObserver(() => {
+          listCommands();
+          showActions();
+        }).observe($("main"), {
           childList: true,
           subtree: true,
           attributes: true,
@@ -2897,25 +3013,45 @@
       }
 
       function home() {
-        const due = DATA.reviews_due;
+        const {
+          reviews_due: due,
+          review_minutes: minutes,
+          lesson_opens: opens,
+        } = DATA;
         document.body.classList.add("study", "landing");
         document.querySelector("nav.steps").style.display = "none";
         $("title").textContent = new Date().toLocaleDateString("en-US", {
+          weekday: "long",
           month: "long",
           day: "numeric",
-          year: "numeric",
         });
         $("main").classList.add("solo");
         $("card").classList.add("home");
+        const detail =
+          opens === "tomorrow"
+            ? "Your next lesson opens tomorrow."
+            : opens === "now"
+              ? due
+                ? "Your lesson follows."
+                : "Your lesson is ready."
+              : due
+                ? ""
+                : "You're caught up for today.";
         $("card").innerHTML = `
           <div class="cover">
-            <p class="kicker">Today</p>
-            <h1><span>${due || "No"}</span> ${due === 1 ? "review" : "reviews"} due</h1>
-            <button id="start">Start review
-              <svg aria-hidden="true" width="22" height="18" viewBox="0 0 22 18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M1 9H20M13 2L20 9L13 16"/></svg>
-            </button>
-          </div>`;
-        $("card").append($("illustration").content.cloneNode(true));
+            <div>
+              <p class="kicker">${reviewIcon} Today</p>
+              <h1>${due || "No"} ${due === 1 ? "review" : "reviews"} due</h1>
+              <p class="detail">${minutes ? `About ${minutes} min. ` : ""}${detail}</p>
+            </div>
+          </div>
+          <button id="start" class="act primary">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M3 2Q3 0 5 1L15 7Q16 8 15 9L5 15Q3 16 3 14Z"/></svg>
+            Start review
+          </button>`;
+        $("card")
+          .querySelector(".cover")
+          .append($("illustration").content.cloneNode(true));
         $("start").onclick = startReview;
       }
 

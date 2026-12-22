@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -151,12 +152,18 @@ def lesson_page(conn, lesson_id):
 
 @route("GET", "/", table=HOME_ROUTES)
 def home(conn, body):
+    due = session.reviews_due(conn)
+    lesson = session.lesson_bar(conn)
+    # The running-session estimate excludes questions reclaimed on the next start.
+    minutes = math.ceil(due * session.question_seconds(conn) / 60) if due else 0
     return _page(
         {
             "title": "Learn",
             "items": [],
             "steps": [],
-            "reviews_due": session.reviews_due(conn),
+            "reviews_due": due,
+            "review_minutes": minutes,
+            "lesson_opens": lesson["opens"] if lesson else None,
         }
     )
 
