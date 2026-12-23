@@ -304,19 +304,19 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
 
 ## Earlier local notes: claims I found wrong or stale
 
-1. `~/learn-deprecated/docs/research/scheduling-engine-research.md`
+1. The note on scheduling engines
    - **"~20–30% fewer reviews" is unverified.** Anki's FAQ says only "fewer reviews than with Anki's default algorithm". I found no percentage in the fsrs4anki or awesome-fsrs READMEs either.
    - **Its FSRS-7 row is stale.** It says 35 parameters, log loss 0.3437, AUC 0.707. The current README says 34 trainable parameters, 0.3401, 0.7167.
    - **"RWKV-P" has been renamed** RWKV-Instant. Same numbers.
    - **"Order by retrievability" for backlog is contested** (see Disagreements, point 4).
-2. `~/learn-deprecated/docs/research/fsrs-benchmark/README.md`
+2. The FSRS benchmark write-up
    - **The 512 threshold is correct for py-fsrs only.** I confirmed it in source.
    - **"Parameter tuning is structurally unavailable" overstates it.** fsrs-rs, Anki's engine, fits with 64 or more items, and Anki's docs say any number of reviews works. The constraint belongs to py-fsrs, not to FSRS.
-3. `~/learn-deprecated/docs/research/knowledge-modeling-above-cards.md`
+3. The note on modeling knowledge above cards
    - **ALEKS mastery is not "consecutive correct".** It is a score target of 5 with a streak bonus, 3 when fast-tracked, and 5 wrong in a row ends the attempt.
    - **Khan's "Mastered = survived delayed mixed retrieval" adds "delayed".** The help page says only "mixed-skill assessment" after reaching Proficient.
    - **"BKT/DKT inapplicable — there is no population" is overstated.** Elo- or BKT-style updates do run online for one learner. What can't be done is calibrating item parameters from one learner's data.
-4. `~/wiki/research-learning-backlog-survey.md`: none of its claims were load-bearing here, so I did not check them.
+4. The survey of learning research: none of its claims were load-bearing here, so I did not check them.
 
 ## Gaps and uncertainties
 

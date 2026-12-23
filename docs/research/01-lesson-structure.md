@@ -174,7 +174,7 @@ Quotes come from the abstract or full text. Most abstracts came from OpenAlex or
 **Gap**
 
 - I found no controlled study comparing atomic and compound card granularity for adults.
-- A local audit of this deck found bundled cards no worse than clean ones (20.3% vs 22.4% Again+Hard). Ambiguous cues were worse (40.3%). Source: ~/learn-deprecated/docs/research/card-atomicity-audit.md. One learner, so a weak signal.
+- A local audit of this deck found bundled cards no worse than clean ones (20.3% vs 22.4% Again+Hard). Ambiguous cues were worse (40.3%). Source: my own earlier card audit, unpublished. One learner, so a weak signal.
 
 ### 6. Retrieval practice, prequestions, and the order of explanation and question cards
 
@@ -372,21 +372,21 @@ None of these can be excluded. They predict different results only on a delayed 
 
 **Corrections to earlier unverified notes**
 
-- `~/learn-deprecated/docs/research/education-research.md` §1:
+- An earlier note on education research, §1:
   - The ~80% figure is real, but Rosenshine says it "appears to be about 80 percent," based on correlational K-12 data.
   - The note's claim that above 80% "nothing is being learned" is not in the source.
-- Same file, §2: "feedback is the active ingredient" in pretesting is overstated.
+- Same note, §2: "feedback is the active ingredient" in pretesting is overstated.
   - The preregistered meta-analysis excluded feedback conditions and still found g = 0.54 [St. Hilaire 2024].
   - Feedback makes the effect larger [King-Shepard 2025]. The requirement is that the answer is encountered later, by study or by feedback.
   - The g ≈ .66 figure is confirmed.
-- Same file, §3: "10-card cap … independently supported (working-memory limits; interleaving)" is not supported.
+- Same note, §3: "10-card cap … independently supported (working-memory limits; interleaving)" is not supported.
   - Cowan's limit is about items held at the same time, not cards per session.
   - Interleaving loses to blocking for words (g = −0.39) [Brunmair & Richter 2019].
-- Same file: "Karpicke 2025: benefit collapses when retrieval success very low." I did not verify this.
-- `~/wiki/research-learning-backlog-survey.md` §7:
+- Same note: "Karpicke 2025: benefit collapses when retrieval success very low." I did not verify this.
+- An earlier survey of learning research, §7:
   - "retrieval practice meta-analyses … g = 0.50–0.61" fits Yang 2021 (g = 0.499). It is cited to an lscp.net PDF that is a spacing meta-analysis, so the citation does not match the claim.
   - Its maths figures (spacing 0.28, testing 0.18) are confirmed [Murray 2025].
-- `~/wiki/unlearning.md`: not relevant to this topic; not checked.
+- An earlier note on unlearning: not relevant to this topic; not checked.
 
 ## Implications for a single-user card-lesson app
 

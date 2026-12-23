@@ -470,7 +470,7 @@ The list runs to 75 entries because it counts repo sub-pages, both Mettler paper
 
 **Earlier notes I checked**
 
-- `~/learn-deprecated/docs/research/scheduling-engine-research.md` says "no established system does anything fancier" than LLM grades feeding FSRS. That is wrong for response time. ARTS (Insight Learning Technology, patented) and SlimStampen/MemoryLab both schedule on it. It does hold for FSRS, Anki and SuperMemo.
+- The note on scheduling engines says "no established system does anything fancier" than LLM grades feeding FSRS. That is wrong for response time. ARTS (Insight Learning Technology, patented) and SlimStampen/MemoryLab both schedule on it. It does hold for FSRS, Anki and SuperMemo.
 - The same note's rubric says "3 Good = recalled after hesitation". That wording is SM-2's grade 4. Anki defines Good as "took some mental effort". This is minor.
-- `engagement/03-gamification-evidence.md` says points raised speed but not accuracy (Attali & Arieli-Attali 2015). I confirmed this against the abstract.
-- `~/wiki/research-learning-backlog-survey.md` has nothing on this topic.
+- The note on gamification evidence says points raised speed but not accuracy (Attali & Arieli-Attali 2015). I confirmed this against the abstract.
+- The survey of learning research has nothing on this topic.

@@ -294,15 +294,15 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 
 ### Earlier unverified notes: corrections
 
-- **`~/wiki/unlearning.md`** cites "Butterfield & Marsh, 10.3758/MC.36.3.604". Crossref lists the authors as Andrew C. Butler & Henry L. Roediger (2008). **Wrong attribution.**
-- **`~/learn-deprecated/docs/research/education-research.md` and `probe-placement-ux.md`:**
+- **The note on unlearning** cites "Butterfield & Marsh, 10.3758/MC.36.3.604". Crossref lists the authors as Andrew C. Butler & Henry L. Roediger (2008). **Wrong attribution.**
+- **The notes on education research and probe placement:**
   - "pretesting g ≈ .66" from the 2025 meta-analysis is **verified** (King-Shepard 2025: specific g = .66, non-prequestioned g = .01). The preregistered meta-analysis gives g = 0.54 specific and 0.04 general.
   - "corrective feedback is the active ingredient" is **partly right**. Pan & Carpenter 2023 require studying the answers afterwards; Kliegl & Bäuml 2024 found effects when later study supplied the answers.
-- **`education-research.md`:** "benefit collapses when retrieval success is very low" (attributed to Karpicke 2025) holds **only without feedback** (Rowland: g = 0.03 at ≤50% success; g = 0.73 with feedback).
-- **`education-research.md`:** "generation effect smaller than its reputation" is **unsupported**; the meta-analytic d is 0.40.
-- **`education-research.md`:** the "forward testing effect" bonus is **contested** (Boustani & Shanks 2022).
-- **`education-research.md`:** the Rosenshine 80% quote is **verified**, but the evidence behind it is weak.
-- **`~/wiki/research-learning-backlog-survey.md`:** the "g = 0.50–0.61 vs restudy" range is **correct**, but the cited link is the Latimier meta-analysis, which is about spacing retrieval (g = 0.74), not testing vs restudy. **Misattributed link.** Its Murray 2025 numbers are **verified**.
+- **The education research note:** "benefit collapses when retrieval success is very low" (attributed to Karpicke 2025) holds **only without feedback** (Rowland: g = 0.03 at ≤50% success; g = 0.73 with feedback).
+- **The education research note:** "generation effect smaller than its reputation" is **unsupported**; the meta-analytic d is 0.40.
+- **The education research note:** the "forward testing effect" bonus is **contested** (Boustani & Shanks 2022).
+- **The education research note:** the Rosenshine 80% quote is **verified**, but the evidence behind it is weak.
+- **The survey of learning research:** the "g = 0.50–0.61 vs restudy" range is **correct**, but the cited link is the Latimier meta-analysis, which is about spacing retrieval (g = 0.74), not testing vs restudy. **Misattributed link.** Its Murray 2025 numbers are **verified**.
 
 ## Implications for a single-user card-lesson app
 
