@@ -568,7 +568,9 @@ def post_accept_lookup(conn, body, lookup_id):
 
 @route("POST", "/sessions")
 def post_session(conn, body):
-    """{"section": id} starts that book section's break instead of a normal session."""
+    """{"section": id} starts that book section's break instead of a normal session.
+    {"single": true} starts one that serves a single due review, then done: "card_id" if
+    it can be served now, else the next due."""
     replaces, section = body.get("replaces"), body.get("section")
     if replaces is not None and not isinstance(replaces, int):
         raise ValueError("replaces must be a session id")
@@ -576,8 +578,18 @@ def post_session(conn, body):
         not isinstance(section, int) or isinstance(section, bool)
     ):
         raise ValueError("section must be a book section id")
+    single, card_id = body.get("single"), body.get("card_id")
+    if single is not None and not isinstance(single, bool):
+        raise ValueError("single must be true or false")
+    # In SQLite's range: refused here, before `replaces` ends a session.
+    if card_id is not None and (
+        not isinstance(card_id, int)
+        or isinstance(card_id, bool)
+        or not 0 < card_id < 2**63
+    ):
+        raise ValueError("card_id must be a card id")
     return 201, {
-        "session_id": session.start(conn, replaces, section)
+        "session_id": session.start(conn, replaces, section, bool(single), card_id)
     } | session.estimate(conn)
 
 
