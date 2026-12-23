@@ -304,6 +304,29 @@ def test_a_late_answer_never_takes_a_card_another_session_took(
     assert session.next_step(conn, sid) is None
 
 
+@pytest.mark.parametrize("gone", ["ended", "idle"])
+def test_a_late_answer_gets_its_card_back_from_a_session_left_unanswered(
+    conn, fake, clock, gone
+):
+    card, _ = scheduled(conn, "one"), scheduled(conn, "two")
+    sid = session.start(conn, single=True, card_id=card)
+    old = session.next_step(conn, sid)
+    clock[0] += LATE
+    other = reclaim(conn, "session")
+    assert served(conn, other) == card
+    if gone == "ended":
+        session.end(conn, other)
+    else:
+        clock[0] += LATE
+    with pytest.raises(LookupError):
+        session.submit(conn, sid, old["step_id"], "right")
+    assert upcoming(conn)[0] == card
+    step = session.next_step(conn, sid)
+    assert step["card_id"] == card
+    answer(conn, sid, step)
+    assert session.next_step(conn, sid) is None
+
+
 def test_a_late_answer_with_nothing_left_to_review_is_done(conn, fake, clock):
     scheduled(conn, "one")
     sid = session.start(conn, single=True)

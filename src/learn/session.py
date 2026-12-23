@@ -918,6 +918,13 @@ def next_step(conn, sid: int) -> dict | None:
     ).fetchone()
     if _ended(conn, sid):  # replaced or ended: its open card went back for others
         return None
+    if (
+        not served
+        and conn.execute(
+            "SELECT 1 FROM single_sessions WHERE session_id = ?", (sid,)
+        ).fetchone()
+    ):
+        recover(conn)  # its card may be left open in a session that has since stopped
     step_id, held = None, None
     if current:
         att = conn.execute(
