@@ -352,6 +352,87 @@ final class OneCardSessionTests: XCTestCase {
     XCTAssertEqual(m.snap?.draft, "half an answer")
   }
 
+  /// The question expired while the session sat idle: the same session serves again, and
+  /// the typed answer is there to send, whichever card comes or none.
+  func testARefusedAnswerKeepsItsDraft() async {
+    let typed = "a long answer"
+    for (reply, card) in [(question(step: 9, card: 7), 7), (question(step: 9, card: 8), 8), (nothing, nil)]
+      as [(Step, Int?)]
+    {
+      clear()
+      api.calls = []
+      api.nexts = [.success(question(step: 3, card: 7)), .success(reply)]
+      api.submits = [.failure(APIError.status(409, "expired"))]
+      let m = tapped(7)
+      await m.begin()
+      m.setDraft(typed)
+      await m.submit(typed)
+      XCTAssertEqual(api.calls, ["startOne - card 7", "next", "submit", "next"])
+      XCTAssertEqual(m.step?.cardId, card)
+      XCTAssertEqual(m.snap?.drafts[7], typed)
+      XCTAssertEqual(SessionModel.saved()?.drafts[7], typed)
+      XCTAssertNotNil(m.snap?.draftNotice)
+      XCTAssertEqual(m.snap?.draft, card == 7 ? typed : "")
+      if card == 7 {
+        api.submits = [.success(Submitted(attemptId: 8, reference: "R", explanation: "E"))]
+        api.feedbacks[8] = feedback(8)
+        await m.submit(m.snap!.draft)
+        XCTAssertEqual(m.snap?.answer, typed)
+      } else if card == nil {
+        // "Try again" asks for that card, its draft still there.
+        api.nexts = [.success(question(step: 10, card: 7))]
+        await m.one(m.snap?.lastRejectedCard)
+        XCTAssertEqual(starts.last, "startOne 1 card 7")
+        XCTAssertEqual(m.snap?.draft, typed)
+      }
+    }
+  }
+
+  /// The session is gone, found out by the answer or by the `next` after a refusal: a new
+  /// one asks the same card with the draft kept, even when starting it fails once.
+  func testALostSessionStartsOverOnTheSameCard() async {
+    let typed = "a long answer"
+    for (code, offline) in [(404, false), (409, false), (404, true)] {
+      clear()
+      api.calls = []
+      let gone = APIError.status(404, "no such session")
+      api.nexts = [.success(question(step: 3, card: 7))]
+      if code == 409 { api.nexts.append(.failure(gone)) }
+      api.nexts.append(.success(question(step: 9, card: 7)))
+      api.submits = [.failure(APIError.status(code, "x"))]
+      api.unknownSessions = [1]
+      let m = tapped(7)
+      await m.begin()
+      m.setDraft(typed)
+      if offline { api.startOneErrors = [URLError(.notConnectedToInternet)] }
+      await m.submit(typed)
+      if offline {
+        XCTAssertNotNil(m.error)
+        XCTAssertEqual(SessionModel.saved()?.drafts[7], typed)
+        await m.begin()  // "Try again"
+      }
+      XCTAssertEqual(starts.last, "startOne 1 card 7")
+      XCTAssertFalse(m.gone)
+      XCTAssertNil(m.error)
+      XCTAssertEqual(m.step?.stepId, 9)
+      XCTAssertEqual(m.snap?.single, true)
+      XCTAssertEqual(m.snap?.draft, typed)
+    }
+  }
+
+  /// A server that loses every session doesn't start over forever.
+  func testStartingOverHappensOnce() async {
+    let gone = APIError.status(404, "no such session")
+    api.nexts = [.success(question(step: 3, card: 7)), .failure(gone)]
+    api.submits = [.failure(gone)]
+    api.unknownSessions = [1]
+    let m = tapped(7)
+    await m.begin()
+    await m.submit("a long answer")
+    XCTAssertEqual(starts.count, 2)
+    XCTAssertTrue(m.gone)
+  }
+
   /// A tap while the open session is still fetching its first card: that card wins.
   func testATapWhileASessionOpens() async {
     api.nexts = [.success(question(step: 3, card: 5))]

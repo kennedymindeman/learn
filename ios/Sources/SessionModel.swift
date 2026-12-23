@@ -69,8 +69,11 @@ struct Snapshot: Codable, Equatable {
   var single: Bool?
   var served: Bool?
 
-  /// A card is on screen, with whatever he typed or was told about it.
-  var onCard: Bool { step != nil && step?.done != true || !ungraded.isEmpty }
+  /// A card is on screen, with whatever he typed or was told about it, or the answer the
+  /// server just refused is waiting for its card to come back.
+  var onCard: Bool {
+    (step.map { $0.done != true } ?? (lastRejectedCard != nil)) || !ungraded.isEmpty
+  }
 
   var draftNotice: String? {
     guard submitted == nil, ungraded.isEmpty else { return nil }
@@ -175,6 +178,7 @@ final class SessionModel: ObservableObject {
   /// He ended the session, or the server lost it: the screen is about to close.
   var closing: Bool { ending || gone }
   private var ending = false
+  private var startingOver = false
 
   init(
     client: any SessionAPI, recorder: AudioRecorder = Recorder(), section: BookBreak? = nil,
@@ -256,32 +260,35 @@ final class SessionModel: ObservableObject {
       // Still waiting for a card, either at the start or after a rejected answer.
       await run { try await self.advance() }
     } else {
-      await run {
-        let old = UserDefaults.standard.object(forKey: "session.last") as? Int
-        let sid: Int
-        do {
-          sid = try await self.start(replacing: old)
-        } catch APIError.status(404, _) where old != nil {
-          // The session to end is gone (a reset database): nothing to reclaim.
-          sid = try await self.start(replacing: nil)
-        }
-        UserDefaults.standard.set(sid, forKey: "session.last")
-        self.snap = Snapshot(
-          sessionId: sid, book: self.section?.label, guessesOnly: self.section?.guessesOnly,
-          bookId: self.section?.bookId)
-        if self.one != nil {
-          self.snap?.single = true
-          self.snap?.drafts = self.last?.drafts ?? [:]
-          self.snap?.spoken = self.last?.spoken
-          self.snap?.rejectedCards = self.last?.rejectedCards
-          self.one = nil
-          self.last = nil
-        }
-        self.save()  // before the first card: a failure or relaunch keeps the break
-        try await self.advance()
-      }
+      await run { try await self.startNew() }
     }
     await loadUngraded()
+  }
+
+  private func startNew() async throws {
+    let old = UserDefaults.standard.object(forKey: "session.last") as? Int
+    let sid: Int
+    do {
+      sid = try await start(replacing: old)
+    } catch APIError.status(404, _) where old != nil {
+      // The session to end is gone (a reset database): nothing to reclaim.
+      sid = try await start(replacing: nil)
+    }
+    UserDefaults.standard.set(sid, forKey: "session.last")
+    snap = Snapshot(
+      sessionId: sid, book: section?.label, guessesOnly: section?.guessesOnly,
+      bookId: section?.bookId)
+    if one != nil {
+      snap?.single = true
+      snap?.drafts = last?.drafts ?? [:]
+      snap?.spoken = last?.spoken
+      snap?.rejectedCards = last?.rejectedCards
+      snap?.lastRejectedCard = last?.lastRejectedCard
+      one = nil
+      last = nil
+    }
+    save()  // before the first card: a failure or relaunch keeps the break
+    try await advance()
   }
 
   /// Earlier failed attempts. The current card already handles its own failure. A session of
@@ -416,10 +423,22 @@ final class SessionModel: ObservableObject {
 
   /// A session call answered 404. When the server no longer has the session (a reset
   /// database), drop it and go back to Today rather than retry forever; a break is offered
-  /// there again. Any other 404, say for a card, is an error to show.
-  private func lost(_ sid: Int, _ error: Error) async throws {
+  /// there again. Any other 404, say for a card, is an error to show. A session of one card
+  /// with an unsent `answer`, or one refused just before, starts over on that card.
+  private func lost(_ sid: Int, _ error: Error, answer: String? = nil) async throws {
     guard try await !client.sessionExists(sid) else { throw error }
     polling = nil
+    if snap?.single == true, !startingOver {
+      if let answer { update { $0.rejectAnswer(answer) } }
+      if snap?.step == nil, let card = snap?.lastRejectedCard {
+        startingOver = true
+        defer { startingOver = false }
+        one = One(card: card)
+        last = snap  // stays saved until the new session starts
+        snap = nil
+        return try await startNew()
+      }
+    }
     snap = nil
     save()
     gone = true
@@ -508,7 +527,7 @@ final class SessionModel: ObservableObject {
         self.update { $0.rejectAnswer(answer) }
         try await self.advance()
       } catch APIError.status(404, let text) {
-        try await self.lost(s.sessionId, APIError.status(404, text))
+        try await self.lost(s.sessionId, APIError.status(404, text), answer: answer)
       }
     }
   }

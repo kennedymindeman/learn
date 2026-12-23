@@ -1381,17 +1381,19 @@ private struct DoneView: View {
   var checking: Bool { model.checking }
   var card: FollowUpCard { FollowUpCard(leftover: leftover, followUp: followUp) }
   var single: Bool { snap?.single == true }
+  /// The card whose answer was refused as the question expired, when it didn't come back.
+  var refused: Int? { snap?.lastRejectedCard }
+  var asked: Bool { snap?.served == true && refused == nil }
 
   var title: String {
-    if single { return snap?.served == true ? "Done" : "Nothing due right now" }
+    if single { return asked ? "Done" : "Nothing due right now" }
     return snap?.guessesOnly == true
       ? "Guesses saved" : snap?.book != nil ? "Break done" : "That's all for now"
   }
 
   var message: String {
     if single {
-      return snap?.served == true
-        ? "That was your one card." : "There's no card to ask at the moment."
+      return asked ? "That was your one card." : "There's no card to ask at the moment."
     }
     return snap?.guessesOnly == true
       ? "Read on. Once you finish the section, its break shows your guesses beside the answers."
@@ -1431,8 +1433,8 @@ private struct DoneView: View {
       }
       Spacer()
       BottomButton(title: "Back to Today", id: "backToToday", action: close)
-      if single, snap?.served == true {
-        Button("One more") { Task { await model.one(nil) } }
+      if single, asked || refused != nil {
+        Button(asked ? "One more" : "Try again") { Task { await model.one(refused) } }
           .buttonStyle(QuietButtonStyle(color: .sage))
           .disabled(model.busy)
           .accessibilityIdentifier("oneMore")
