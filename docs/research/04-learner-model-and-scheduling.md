@@ -23,12 +23,12 @@ Evidence strength labels: **strong** means a large dataset or several independen
 
 **FSRS: current version and status**
 
-| Claim | Source | Type | Data | Metric / effect | Strength |
-|---|---|---|---|---|---|
-| FSRS-6 is a difficulty–stability–retrievability model with 21 parameters. The forgetting curve is `R(t,S) = (1 + factor·t/S)^(−w20)` with `factor = 0.9^(−1/w20) − 1`. "S" means the interval at which R = 90%. | [FSRS algorithm wiki](https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm) | Official doc | n/a | n/a | strong (definition) |
-| py-fsrs 6.3.2 (2026-08-09) implements FSRS-6. Defaults: desired retention 0.9, learning steps 1 min and 10 min, fuzzing on. | [py-fsrs README](https://github.com/open-spaced-repetition/py-fsrs); [PyPI](https://pypi.org/project/fsrs/) | Official doc + source | n/a | n/a | strong |
-| FSRS-7 is "finished" (Expertium, 2026-06-24) and is on fsrs-rs `main`: "Empty parameters currently select FSRS-6 even though DEFAULT_PARAMETERS uses FSRS-7" (PR #455, merged 2026-09-18). The latest tagged release is still v6.6.2 (2026-08-28). Anki 26.09 ships fsrs-rs 6.6.2. | [fsrs-rs #428](https://github.com/open-spaced-repetition/fsrs-rs/issues/428); [PR #455](https://github.com/open-spaced-repetition/fsrs-rs/pull/455); [Anki 26.09 notes](https://github.com/ankitects/anki/releases/tag/26.09) | Repo / changelog | n/a | n/a | strong (status as of the date checked) |
-| FSRS-7 "has been designed to work with fractional interval lengths. It is the only version that can give realistic predictions of probability of recall for same-day reviews." Its forgetting curve has 8 optimizable parameters, 34 trainable in total. | [srs-benchmark README](https://github.com/open-spaced-repetition/srs-benchmark) | Benchmark doc | n/a | n/a | moderate (authors' description) |
+| Claim                                                                                                                                                                                                                                                                              | Source                                                                                                                                                                                                                        | Type                  | Data | Metric / effect | Strength                               |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- | ---- | --------------- | -------------------------------------- |
+| FSRS-6 is a difficulty–stability–retrievability model with 21 parameters. The forgetting curve is `R(t,S) = (1 + factor·t/S)^(−w20)` with `factor = 0.9^(−1/w20) − 1`. "S" means the interval at which R = 90%.                                                                    | [FSRS algorithm wiki](https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm)                                                                                                                              | Official doc          | n/a  | n/a             | strong (definition)                    |
+| py-fsrs 6.3.2 (2026-08-09) implements FSRS-6. Defaults: desired retention 0.9, learning steps 1 min and 10 min, fuzzing on.                                                                                                                                                        | [py-fsrs README](https://github.com/open-spaced-repetition/py-fsrs); [PyPI](https://pypi.org/project/fsrs/)                                                                                                                   | Official doc + source | n/a  | n/a             | strong                                 |
+| FSRS-7 is "finished" (Expertium, 2026-06-24) and is on fsrs-rs `main`: "Empty parameters currently select FSRS-6 even though DEFAULT_PARAMETERS uses FSRS-7" (PR #455, merged 2026-09-18). The latest tagged release is still v6.6.2 (2026-08-28). Anki 26.09 ships fsrs-rs 6.6.2. | [fsrs-rs #428](https://github.com/open-spaced-repetition/fsrs-rs/issues/428); [PR #455](https://github.com/open-spaced-repetition/fsrs-rs/pull/455); [Anki 26.09 notes](https://github.com/ankitects/anki/releases/tag/26.09) | Repo / changelog      | n/a  | n/a             | strong (status as of the date checked) |
+| FSRS-7 "has been designed to work with fractional interval lengths. It is the only version that can give realistic predictions of probability of recall for same-day reviews." Its forgetting curve has 8 optimizable parameters, 34 trainable in total.                           | [srs-benchmark README](https://github.com/open-spaced-repetition/srs-benchmark)                                                                                                                                               | Benchmark doc         | n/a  | n/a             | moderate (authors' description)        |
 
 **The open benchmark (srs-benchmark)**
 
@@ -39,34 +39,35 @@ Evidence strength labels: **strong** means a large dataset or several independen
 
 Without same-day reviews (unweighted mean ± 99% CI, current README):
 
-| Model | Params | Log loss | RMSE(bins) | AUC |
-|---|---|---|---|---|
-| RWKV-Instant | 2,762,884 | 0.2773 | 0.0250 | 0.8329 |
-| GRU (Reptile, pretrained on 100 users) | 503 | 0.3328 | 0.0549 | 0.7324 |
-| LSTM | 8,869 | 0.3332 | 0.0538 | 0.7329 |
-| FSRS-7 recency | 34 | 0.3370 | 0.0593 | 0.7220 |
-| **MOVING-AVG** (baseline) | 0 | **0.3369** | 0.0592 | 0.7001 |
-| FSRS-7 | 34 | 0.3401 | 0.0634 | 0.7167 |
-| SBD | 7 | 0.3410 | 0.0602 | 0.7152 |
-| FSRS-6 | 21 | 0.3460 | 0.0653 | 0.7034 |
-| FSRS-7 deck (per-deck params) | 34 | 0.3489 | 0.0719 | 0.7104 |
-| FSRS-7 default params | 0 | 0.3620 | 0.0910 | 0.7029 |
-| DASH | 9 | 0.3682 | 0.0838 | 0.6311 |
-| AVG (baseline) | 0 | 0.3945 | 0.1034 | 0.4997 |
-| ACT-R | 5 | 0.4033 | 0.1074 | 0.5225 |
-| HLR (Duolingo) | 3 | 0.4694 | 0.1275 | 0.6369 |
-| Ebisu v2 | 0 | 0.4989 | 0.1627 | 0.6051 |
+| Model                                  | Params    | Log loss   | RMSE(bins) | AUC    |
+| -------------------------------------- | --------- | ---------- | ---------- | ------ |
+| RWKV-Instant                           | 2,762,884 | 0.2773     | 0.0250     | 0.8329 |
+| GRU (Reptile, pretrained on 100 users) | 503       | 0.3328     | 0.0549     | 0.7324 |
+| LSTM                                   | 8,869     | 0.3332     | 0.0538     | 0.7329 |
+| FSRS-7 recency                         | 34        | 0.3370     | 0.0593     | 0.7220 |
+| **MOVING-AVG** (baseline)              | 0         | **0.3369** | 0.0592     | 0.7001 |
+| FSRS-7                                 | 34        | 0.3401     | 0.0634     | 0.7167 |
+| SBD                                    | 7         | 0.3410     | 0.0602     | 0.7152 |
+| FSRS-6                                 | 21        | 0.3460     | 0.0653     | 0.7034 |
+| FSRS-7 deck (per-deck params)          | 34        | 0.3489     | 0.0719     | 0.7104 |
+| FSRS-7 default params                  | 0         | 0.3620     | 0.0910     | 0.7029 |
+| DASH                                   | 9         | 0.3682     | 0.0838     | 0.6311 |
+| AVG (baseline)                         | 0         | 0.3945     | 0.1034     | 0.4997 |
+| ACT-R                                  | 5         | 0.4033     | 0.1074     | 0.5225 |
+| HLR (Duolingo)                         | 3         | 0.4694     | 0.1275     | 0.6369 |
+| Ebisu v2                               | 0         | 0.4989     | 0.1627     | 0.6051 |
 
 SM-2 no longer appears in the current tables. The README as of [commit 2e1a76a (2025-05-29)](https://github.com/open-spaced-repetition/srs-benchmark/blob/2e1a76a5d66d5e245a68d0140b9c80a0965016e2/README.md) had these unweighted rows:
 
-| Model | Log loss | AUC |
-|---|---|---|
-| SM-2 | 0.722 | 0.6026 |
-| Anki-SM-2 | 0.616 | 0.6133 |
-| FSRS-6 | 0.3455 | 0.7069 |
-| FSRS-6 default params | 0.3714 | 0.7006 |
+| Model                 | Log loss | AUC    |
+| --------------------- | -------- | ------ |
+| SM-2                  | 0.722    | 0.6026 |
+| Anki-SM-2             | 0.616    | 0.6133 |
+| FSRS-6                | 0.3455   | 0.7069 |
+| FSRS-6 default params | 0.3714   | 0.7006 |
 
 What the benchmark supports:
+
 - **FSRS beats SM-2, HLR, ACT-R and Ebisu by a wide margin on Anki data.** Strength: moderate-strong. The data is large, but the FSRS team runs the benchmark.
 - **Neural models predict better.** RWKV-Instant has about 18% lower log loss than FSRS-7. But RWKV-Instant "may output unintuitive predictions, for example, it may never predict 100% or predict that the probability of recall will increase over time." That makes it unusable for computing intervals. Strength: moderate.
 - **Per-user fitting helps, and per-deck splitting hurts.** On average, fitting FSRS-7 to the user lowers log loss by 0.022 (6%); FSRS-6 by 0.020 (5.6%; 0.3664 − 0.3460, better for 80.3% of users). Giving each deck its own FSRS-7 parameters is worse than one global set (0.3489 vs 0.3401). Per-preset parameters give no gain. Strength: moderate.
@@ -74,12 +75,12 @@ What the benchmark supports:
 
 **SuperMemo**
 
-- **SM-2 (1990):** "I(1):=1… I(2):=6… I(n):=I(n-1)*EF". "EF':=EF+(0.1-(5-q)*(0.08+(5-q)*0.02))", with EF starting at 2.5 and a floor of 1.3. "If the quality response was lower than 3 then start repetitions for the item from the beginning". ([SM-2](https://super-memory.com/english/ol/sm2.htm)). Official doc; strong as a definition.
+- **SM-2 (1990):** "I(1):=1… I(2):=6… I(n):=I(n-1)_EF". "EF':=EF+(0.1-(5-q)_(0.08+(5-q)*0.02))", with EF starting at 2.5 and a floor of 1.3. "If the quality response was lower than 3 then start repetitions for the item from the beginning". ([SM-2](https://super-memory.com/english/ol/sm2.htm)). Official doc; strong as a definition.
 - **The two-component model of memory:** [Woźniak et al. 1995](https://doi.org/10.55782/ane-1995-1090), a short theoretical/empirical paper.
 - **SM-20:** described only as "the latest version"; it uses machine learning and targets about 90% recall. No public benchmark. ([SuperMemo method](https://www.supermemo.com/en/supermemo-method)).
 - **FSRS vs SuperMemo, run by the FSRS team:**
   - [fsrs-vs-sm15](https://github.com/open-spaced-repetition/fsrs-vs-sm15): 16 users, 257k repetitions. Log loss 0.3812 (FSRS) vs 0.4325 (SM-15).
-  - [fsrs-vs-sm17](https://github.com/open-spaced-repetition/fsrs-vs-sm17): 19 users, 688k repetitions. Universal Metric 0.0287 (FSRS-6) vs 0.0435 (SM17). FSRS-6 *default* scored 0.0820, worse than AVG at 0.0598.
+  - [fsrs-vs-sm17](https://github.com/open-spaced-repetition/fsrs-vs-sm17): 19 users, 688k repetitions. Universal Metric 0.0287 (FSRS-6) vs 0.0435 (SM17). FSRS-6 _default_ scored 0.0820, worse than AVG at 0.0598.
   - Strength: weak to moderate. Few users, run by FSRS authors, and SM-18/20 could not be exported.
 
 **Duolingo HLR, DASH and ACT-R**
@@ -99,33 +100,33 @@ What the benchmark supports:
 
 ### 2. How many reviews before personal fitting helps, and good defaults
 
-| Claim | Source | Type | Strength |
-|---|---|---|---|
-| py-fsrs: `if num_reviews < mini_batch_size: return list(DEFAULT_PARAMETERS)`, with `mini_batch_size = 512`, and "only non-same-day reviews count". Computing optimal retention raises an error below 512 ReviewLogs. | [optimizer.py](https://github.com/open-spaced-repetition/py-fsrs/blob/main/fsrs/optimizer.py) | Source code | strong |
-| fsrs-rs (Anki's engine): fewer than 8 training items returns defaults. FSRS-6 then pretrains only the initial stabilities. Fewer than 64 items returns only that pretraining. Full training starts at 64 or more. FSRS-7 trains from the defaults with no pretraining. | [training.rs](https://github.com/open-spaced-repetition/fsrs-rs/blob/main/src/training.rs) (lines ~679–718) | Source code | strong |
-| Anki compares in-sample log loss and keeps the current parameters "if current_log_loss <= optimized_log_loss". | [params.rs](https://github.com/ankitects/anki/blob/main/rslib/src/scheduler/fsrs/params.rs) | Source code | strong |
-| "In Anki 24.06.3 (and newer versions), the optimizer can be used with any number of reviews." The manual's health check flags "Low number of reviews (less than a few hundred)". It also says to optimize "once every month". Some UI strings still mention "1000+ reviews" and "at least 400 reviews", but I found no code path that uses the 400 string. | [FSRS FAQ](https://docs.ankiweb.net/faqs/frequently-asked-questions-about-fsrs); [deck options](https://docs.ankiweb.net/deck-options.html); [deck-config.ftl](https://github.com/ankitects/anki/blob/main/ftl/core/deck-config.ftl) | Official doc | moderate (the docs disagree with each other) |
-| Expertium: "RMSE is strongly correlated with the number of reviews, logloss is strongly correlated with retention." No review count is published at which fitting reliably beats defaults. | [Anki forum, 2024-12-18](https://forums.ankiweb.net/t/how-many-reviews-for-accurate-optimization/53320) | Named practitioner | weak |
-| Default desired retention is 0.9. "Above 90% the workload increases very quickly, and above 97% the workload can be overwhelming." | [deck options](https://docs.ankiweb.net/deck-options.html) | Official doc | moderate |
-| The official Python bindings to fsrs-rs, `fsrs-rs-python` 0.9.3 (2026-08-31), exist. I did not confirm that the 64-item threshold applies through the bindings. | [fsrs-rs-python](https://github.com/open-spaced-repetition/fsrs-rs-python) | Repo | moderate |
+| Claim                                                                                                                                                                                                                                                                                                                                                      | Source                                                                                                                                                                                                                               | Type               | Strength                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | -------------------------------------------- |
+| py-fsrs: `if num_reviews < mini_batch_size: return list(DEFAULT_PARAMETERS)`, with `mini_batch_size = 512`, and "only non-same-day reviews count". Computing optimal retention raises an error below 512 ReviewLogs.                                                                                                                                       | [optimizer.py](https://github.com/open-spaced-repetition/py-fsrs/blob/main/fsrs/optimizer.py)                                                                                                                                        | Source code        | strong                                       |
+| fsrs-rs (Anki's engine): fewer than 8 training items returns defaults. FSRS-6 then pretrains only the initial stabilities. Fewer than 64 items returns only that pretraining. Full training starts at 64 or more. FSRS-7 trains from the defaults with no pretraining.                                                                                     | [training.rs](https://github.com/open-spaced-repetition/fsrs-rs/blob/main/src/training.rs) (lines ~679–718)                                                                                                                          | Source code        | strong                                       |
+| Anki compares in-sample log loss and keeps the current parameters "if current_log_loss <= optimized_log_loss".                                                                                                                                                                                                                                             | [params.rs](https://github.com/ankitects/anki/blob/main/rslib/src/scheduler/fsrs/params.rs)                                                                                                                                          | Source code        | strong                                       |
+| "In Anki 24.06.3 (and newer versions), the optimizer can be used with any number of reviews." The manual's health check flags "Low number of reviews (less than a few hundred)". It also says to optimize "once every month". Some UI strings still mention "1000+ reviews" and "at least 400 reviews", but I found no code path that uses the 400 string. | [FSRS FAQ](https://docs.ankiweb.net/faqs/frequently-asked-questions-about-fsrs); [deck options](https://docs.ankiweb.net/deck-options.html); [deck-config.ftl](https://github.com/ankitects/anki/blob/main/ftl/core/deck-config.ftl) | Official doc       | moderate (the docs disagree with each other) |
+| Expertium: "RMSE is strongly correlated with the number of reviews, logloss is strongly correlated with retention." No review count is published at which fitting reliably beats defaults.                                                                                                                                                                 | [Anki forum, 2024-12-18](https://forums.ankiweb.net/t/how-many-reviews-for-accurate-optimization/53320)                                                                                                                              | Named practitioner | weak                                         |
+| Default desired retention is 0.9. "Above 90% the workload increases very quickly, and above 97% the workload can be overwhelming."                                                                                                                                                                                                                         | [deck options](https://docs.ankiweb.net/deck-options.html)                                                                                                                                                                           | Official doc       | moderate                                     |
+| The official Python bindings to fsrs-rs, `fsrs-rs-python` 0.9.3 (2026-08-31), exist. I did not confirm that the 64-item threshold applies through the bindings.                                                                                                                                                                                            | [fsrs-rs-python](https://github.com/open-spaced-repetition/fsrs-rs-python)                                                                                                                                                           | Repo               | moderate                                     |
 
 Verdict: nobody has published a dose-response curve for one user. The 8, 64 and 512 thresholds are engineering choices, not research findings.
 
 ### 3. Knowledge tracing
 
-| Claim | Source | Type / data | Metric | Strength |
-|---|---|---|---|---|
-| BKT is a two-state hidden Markov model per skill. | [Corbett & Anderson 1995](https://doi.org/10.1007/BF01099821) | Original paper | n/a | strong (definition) |
-| The usual BKT mastery threshold is P(known) ≥ 0.95. | Secondary only (Cognitive Tutor / DataShop documentation) | n/a | n/a | weak (original not verified) |
-| PFA is a logistic model that counts prior successes and failures per skill. | [Pavlik, Cen & Koedinger 2009](https://doi.org/10.3233/978-1-60750-028-5-531) | Paper | n/a | moderate |
-| "Logistic regression - with the right set of features - leads on datasets of moderate size"; "Deep Knowledge Tracing leads on datasets of large size"; "Markov process methods, like Bayesian Knowledge Tracing, lag behind." | [Gervet et al. 2020, JEDM](https://jedm.educationaldatamining.org/index.php/JEDM/article/view/451) | Multi-dataset benchmark | AUC | moderate-strong |
-| BKT extended for recency, context, skill similarity and ability is "indistinguishable from that of DKT." | [Khajah, Lindsey & Mozer 2016](https://arxiv.org/abs/1604.02416) | Benchmark | AUC | moderate |
-| "the improvement of many DLKT approaches is minimal compared to the very first DLKT model"; leakage "generally leads to performance inflation." In its table AKT wins most datasets, e.g. ASSIST2009 AUC 0.7853 vs DKT 0.7541. | [pyKT, Liu et al. 2022](https://arxiv.org/abs/2206.11460); [AKT](https://doi.org/10.1145/3394486.3403282) | Benchmark, 7 datasets, 10 models | AUC | strong |
-| simpleKT, a Rasch-style model with plain attention, ranks in the top 3. Record: 57 wins, 3 ties, 16 losses against 12 baselines (the paper body says 55/3/18). | [Liu et al., ICLR 2023](https://arxiv.org/abs/2302.06881) | Benchmark | AUC | moderate |
-| On LSTM and SAKT models at "a large education technology platform in the US" (the authors are Khan Academy staff): "a student would need to complete at least 10 to 20 responses before a model prediction should be used" (10–50 in the paper's discussion). | [Yamkovenko et al., EDM 2025](https://educationaldatamining.org/EDM2025/proceedings/2025.EDM.industry-papers.46/index.html) | Industry evaluation | Early accuracy | moderate |
-| Elo "provides comparable performance to more complex models"; it is "very similar performance as the IRT approach, which is computationally much more demanding". | [Pelánek 2016](https://doi.org/10.1016/j.compedu.2016.03.017) ([preprint](https://www.fi.muni.cz/~xpelanek/publications/CAE-elo.pdf)) | Review + simulation | n/a | moderate |
-| Duolingo's Birdbrain is "a flavor of logistic regression inspired by item response theory"; its update rule "turns out to be a generalization of the Elo rating system". V2 is a recurrent network that compresses a learner's history into 40 numbers. | [Bicknell, Brust & Settles 2023](https://spectrum.ieee.org/duolingo); [Duolingo blog 2020](https://blog.duolingo.com/learning-how-to-help-you-learn-introducing-birdbrain/) | Practitioner (first-party) | No effect sizes given | weak-moderate |
-| LLMs vs specialized models: "KT models outperform LLMs with respect to accuracy and F1" and are "orders of magnitude" cheaper and faster. In contrast, NTKT (an LLM doing next-token prediction) claims better cold-start generalization. | [Bhattacharyya et al. 2026](https://arxiv.org/abs/2603.02830); [Norris et al. 2025](https://arxiv.org/abs/2511.02599) | Preprints | Qualitative in abstracts | contested |
+| Claim                                                                                                                                                                                                                                                         | Source                                                                                                                                                                      | Type / data                      | Metric                   | Strength                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------ | ---------------------------- |
+| BKT is a two-state hidden Markov model per skill.                                                                                                                                                                                                             | [Corbett & Anderson 1995](https://doi.org/10.1007/BF01099821)                                                                                                               | Original paper                   | n/a                      | strong (definition)          |
+| The usual BKT mastery threshold is P(known) ≥ 0.95.                                                                                                                                                                                                           | Secondary only (Cognitive Tutor / DataShop documentation)                                                                                                                   | n/a                              | n/a                      | weak (original not verified) |
+| PFA is a logistic model that counts prior successes and failures per skill.                                                                                                                                                                                   | [Pavlik, Cen & Koedinger 2009](https://doi.org/10.3233/978-1-60750-028-5-531)                                                                                               | Paper                            | n/a                      | moderate                     |
+| "Logistic regression - with the right set of features - leads on datasets of moderate size"; "Deep Knowledge Tracing leads on datasets of large size"; "Markov process methods, like Bayesian Knowledge Tracing, lag behind."                                 | [Gervet et al. 2020, JEDM](https://jedm.educationaldatamining.org/index.php/JEDM/article/view/451)                                                                          | Multi-dataset benchmark          | AUC                      | moderate-strong              |
+| BKT extended for recency, context, skill similarity and ability is "indistinguishable from that of DKT."                                                                                                                                                      | [Khajah, Lindsey & Mozer 2016](https://arxiv.org/abs/1604.02416)                                                                                                            | Benchmark                        | AUC                      | moderate                     |
+| "the improvement of many DLKT approaches is minimal compared to the very first DLKT model"; leakage "generally leads to performance inflation." In its table AKT wins most datasets, e.g. ASSIST2009 AUC 0.7853 vs DKT 0.7541.                                | [pyKT, Liu et al. 2022](https://arxiv.org/abs/2206.11460); [AKT](https://doi.org/10.1145/3394486.3403282)                                                                   | Benchmark, 7 datasets, 10 models | AUC                      | strong                       |
+| simpleKT, a Rasch-style model with plain attention, ranks in the top 3. Record: 57 wins, 3 ties, 16 losses against 12 baselines (the paper body says 55/3/18).                                                                                                | [Liu et al., ICLR 2023](https://arxiv.org/abs/2302.06881)                                                                                                                   | Benchmark                        | AUC                      | moderate                     |
+| On LSTM and SAKT models at "a large education technology platform in the US" (the authors are Khan Academy staff): "a student would need to complete at least 10 to 20 responses before a model prediction should be used" (10–50 in the paper's discussion). | [Yamkovenko et al., EDM 2025](https://educationaldatamining.org/EDM2025/proceedings/2025.EDM.industry-papers.46/index.html)                                                 | Industry evaluation              | Early accuracy           | moderate                     |
+| Elo "provides comparable performance to more complex models"; it is "very similar performance as the IRT approach, which is computationally much more demanding".                                                                                             | [Pelánek 2016](https://doi.org/10.1016/j.compedu.2016.03.017) ([preprint](https://www.fi.muni.cz/~xpelanek/publications/CAE-elo.pdf))                                       | Review + simulation              | n/a                      | moderate                     |
+| Duolingo's Birdbrain is "a flavor of logistic regression inspired by item response theory"; its update rule "turns out to be a generalization of the Elo rating system". V2 is a recurrent network that compresses a learner's history into 40 numbers.       | [Bicknell, Brust & Settles 2023](https://spectrum.ieee.org/duolingo); [Duolingo blog 2020](https://blog.duolingo.com/learning-how-to-help-you-learn-introducing-birdbrain/) | Practitioner (first-party)       | No effect sizes given    | weak-moderate                |
+| LLMs vs specialized models: "KT models outperform LLMs with respect to accuracy and F1" and are "orders of magnitude" cheaper and faster. In contrast, NTKT (an LLM doing next-token prediction) claims better cold-start generalization.                     | [Bhattacharyya et al. 2026](https://arxiv.org/abs/2603.02830); [Norris et al. 2025](https://arxiv.org/abs/2511.02599)                                                       | Preprints                        | Qualitative in abstracts | contested                    |
 
 Practical for one learner: models that update online with few parameters, such as Elo-style, per-skill moving averages and N-correct-in-a-row rules. The prerequisite is that card-level memory is already handled by FSRS. Models that need a population (BKT parameter fitting, DKT, SAKT, AKT) don't apply to one learner, apart from transferring pretrained priors.
 
@@ -151,16 +152,16 @@ Practical for one learner: models that update online with few parameters, such a
 
 ### 5. Mastery criteria
 
-| Criterion | Source | Data | Finding | Strength |
-|---|---|---|---|---|
-| 3 correct, then 3 spaced relearning sessions | [Rawson & Dunlosky 2011](https://doi.org/10.1037/a0023956) | 3 experiments, 533 students, >100k responses; tested 1–4 months later | Initial criterion and relearning effects are "subadditive". "Relearning had pronounced effects on long-term retention with a relatively minimal cost". Prescription: "initial criterion of 3 correct recalls and then to relearn them 3 times at widely spaced intervals." | strong |
-| Don't drop items after the first correct answer | [Karpicke & Roediger 2008](https://doi.org/10.1126/science.1152408) | Lab, vocabulary | "Repeated studying after learning had no effect on delayed recall, but repeated testing produced a large positive effect" | strong |
-| A higher criterion strengthens several parts of memory | [Vaughn & Rawson 2011](https://doi.org/10.1177/0956797611417724) | Lab, criterion levels 1–5 | Associative, target and cue memory all improve | moderate |
-| 3 vs 5 correct in a row | [Kelly et al., EDM 2015](https://www.educationaldatamining.org/EDM2015/proceedings/poster630-631.pdf) | ASSISTments data plus a small RCT (about 37 students) | 3 in a row: "80% … go on to answer the fourth and fifth correctly". Predicting transfer: "higher thresholds… more accurate". | weak |
-| Moving-average criterion | [Pelánek & Řihák 2017](https://doi.org/10.1145/3079628.3079667); [2018](https://doi.org/10.1080/13614568.2018.1476596) | Simulated and real data | "choice of data sources… and setting of thresholds are more important" than the model; an exponential moving average is "suitable" | moderate |
-| Khan levels | [Khan Academy help](https://support.khanacademy.org/hc/en-us/articles/5548760867853--How-do-Khan-Academy-s-Mastery-levels-work) | Product doc | Proficient = 100% on an exercise. Mastered = "already at the Proficient and correctly answered… on a mixed-skill assessment". Missing a question demotes the skill one level. | weak-moderate (practice) |
-| Anki "mature" | [Anki stats](https://docs.ankiweb.net/stats.html) | Product doc | Interval ≥ 21 days. Only the first review each day counts toward true retention. | practice |
-| Spacing ratio | [Cepeda et al. 2008](https://doi.org/10.1111/j.1467-9280.2008.02209.x); [Cepeda et al. 2006](https://doi.org/10.1037/0033-2909.132.3.354) | More than 1,350 learners; meta-analysis of 839 assessments | The best gap is "about 20 to 40% of a 1-week test delay to about 5 to 10% of a 1-year test delay" | strong |
+| Criterion                                              | Source                                                                                                                                    | Data                                                                  | Finding                                                                                                                                                                                                                                                                    | Strength                 |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| 3 correct, then 3 spaced relearning sessions           | [Rawson & Dunlosky 2011](https://doi.org/10.1037/a0023956)                                                                                | 3 experiments, 533 students, >100k responses; tested 1–4 months later | Initial criterion and relearning effects are "subadditive". "Relearning had pronounced effects on long-term retention with a relatively minimal cost". Prescription: "initial criterion of 3 correct recalls and then to relearn them 3 times at widely spaced intervals." | strong                   |
+| Don't drop items after the first correct answer        | [Karpicke & Roediger 2008](https://doi.org/10.1126/science.1152408)                                                                       | Lab, vocabulary                                                       | "Repeated studying after learning had no effect on delayed recall, but repeated testing produced a large positive effect"                                                                                                                                                  | strong                   |
+| A higher criterion strengthens several parts of memory | [Vaughn & Rawson 2011](https://doi.org/10.1177/0956797611417724)                                                                          | Lab, criterion levels 1–5                                             | Associative, target and cue memory all improve                                                                                                                                                                                                                             | moderate                 |
+| 3 vs 5 correct in a row                                | [Kelly et al., EDM 2015](https://www.educationaldatamining.org/EDM2015/proceedings/poster630-631.pdf)                                     | ASSISTments data plus a small RCT (about 37 students)                 | 3 in a row: "80% … go on to answer the fourth and fifth correctly". Predicting transfer: "higher thresholds… more accurate".                                                                                                                                               | weak                     |
+| Moving-average criterion                               | [Pelánek & Řihák 2017](https://doi.org/10.1145/3079628.3079667); [2018](https://doi.org/10.1080/13614568.2018.1476596)                    | Simulated and real data                                               | "choice of data sources… and setting of thresholds are more important" than the model; an exponential moving average is "suitable"                                                                                                                                         | moderate                 |
+| Khan levels                                            | [Khan Academy help](https://support.khanacademy.org/hc/en-us/articles/5548760867853--How-do-Khan-Academy-s-Mastery-levels-work)           | Product doc                                                           | Proficient = 100% on an exercise. Mastered = "already at the Proficient and correctly answered… on a mixed-skill assessment". Missing a question demotes the skill one level.                                                                                              | weak-moderate (practice) |
+| Anki "mature"                                          | [Anki stats](https://docs.ankiweb.net/stats.html)                                                                                         | Product doc                                                           | Interval ≥ 21 days. Only the first review each day counts toward true retention.                                                                                                                                                                                           | practice                 |
+| Spacing ratio                                          | [Cepeda et al. 2008](https://doi.org/10.1111/j.1467-9280.2008.02209.x); [Cepeda et al. 2006](https://doi.org/10.1037/0033-2909.132.3.354) | More than 1,350 learners; meta-analysis of 839 assessments            | The best gap is "about 20 to 40% of a 1-week test delay to about 5 to 10% of a 1-year test delay"                                                                                                                                                                          | strong                   |
 
 ### 6. New material vs review load, and leeches
 
@@ -216,9 +217,10 @@ Each point is tied to the findings above. These are options, not a design.
 All accessed 2026-10-17. "Metadata only" means I checked the title and venue but did not read the text.
 
 **Benchmarks, code and official documentation**
-- open-spaced-repetition, *srs-benchmark* README (current) — https://github.com/open-spaced-repetition/srs-benchmark
-- *srs-benchmark* README at 2e1a76a (2025-05-29) — https://github.com/open-spaced-repetition/srs-benchmark/blob/2e1a76a5d66d5e245a68d0140b9c80a0965016e2/README.md
-- *anki-revlogs-10k* dataset — https://huggingface.co/datasets/open-spaced-repetition/anki-revlogs-10k (metadata only)
+
+- open-spaced-repetition, _srs-benchmark_ README (current) — https://github.com/open-spaced-repetition/srs-benchmark
+- _srs-benchmark_ README at 2e1a76a (2025-05-29) — https://github.com/open-spaced-repetition/srs-benchmark/blob/2e1a76a5d66d5e245a68d0140b9c80a0965016e2/README.md
+- _anki-revlogs-10k_ dataset — https://huggingface.co/datasets/open-spaced-repetition/anki-revlogs-10k (metadata only)
 - FSRS algorithm wiki — https://github.com/open-spaced-repetition/awesome-fsrs/wiki/The-Algorithm
 - py-fsrs README and `optimizer.py` — https://github.com/open-spaced-repetition/py-fsrs ; PyPI — https://pypi.org/project/fsrs/
 - fsrs-rs `training.rs` — https://github.com/open-spaced-repetition/fsrs-rs/blob/main/src/training.rs ; releases — https://github.com/open-spaced-repetition/fsrs-rs/releases ; issue #428 — https://github.com/open-spaced-repetition/fsrs-rs/issues/428 ; PR #455 — https://github.com/open-spaced-repetition/fsrs-rs/pull/455
@@ -232,6 +234,7 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
 - fsrs4anki issue #585 — https://github.com/open-spaced-repetition/fsrs4anki/issues/585
 
 **Practitioners and vendors**
+
 - Expertium et al., Anki forum "How many reviews for accurate optimization?" — https://forums.ankiweb.net/t/how-many-reviews-for-accurate-optimization/53320
 - Anki forum sort-order thread — https://forums.ankiweb.net/t/ordering-request-reverse-relative-overdueness/50051
 - Woźniak, SM-2 description (1990) — https://super-memory.com/english/ol/sm2.htm ; SuperMemo method page — https://www.supermemo.com/en/supermemo-method
@@ -242,6 +245,7 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
 - Khan Academy, mastery levels — https://support.khanacademy.org/hc/en-us/articles/5548760867853--How-do-Khan-Academy-s-Mastery-levels-work
 
 **Papers: memory models and schedulers**
+
 - Woźniak, Gorzelańczyk & Murakowski (1995) — https://doi.org/10.55782/ane-1995-1090
 - Ye, Su & Cao (2022), KDD — https://doi.org/10.1145/3534678.3539081 (metadata and repo) ; SSP-MMC repo — https://github.com/maimemo/SSP-MMC
 - Su et al. (2023), TKDE — https://doi.org/10.1109/TKDE.2023.3251721 (metadata only)
@@ -255,6 +259,7 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
 - Choffin et al., DAS3H (2019) — https://arxiv.org/abs/1905.06873
 
 **Papers: knowledge tracing**
+
 - Corbett & Anderson (1995) — https://doi.org/10.1007/BF01099821 (metadata only)
 - Pavlik, Cen & Koedinger (2009), PFA — https://doi.org/10.3233/978-1-60750-028-5-531
 - Gervet, Koedinger, Schneider & Mitchell (2020) — https://jedm.educationaldatamining.org/index.php/JEDM/article/view/451
@@ -268,12 +273,14 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
 - Pelánek (2016), Elo — https://doi.org/10.1016/j.compedu.2016.03.017
 
 **Papers: knowledge spaces and mastery**
+
 - Cosyn, Uzun, Doble & Matayoshi (2021) — https://doi.org/10.1016/j.jmp.2021.102512
 - Matayoshi, Uzun & Cosyn (2020), L@S — https://doi.org/10.1145/3386527.3405927 (metadata only)
 - Kelly, Wang, Thompson & Heffernan (2015) — https://www.educationaldatamining.org/EDM2015/proceedings/poster630-631.pdf
 - Pelánek & Řihák (2017) — https://doi.org/10.1145/3079628.3079667 ; (2018) — https://doi.org/10.1080/13614568.2018.1476596
 
 **Papers: learning science**
+
 - Rawson & Dunlosky (2011) — https://doi.org/10.1037/a0023956
 - Vaughn & Rawson (2011) — https://doi.org/10.1177/0956797611417724
 - Karpicke & Roediger (2008) — https://doi.org/10.1126/science.1152408
@@ -283,17 +290,17 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
 
 ## Verdict, with confidence per claim
 
-| Claim | Severity | Confidence |
-|---|---|---|
-| FSRS-6 is the right shipped scheduler for this app | high | high |
-| Per-user fitting gives about a 6% average log-loss gain over defaults (measured on large histories) | medium | medium. The gain for one user with a few hundred reviews is unknown. |
-| py-fsrs needs 512 cross-day reviews to fit; fsrs-rs needs 64 | high | high (read in source) |
-| FSRS-6 is poor at same-day predictions | medium | medium-high |
-| Use simple concept-level rules rather than population knowledge-tracing models | medium | medium-high |
-| "Learned" = repeated, spaced retrieval with demotion on failure | high | high for the principle, low for any exact threshold |
-| FIRe-style credit propagation | low | low |
-| Edit handling (keep for cosmetic, reset for substantive) | medium | low-medium (practice only, no research) |
-| Backlog sort order | low | low (contested) |
+| Claim                                                                                               | Severity | Confidence                                                           |
+| --------------------------------------------------------------------------------------------------- | -------- | -------------------------------------------------------------------- |
+| FSRS-6 is the right shipped scheduler for this app                                                  | high     | high                                                                 |
+| Per-user fitting gives about a 6% average log-loss gain over defaults (measured on large histories) | medium   | medium. The gain for one user with a few hundred reviews is unknown. |
+| py-fsrs needs 512 cross-day reviews to fit; fsrs-rs needs 64                                        | high     | high (read in source)                                                |
+| FSRS-6 is poor at same-day predictions                                                              | medium   | medium-high                                                          |
+| Use simple concept-level rules rather than population knowledge-tracing models                      | medium   | medium-high                                                          |
+| "Learned" = repeated, spaced retrieval with demotion on failure                                     | high     | high for the principle, low for any exact threshold                  |
+| FIRe-style credit propagation                                                                       | low      | low                                                                  |
+| Edit handling (keep for cosmetic, reset for substantive)                                            | medium   | low-medium (practice only, no research)                              |
+| Backlog sort order                                                                                  | low      | low (contested)                                                      |
 
 ## Earlier local notes: claims I found wrong or stale
 
@@ -324,4 +331,3 @@ All accessed 2026-10-17. "Metadata only" means I checked the title and venue but
   - any study of rewording effects on SRS memory state;
   - a randomized trial of FSRS vs SM-2 on learning outcomes.
 - **Not independent.** Every benchmark number for FSRS comes from the FSRS team's own benchmark.
-

@@ -3,12 +3,14 @@
 Research synthesis for a single-user spaced-repetition app with LLM-generated lessons. It establishes what the literature says; it does not design the app. Compiled 2026-10-17.
 
 **Evidence-strength key**
+
 - **strong:** multiple meta-analyses or preregistered RCTs agree.
 - **moderate:** one meta-analysis, or several consistent experiments.
 - **weak:** a few studies, correlational evidence, or unreplicated work.
 - **contested:** credible sources disagree.
 
 **Provenance key**
+
 - Every source is a named-author peer-reviewed paper unless tagged otherwise: `[preprint]`, `[practitioner guide]`, `[secondary]`.
 - Population tags: **lab-adult** (mostly undergraduates, lab materials), **class-K12**, **class-college**, **mixed**.
 
@@ -30,6 +32,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 ### 1. Testing effect: magnitude, moderators, boundary conditions
 
 **Rowland 2014, Psychological Bulletin. Meta-analysis, mostly lab-adult.** [doi:10.1037/a0037559](https://doi.org/10.1037/a0037559)
+
 - Scope: "One hundred and fifty-nine effect sizes drawing from data reported in 61 studies". Overall "g = 0.50, CI [0.42, 0.58]" versus restudy.
 - Retrieval success × feedback, quoted: "initial test performance less than or equal to 50% did not produce a reliable testing effect (g = 0.03 ...), whereas reliable testing advantages were found following 51%–75% initial retrieval success (g = 0.29 ...) and greater than 75% initial retrieval success (g = 0.56 ...). Studies with feedback, regardless of retrieval success, yielded the numerically largest testing effects (g = 0.73, CI [0.61, 0.86])."
 - Retention interval: at least 1 day, g = 0.69; under 1 day, g = 0.41.
@@ -38,6 +41,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 - Strength: **strong** for the direction; the size is inflated by publication bias.
 
 **Adesope, Trevisan & Sundararajan 2017, Review of Educational Research. Meta-analysis, mixed.** [doi:10.3102/0034654316689306](https://doi.org/10.3102/0034654316689306); full text read from a [gwern.net copy](https://gwern.net/doc/psychology/spaced-repetition/2017-adesope.pdf).
+
 - Scope: "118 articles yielding 272 independent effect sizes involving 15,427" participants. Fixed-effect g = 0.61; random-effects "g = 0.70".
 - Against restudy, g = 0.51; against filler or no activity, g = 0.93. The authors call g = 0.51 "arguably the most accurate".
 - Format: "multiple-choice and short-answer ... (g = 0.70 and g = 0.48, respectively)"; mixed format g = 0.80.
@@ -47,6 +51,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 - Strength: **strong** that testing beats restudy. Its moderator findings are **contested**.
 
 **Yang, Luo, Vadillo, Yu & Shanks 2021, Psychological Bulletin. Meta-analysis, class-K12 and class-college.** [doi:10.1037/bul0000309](https://doi.org/10.1037/bul0000309)
+
 - Scope: "48,478 students' data, extracted from 222 independent studies ... (g = 0.499)."
 - Comparison condition: vs restudying g = 0.330; vs "other elaborative strategies (g = 0.095)".
 - Feedback: "Offering corrective feedback following class quizzes (g = 0.537) significantly increases learning gains over not providing feedback (g = 0.374)."
@@ -61,11 +66,13 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 - Strength: **strong** for classroom quizzing with feedback.
 
 **Other meta-analyses and reviews**
+
 - **Schwieren, Barenberg & Dutke 2017.** Psychology classes, d = 0.56. [doi:10.1177/1475725717695149](https://doi.org/10.1177/1475725717695149)
 - **Agarwal, Nunes & Blunt.** Classroom review: 50 experiments, n = 5,374; "57% revealed medium or large benefits"; "only 6% of experiments were conducted in non-WEIRD countries." `[preprint]` [doi:10.31234/osf.io/xe9kv](https://doi.org/10.31234/osf.io/xe9kv)
 - **Moreira et al. 2019.** Classroom studies comparing retrieval with alternatives other than restudy were "less conclusive, and a subset of them found no advantage for tests." [doi:10.3389/feduc.2019.00005](https://doi.org/10.3389/feduc.2019.00005)
 
 **Boundary: mathematics and complex material**
+
 - **Murray, Horner & Göbel 2025, EPR. Meta-analysis on mathematics, mixed.** Testing vs restudy "g = 0.18. However, the 95% confidence interval crossed zero"; only 7 studies. [doi:10.1007/s10648-025-10035-1](https://doi.org/10.1007/s10648-025-10035-1). **Weak or absent** testing effect in mathematics.
 - **Bego et al. 2024.** Spaced retrieval practice across 9 introductory STEM courses: "Significant positive effects ... in only two courses"; the pooled effect was not significant once calculus was excluded. The authors flag that students may not look at feedback. [doi:10.1186/s40594-024-00468-5](https://doi.org/10.1186/s40594-024-00468-5)
 - **van Gog & Sweller 2015 vs Karpicke & Aue 2015: contested.**
@@ -74,6 +81,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 - **Yeo & Fazio 2019.** For a novel math procedure: "on an immediate test, repeated studying was more optimal than repeated testing". At 1 week, testing was equal to studying with non-identical problems and better with identical problems. [doi:10.1037/edu0000268](https://doi.org/10.1037/edu0000268)
 
 **Karpicke 2025, encyclopedia review chapter.** [PDF](https://learninglab.psych.purdue.edu/downloads/2025/2025_Karpicke_Retrieval_Based_Learning_Review.pdf), [doi:10.1016/B978-0-443-15754-7.00074-2](https://doi.org/10.1016/B978-0-443-15754-7.00074-2)
+
 - "Retrieval tends to enhance learning the most when learners can successfully retrieve knowledge with relatively less retrieval support."
 - "massed retrieval immediately after study produces very little learning relative to spaced retrieval".
 - "retrieval practice effects become more robust as initial retrieval success increases, especially when initial retrieval is greater than 75%."
@@ -83,9 +91,11 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 ### 2. Interpolated testing within a lesson, and pretesting
 
 **Interpolated tests**
+
 - **Szpunar, Khan & Schacter 2013, PNAS.** Tests between segments of an online lecture "reduce mind wandering", increase note-taking, improve learning and reduce final-test anxiety. Lab-adult, statistics video. [doi:10.1073/pnas.1221764110](https://doi.org/10.1073/pnas.1221764110)
 
 **Forward testing effect (test-potentiated new learning)**
+
 - **Chan, Meissner & Davis 2018.** Meta-analysis: "testing reliably potentiates the future learning of new materials". [doi:10.1037/bul0000166](https://doi.org/10.1037/bul0000166)
 - **Boustani & Shanks 2022 reanalysis (contested).** [doi:10.1525/collabra.31996](https://doi.org/10.1525/collabra.31996)
   - Chan's pooled g = 0.44 fell to "g = 0.02, CI [−0.14, 0.18]" after 3PSM bias correction, and to "g = −0.02" with PET.
@@ -95,6 +105,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 - **Yang, Potts & Shanks 2018 review.** Interim tests can "borrow" encoding time from new material when tested and new content appear together. Separating them removes the cost. [doi:10.1038/s41539-018-0024-y](https://doi.org/10.1038/s41539-018-0024-y)
 
 **Pretesting and prequestions**
+
 - **Kornell, Hays & Bjork 2009.** "Unsuccessful retrieval attempts enhanced learning", using fictional trivia and weak associates, with the answer shown immediately after. [doi:10.1037/a0015729](https://doi.org/10.1037/a0015729)
 - **Richland, Kornell & Kao 2009.** A pretesting effect for an essay passage, "even though only items that were not successfully retrieved on the pretest were analyzed." Lab-adult. [doi:10.1037/a0016496](https://doi.org/10.1037/a0016496)
 - **Hays, Kornell & Bjork 2013.** "failed tests followed by immediate feedback produced greater retention ... Failed tests followed by delayed feedback ... did not". [doi:10.1037/a0028468](https://doi.org/10.1037/a0028468)
@@ -135,12 +146,14 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 ### 4. Feedback: type, timing, and whether it must be seen
 
 **Necessity**
+
 - **Pashler, Cepeda, Wixted & Rohrer 2005.** N = 258. "Supplying the correct answer after an incorrect response ... increased final retention by 494%. ... feedback after correct responses made little difference ... regardless of whether the subject was confident". [doi:10.1037/0278-7393.31.1.3](https://doi.org/10.1037/0278-7393.31.1.3)
 - **Butler, Karpicke & Roediger 2008 (partial counterpoint).** "feedback also doubled the retention of correct low-confidence responses" in multiple choice. [doi:10.1037/0278-7393.34.4.918](https://doi.org/10.1037/0278-7393.34.4.918)
 - **Butler & Roediger 2008.** "both immediate and delayed feedback increased the proportion of correct responses and reduced the proportion of intrusions" of multiple-choice lures. [doi:10.3758/MC.36.3.604](https://doi.org/10.3758/MC.36.3.604)
 - Rowland 2014 and Yang 2021 above: feedback is a large moderator. Adesope 2017 found none: **contested**, majority favoring feedback.
 
 **Type**
+
 - **Van der Kleij, Feskens & Eggen 2015. Computer-based feedback meta-analysis, 40 studies.** "elaborated feedback (EF; e.g., providing an explanation) produced larger effect sizes (0.49) than feedback regarding the correctness of the answer (KR; 0.05) or providing the correct answer (KCR; 0.32). EF was particularly more effective ... for higher order learning outcomes." [doi:10.3102/0034654314564881](https://doi.org/10.3102/0034654314564881)
 - **Butler, Godbole & Marsh 2013.** "correct answer feedback and explanation feedback led to equivalent performance on the repeated questions, but explanation feedback produced superior performance on the new inference questions." [doi:10.1037/a0031026](https://doi.org/10.1037/a0031026)
 - **Wisniewski, Zierer & Hattie 2020.** 435 studies; d = 0.48; "substantially influenced by the information content conveyed." [doi:10.3389/fpsyg.2019.03087](https://doi.org/10.3389/fpsyg.2019.03087)
@@ -148,6 +161,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 - **Shute 2008 (narrative guideline review).** Feedback should be "nonevaluative, supportive, timely, and specific." [doi:10.3102/0034654307313795](https://doi.org/10.3102/0034654307313795)
 
 **Timing (contested)**
+
 - **Kulik & Kulik 1988.** Meta-analysis of 53 studies: "Applied studies using actual classroom quizzes ... have usually found immediate feedback to be more effective than delayed. Experimental studies ... have usually produced the opposite result." [doi:10.2307/1170349](https://doi.org/10.2307/1170349)
 - **Butler et al. 2007.** Delayed feedback was better, attributed to "the spaced presentation of information."
 - **Metcalfe, Kornell & Finn 2009.** For college students, delayed equalled immediate "when the lag to test was controlled"; for grade-6 children, delayed was better either way. [doi:10.3758/MC.37.8.1077](https://doi.org/10.3758/MC.37.8.1077)
@@ -181,33 +195,39 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 ### 6. Desirable difficulties, generation, elaborative interrogation, self-explanation, hypercorrection
 
 **Desirable difficulties and learner perception**
+
 - **Kirk-Johnson, Galla & Fraundorf 2019.** "participants who perceived a strategy as more effortful rated it as less effective ... and, in turn, were less likely to choose it"; the effortful choice gave "better long-term retention". [doi:10.1016/j.cogpsych.2019.101237](https://doi.org/10.1016/j.cogpsych.2019.101237)
 - **de Bruin et al. 2023, S2D2 framework.** Learners resist desirable difficulties because of high perceived effort and low perceived learning. [doi:10.1007/s10648-023-09766-w](https://doi.org/10.1007/s10648-023-09766-w)
 
 **Generation effect**
+
 - **Bertsch et al. 2007.** 86 studies: "The size of the generation effect ... was .40". [doi:10.3758/BF03193441](https://doi.org/10.3758/BF03193441)
 - **McCurdy et al. 2020.** 310 experiments: "generation constraint significantly moderates the magnitude". [doi:10.3758/s13423-020-01762-3](https://doi.org/10.3758/s13423-020-01762-3)
 - Strength: **moderate to strong**.
 
 **Elaborative interrogation and self-explanation (Dunlosky et al. 2013)**
+
 - Both rated "moderate utility". Elaborative interrogation benefits "may be limited for learners with low levels of domain knowledge" and are diluted when prompts are infrequent.
 - Self-explanation effects span "memory, comprehension, and transfer".
 - Practice testing and distributed practice were rated "high utility".
 - **Bisra et al. 2018.** 69 effect sizes; self-explanation prompts "g = .55". [doi:10.1007/s10648-018-9434-x](https://doi.org/10.1007/s10648-018-9434-x). **Moderate** (time is often not equated).
 
 **Retrieval vs elaboration (contested)**
+
 - Karpicke & Blunt 2011: retrieval beat concept mapping, including on inference questions. [doi:10.1126/science.1199327](https://doi.org/10.1126/science.1199327)
 - Yang 2021: testing vs other elaborative strategies, g = 0.095.
 - Gonçalves, Muniz & Jaeger 2025: reported as g = 0.14 overall, about 0.50 with feedback, with elaboration winning without feedback. **Unverified** (search snippet only). [doi:10.1007/s10648-025-10076-6](https://doi.org/10.1007/s10648-025-10076-6)
 - McDaniel 2023 review: elaboration "prior to, but not concurrent with, retrieval practice provides a boost". [doi:10.1007/s10648-023-09784-8](https://doi.org/10.1007/s10648-023-09784-8)
 
 **Hypercorrection**
+
 - **Butterfield & Metcalfe 2001.** "highly confident errors were the most likely to be corrected in a subsequent retest." [doi:10.1037/0278-7393.27.6.1491](https://doi.org/10.1037/0278-7393.27.6.1491)
 - **Butler, Fazio & Marsh 2011.** "high-confidence errors were more likely than low-confidence errors to be reproduced on the delayed test" (1 week). [doi:10.3758/s13423-011-0173-y](https://doi.org/10.3758/s13423-011-0173-y)
 - **Metcalfe 2017 review.** "errorful learning followed by corrective feedback is beneficial". [doi:10.1146/annurev-psych-010416-044022](https://doi.org/10.1146/annurev-psych-010416-044022)
 - Strength: **moderate**. I found no 2022–2026 preregistered replication.
 
 **Age**
+
 - **Brod 2021.** All six generative strategies reviewed "have proven effective for university students"; evidence for younger learners is mixed. [doi:10.1007/s10648-020-09571-9](https://doi.org/10.1007/s10648-020-09571-9)
 
 ### 7. Transfer: which questions produce it
@@ -273,6 +293,7 @@ Research synthesis for a single-user spaced-repetition app with LLM-generated le
 10. **Population gap.** Most evidence comes from undergraduates in the lab or K-12 and college classrooms. Self-directed adult learners are barely studied; Yang's continuing-education estimate is not significant (k = 6).
 
 ### Earlier unverified notes: corrections
+
 - **`~/wiki/unlearning.md`** cites "Butterfield & Marsh, 10.3758/MC.36.3.604". Crossref lists the authors as Andrew C. Butler & Henry L. Roediger (2008). **Wrong attribution.**
 - **`~/learn-deprecated/docs/research/education-research.md` and `probe-placement-ux.md`:**
   - "pretesting g ≈ .66" from the 2025 meta-analysis is **verified** (King-Shepard 2025: specific g = .66, non-prequestioned g = .01). The preregistered meta-analysis gives g = 0.54 specific and 0.04 general.
@@ -345,6 +366,7 @@ Each item is tied to the evidence above; none is a design decision.
 ## References
 
 **Testing effect: meta-analyses and reviews**
+
 1. Rowland (2014). [doi:10.1037/a0037559](https://doi.org/10.1037/a0037559)
 2. Adesope, Trevisan & Sundararajan (2017). [doi:10.3102/0034654316689306](https://doi.org/10.3102/0034654316689306)
 3. Yang, Luo, Vadillo, Yu & Shanks (2021). [doi:10.1037/bul0000309](https://doi.org/10.1037/bul0000309)
