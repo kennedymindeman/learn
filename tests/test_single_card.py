@@ -241,6 +241,102 @@ def test_an_unanswered_card_is_released(conn, fake, clock, monkeypatch, how):
         session.submit(conn, sid, step["step_id"], "right")
 
 
+LATE = session.STALE_AFTER + timedelta(minutes=1)
+
+
+def reclaim(conn, how):
+    """Take back what idle sessions left open, as another session's start or a server's
+    start does. Returns the other session, if any."""
+    if how == "session":
+        return session.start(conn)
+    api.make_server(port=0).server_close()
+
+
+@pytest.mark.parametrize("how", ["session", "server"])
+@pytest.mark.parametrize("requested", [False, True])
+def test_a_late_answer_gets_its_card_again_and_only_one(
+    conn, fake, clock, how, requested
+):
+    card, second = scheduled(conn, "one"), scheduled(conn, "two")
+    if requested:
+        card, second = second, card
+    sid = session.start(conn, single=True, card_id=card if requested else None)
+    old = session.next_step(conn, sid)
+    assert old["card_id"] == card
+    clock[0] += LATE
+    urgent = scheduled(conn, "due since, and first in order")
+    with conn:  # last reviewed longest ago
+        conn.execute(
+            "UPDATE cards SET fsrs_card = json_set(fsrs_card, '$.last_review', ?)"
+            " WHERE id = ?",
+            ((NOW - timedelta(days=900)).isoformat(), urgent),
+        )
+    assert upcoming(conn)[0] == urgent
+    reclaim(conn, how)
+    with pytest.raises(LookupError):
+        session.submit(conn, sid, old["step_id"], "right")
+    step = session.next_step(conn, sid)
+    assert step["card_id"] == card and step["step_id"] != old["step_id"]
+    assert session.next_step(conn, sid)["step_id"] == step["step_id"]
+    answer(conn, sid, step)
+    assert session.next_step(conn, sid) is None
+    assert session.next_step(conn, sid) is None
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_a_late_answer_never_takes_a_card_another_session_took(
+    conn, fake, clock, answered
+):
+    card, second = scheduled(conn, "one"), scheduled(conn, "two")
+    sid = session.start(conn, single=True, card_id=card)
+    old = session.next_step(conn, sid)
+    clock[0] += LATE
+    other = reclaim(conn, "session")
+    taken = session.next_step(conn, other)
+    assert taken["card_id"] == card
+    if answered:
+        answer(conn, other, taken)
+    with pytest.raises(LookupError):
+        session.submit(conn, sid, old["step_id"], "right")
+    step = session.next_step(conn, sid)
+    assert step["card_id"] == second
+    answer(conn, sid, step)
+    assert session.next_step(conn, sid) is None
+
+
+def test_a_late_answer_with_nothing_left_to_review_is_done(conn, fake, clock):
+    scheduled(conn, "one")
+    sid = session.start(conn, single=True)
+    session.next_step(conn, sid)
+    clock[0] += LATE
+    other = reclaim(conn, "session")
+    session.next_step(conn, other)
+    assert session.next_step(conn, sid) is None
+
+
+@pytest.mark.parametrize("how", ["session", "server"])
+def test_an_answered_session_left_idle_is_done(conn, fake, clock, how):
+    for prompt in ("one", "two"):
+        scheduled(conn, prompt)
+    sid = session.start(conn, single=True)
+    answer(conn, sid, session.next_step(conn, sid))
+    clock[0] += LATE
+    reclaim(conn, how)
+    assert session.next_step(conn, sid) is None
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_an_ended_or_replaced_session_stays_done(conn, fake, clock, replaced):
+    scheduled(conn, "one")
+    sid = session.start(conn, single=True)
+    session.next_step(conn, sid)
+    clock[0] += LATE
+    if not replaced:
+        session.end(conn, sid)
+    session.start(conn, replaces=sid if replaced else None)
+    assert session.next_step(conn, sid) is None
+
+
 def test_single_over_http(call, conn):
     card = scheduled(conn, "one")
     old = call("POST", "/sessions", {})[1]["session_id"]

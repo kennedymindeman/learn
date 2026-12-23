@@ -765,7 +765,8 @@ def _pick_single(conn, sid, card_id) -> int | None:
     """Part of the caller's transaction. A single session's one review: `card_id` if it
     can be served now, else the next due one, within the daily cap. Once that is answered
     the session is over, and ends, so a later session can take the retry of a miss at once.
-    A card taken back unanswered doesn't count as served."""
+    A card taken back unanswered doesn't count as served: the session, unless it was ended,
+    serves it again if it can."""
     if _serial(conn, sid):
         conn.execute(
             "UPDATE sessions SET ended_at = ? WHERE id = ?",
@@ -775,7 +776,13 @@ def _pick_single(conn, sid, card_id) -> int | None:
     due = [c["id"] for c in _due(conn)]
     if not due or _reviews_served_today(conn) >= DAILY_REVIEW_CAP:
         return None
-    return _add_review(conn, sid, card_id if card_id in due else due[0])
+    if card_id not in due:
+        card_id = due[0]
+        conn.execute(
+            "UPDATE single_sessions SET card_id = ? WHERE session_id = ?",
+            (card_id, sid),
+        )
+    return _add_review(conn, sid, card_id)
 
 
 def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:

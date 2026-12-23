@@ -273,8 +273,8 @@ CREATE TABLE IF NOT EXISTS book_sessions (  -- a section's break, run as its own
 );
 CREATE TABLE IF NOT EXISTS single_sessions (  -- a session of one review, then done
     session_id INTEGER PRIMARY KEY REFERENCES sessions (id),
-    card_id INTEGER                         -- the card asked for, NULL for any; it may be
-                                            -- gone, and the next due review is served
+    card_id INTEGER                         -- the card to serve if it can be: the one asked
+                                            -- for (NULL for any), then the one served
 );
 CREATE TABLE IF NOT EXISTS lookups (        -- a word he looked up while reading a book
     id INTEGER PRIMARY KEY,
