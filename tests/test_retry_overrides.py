@@ -79,9 +79,10 @@ def test_override_after_a_passed_retry_queues_no_other(conn, fake):
         )
 
 
-def test_a_retry_passed_while_the_miss_read_good_still_graduates(conn, fake):
-    """The open retry is answered after the override, so it logs nothing then. Setting the
-    miss back must let it count, not leave the card with no schedule and no retry."""
+@pytest.mark.parametrize("passes", [False, True])
+def test_an_open_retry_answered_after_the_miss_was_set_to_good(conn, fake, passes):
+    """The retry was on screen at the override, so its answer changes nothing then.
+    Setting the miss back makes it count: a graduation, or one more retry."""
     lessons.create(conn, "t")
     sid = session.start(conn)
     step = first_question(conn, sid)
@@ -92,13 +93,19 @@ def test_a_retry_passed_while_the_miss_read_good_still_graduates(conn, fake):
         "retry"
     ):
         if step["kind"] == "question":
-            session.submit(
-                conn, sid, step["step_id"], right(store.get_card(conn, step["card_id"]))
-            )
+            card = store.get_card(conn, step["card_id"])
+            session.submit(conn, sid, step["step_id"], right(card))
             session.drain()
     session.set_grade(conn, aid, "good")
-    session.submit(conn, sid, step["step_id"], right(store.get_card(conn, cid)))
+    good_due = store.get_card(conn, cid)["due"]
+    answer = right(store.get_card(conn, cid)) if passes else "wrong"
+    session.submit(conn, sid, step["step_id"], answer)
     session.drain()
+    graduate_old(conn, "Another")  # due, so a new retry isn't served at once
     session.next_step(conn, sid)
+    assert store.get_card(conn, cid)["due"] == good_due and live_retries(conn, cid) == 0
     session.set_grade(conn, aid, "again")
+    assert bool(store.get_card(conn, cid)["fsrs_card"]) == passes
+    assert live_retries(conn, cid) == (not passes)
+    session.set_grade(conn, aid, "good")
     assert store.get_card(conn, cid)["fsrs_card"] and live_retries(conn, cid) == 0

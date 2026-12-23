@@ -1666,7 +1666,7 @@ def _apply(conn, aid):
         )
     if not passed and not guess and retry_id:
         _reapply_last_retry(conn, att)
-    elif not passed and not guess:
+    elif not passed and not guess and not _miss_overridden(conn, att, card):
         retry_id = conn.execute(
             "INSERT INTO steps (session_id, kind, card_id, item_id, retry, queued_at_serial)"
             " VALUES (?,?,?,?,1,?)",
@@ -1686,6 +1686,19 @@ def _apply(conn, aid):
         _maybe_complete_item(conn, card["item_id"])
     if log_id:
         reading.after_review(conn, card["id"], at)
+
+
+def _miss_overridden(conn, att, card) -> bool:
+    """Whether `att` answers a retry whose first miss, or an earlier retry's, was since
+    given a pass that scheduled the card: missing this retry then queues no other."""
+    if card["fsrs_card"] is None:
+        return False
+    while att := conn.execute(
+        "SELECT * FROM attempts WHERE retry_step_id = ?", (att["step_id"],)
+    ).fetchone():
+        if Rating(att["final"]) != Rating.Again:
+            return True
+    return False
 
 
 def _last_retry(conn, att):
