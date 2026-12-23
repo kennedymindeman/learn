@@ -386,7 +386,8 @@ final class PolishTests: XCTestCase {
     wait(el("checkAnswer"))
     XCTAssertFalse(text(asked).exists)
     answer("half an answer")
-    let open = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'card'")).firstMatch.label
+    let open = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'card'")).firstMatch
+      .label
 
     XCUIDevice.shared.press(.home)
     _ = tapPing()

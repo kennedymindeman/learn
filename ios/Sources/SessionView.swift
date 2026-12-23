@@ -1426,7 +1426,8 @@ private struct DoneView: View {
         VStack(spacing: 14) {
           IconTile(symbol: "leaf", fg: .sage, fill: .sageBg, size: 64)
           Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(Color.text1)
-          Text(message).font(.system(size: 15)).foregroundStyle(Color.text2).multilineTextAlignment(.center)
+          Text(message).font(.system(size: 15)).foregroundStyle(Color.text2).multilineTextAlignment(
+            .center)
         }
         .padding(.horizontal, 32)
         .accessibilityIdentifier("done")

@@ -72,7 +72,9 @@ enum OneCard {
       for fire in times(on: day, settings, cal) where fire > now && left > 0 {
         let due = cards.filter { $0.due <= fire && !asked.contains($0.id) }
         let queued = Set((sent + out).map(\.card))
-        guard let card = due.first(where: { !queued.contains($0.id) }) ?? due.first else { continue }
+        guard let card = due.first(where: { !queued.contains($0.id) }) ?? due.first else {
+          continue
+        }
         out.append(Ping(fire: fire, card: card.id, prompt: card.prompt))
         asked.insert(card.id)
         left -= 1

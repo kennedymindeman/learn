@@ -356,7 +356,9 @@ final class OneCardSessionTests: XCTestCase {
   /// the typed answer is there to send, whichever card comes or none.
   func testARefusedAnswerKeepsItsDraft() async {
     let typed = "a long answer"
-    for (reply, card) in [(question(step: 9, card: 7), 7), (question(step: 9, card: 8), 8), (nothing, nil)]
+    for (reply, card) in [
+      (question(step: 9, card: 7), 7), (question(step: 9, card: 8), 8), (nothing, nil),
+    ]
       as [(Step, Int?)]
     {
       clear()
@@ -441,7 +443,10 @@ final class OneCardSessionTests: XCTestCase {
     api.nexts = [.success(question(step: 3, card: 5))]
     let m = SessionModel(client: api, recorder: FakeRecorder())
     var tap: Task<Void, Never>?
-    api.beforeNextReply = { tap = Task { await m.one(7) }; await Task.yield() }
+    api.beforeNextReply = {
+      tap = Task { await m.one(7) }
+      await Task.yield()
+    }
     await m.begin()
     await tap?.value
     XCTAssertEqual(starts, ["start -"])

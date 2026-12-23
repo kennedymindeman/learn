@@ -47,7 +47,10 @@ final class FakeAPI: SessionAPI {
   var beforeUpcomingReply: (() async -> Void)?
   func upcoming(until: Date, limit: Int) async throws -> [OneCard.Card] {
     upcomingCalls += 1
-    if let hook = beforeUpcomingReply { beforeUpcomingReply = nil; await hook() }
+    if let hook = beforeUpcomingReply {
+      beforeUpcomingReply = nil
+      await hook()
+    }
     guard let cards else { throw URLError(.notConnectedToInternet) }
     return cards
   }

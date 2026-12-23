@@ -24,6 +24,7 @@ POST /test/reason-cards adds two due review cards and a due book card for "I don
 reasons; POST /test/reasons answers with the reasons logged, the cards flagged unclear and
 the cards added from a reply.
 """
+
 import json
 import os
 import plistlib
@@ -59,97 +60,194 @@ call time, so patching a.SomeClass works.</p>
 objects they are replacing.</p>"""
 
 KNOWN = "unittest.mock.patch.object"  # seeded as known: its item opens with a guess
-PIECES = ["a patch rebinds one name", "from-imports copy the reference",
-          "module imports look attributes up at call time", "which import style a patch reaches",
-          "patch.object takes the object itself", "when patch.object is handier",
-          "patch as a decorator or context manager", "autospec keeps the real signature"]
-LESSON = {"pieces": PIECES, "items": [
-    {"title": "Where a patch must point", "kind": "conceptual", "pieces": [0, 1],
-     "cards": [
-         "Patch a name where it is looked up, not where it is defined.",
-         "`from clock import now` copies a reference into `billing`. After that, `billing.now` "
-         "and `clock.now` are two separate names pointing at the same function.\n\n"
-         "```python\n# billing.py\nfrom clock import now\n\ndef charge(order):\n    order.paid_at = now()\n```\n\n"
-         "Replacing `clock.now` changes one name. `billing` still holds the other."],
-     "worked_example": "", "synthesis": "",
-     "questions": [
-         {"type": "free", "about": 1,
-          "prompt": "Your test does `patch(\"clock.now\")`, but `billing.charge()` still stamps the "
+PIECES = [
+    "a patch rebinds one name",
+    "from-imports copy the reference",
+    "module imports look attributes up at call time",
+    "which import style a patch reaches",
+    "patch.object takes the object itself",
+    "when patch.object is handier",
+    "patch as a decorator or context manager",
+    "autospec keeps the real signature",
+]
+LESSON = {
+    "pieces": PIECES,
+    "items": [
+        {
+            "title": "Where a patch must point",
+            "kind": "conceptual",
+            "pieces": [0, 1],
+            "cards": [
+                "Patch a name where it is looked up, not where it is defined.",
+                "`from clock import now` copies a reference into `billing`. After that, `billing.now` "
+                "and `clock.now` are two separate names pointing at the same function.\n\n"
+                "```python\n# billing.py\nfrom clock import now\n\ndef charge(order):\n    order.paid_at = now()\n```\n\n"
+                "Replacing `clock.now` changes one name. `billing` still holds the other.",
+            ],
+            "worked_example": "",
+            "synthesis": "",
+            "questions": [
+                {
+                    "type": "free",
+                    "about": 1,
+                    "prompt": 'Your test does `patch("clock.now")`, but `billing.charge()` still stamps the '
                     "real time. Why, and what should it patch instead?",
-          "answer": "`from clock import now` gave billing its own name for the function. Patching "
+                    "answer": "`from clock import now` gave billing its own name for the function. Patching "
                     "`clock.now` doesn't touch it. Patch `billing.now`.",
-          "idea_units": ["billing holds its own reference to now", "patch billing.now, where it is looked up"],
-          "source_url": DOCS, "source_span": "you patch where an object is looked up",
-          "explanation": "Imported names can be patched fine. The catch is that there are two names. "
-                         "`patch` swaps one attribute on one module object, so it has to be the module "
-                         "your code reads from."},
-         {"type": "free", "about": 0,
-          "prompt": "In one sentence, which name should a patch replace?",
-          "answer": "The name the code under test looks up when it runs.",
-          "idea_units": ["the name the code under test looks up"],
-          "source_url": DOCS, "source_span": "patch the name used by the system under test",
-          "explanation": "patch rebinds one name; only lookups through that name see the mock."}]},
-    {"title": "Module imports look up late", "kind": "conceptual", "pieces": [2, 3],
-     "cards": ["`import requests` binds the module, and `requests.get` is read on each call.",
-               "So patching `requests.get` reaches every caller that goes through the module."],
-     "worked_example": "", "synthesis": "",
-     "questions": [
-         {"type": "free", "about": 1,
-          "prompt": "A test patches `requests.get` but `sync.py` did `import requests`. Does the "
+                    "idea_units": [
+                        "billing holds its own reference to now",
+                        "patch billing.now, where it is looked up",
+                    ],
+                    "source_url": DOCS,
+                    "source_span": "you patch where an object is looked up",
+                    "explanation": "Imported names can be patched fine. The catch is that there are two names. "
+                    "`patch` swaps one attribute on one module object, so it has to be the module "
+                    "your code reads from.",
+                },
+                {
+                    "type": "free",
+                    "about": 0,
+                    "prompt": "In one sentence, which name should a patch replace?",
+                    "answer": "The name the code under test looks up when it runs.",
+                    "idea_units": ["the name the code under test looks up"],
+                    "source_url": DOCS,
+                    "source_span": "patch the name used by the system under test",
+                    "explanation": "patch rebinds one name; only lookups through that name see the mock.",
+                },
+            ],
+        },
+        {
+            "title": "Module imports look up late",
+            "kind": "conceptual",
+            "pieces": [2, 3],
+            "cards": [
+                "`import requests` binds the module, and `requests.get` is read on each call.",
+                "So patching `requests.get` reaches every caller that goes through the module.",
+            ],
+            "worked_example": "",
+            "synthesis": "",
+            "questions": [
+                {
+                    "type": "free",
+                    "about": 1,
+                    "prompt": "A test patches `requests.get` but `sync.py` did `import requests`. Does the "
                     "patch reach `sync.fetch()`? Why?",
-          "answer": "Yes. `import requests` keeps a reference to the module, and `requests.get` is "
+                    "answer": "Yes. `import requests` keeps a reference to the module, and `requests.get` is "
                     "read on each call, so the patched attribute is what runs.",
-          "idea_units": ["lookup goes through the module at call time", "so the patched attribute runs"],
-          "source_url": DOCS, "source_span": "the lookup a.SomeClass happens at call time",
-          "explanation": "The module object is shared; its attribute is what patch replaces.",
-          "pre": True, "guess": {"options": ["Yes: lookup is at call time",
-                                             "No: the module copied get at import",
-                                             "Just when patched before the import"],
-                                 "answer": "Yes: lookup is at call time"}},
-         {"type": "mc", "about": 0,
-          "prompt": "Which import style lets `patch(\"requests.get\")` reach the caller?",
-          "options": ["import requests", "from requests import get", "from requests import get as fetch"],
-          "answer": "import requests", "idea_units": [],
-          "source_url": DOCS, "source_span": "patching a.SomeClass works",
-          "explanation": "Only the module import looks the attribute up at call time."}]},
-    {"title": "patch.object", "kind": "fact", "pieces": [4, 5], "concept": KNOWN,
-     "cards": ["`patch.object(target, \"name\")` patches one attribute on an object you already hold."],
-     "worked_example": "", "synthesis": "",
-     "questions": [
-         {"type": "exact", "about": 0,
-          "prompt": "You hold a module object in a variable. Which helper swaps one of its attributes for a mock?",
-          "answer": "patch.object", "idea_units": [],
-          "source_url": DOCS, "source_span": "patch.object patches the named member",
-          "explanation": "patch.object(obj, \"attr\") swaps obj.attr.",
-          "guess": {"options": ["setattr(obj, name, mock)", "patch.object", "patch.dict"],
-                    "answer": "patch.object"}},
-         {"type": "free", "about": 0,
-          "prompt": "When is `patch.object` handier than `patch` with a dotted string?",
-          "answer": "When you already hold the object, so you don't have to spell out its import path.",
-          "idea_units": ["you already hold the object"],
-          "source_url": DOCS, "source_span": "patches the named member (attribute) on an object",
-          "explanation": "It skips resolving a dotted path."}]},
-]}
+                    "idea_units": [
+                        "lookup goes through the module at call time",
+                        "so the patched attribute runs",
+                    ],
+                    "source_url": DOCS,
+                    "source_span": "the lookup a.SomeClass happens at call time",
+                    "explanation": "The module object is shared; its attribute is what patch replaces.",
+                    "pre": True,
+                    "guess": {
+                        "options": [
+                            "Yes: lookup is at call time",
+                            "No: the module copied get at import",
+                            "Just when patched before the import",
+                        ],
+                        "answer": "Yes: lookup is at call time",
+                    },
+                },
+                {
+                    "type": "mc",
+                    "about": 0,
+                    "prompt": 'Which import style lets `patch("requests.get")` reach the caller?',
+                    "options": [
+                        "import requests",
+                        "from requests import get",
+                        "from requests import get as fetch",
+                    ],
+                    "answer": "import requests",
+                    "idea_units": [],
+                    "source_url": DOCS,
+                    "source_span": "patching a.SomeClass works",
+                    "explanation": "Only the module import looks the attribute up at call time.",
+                },
+            ],
+        },
+        {
+            "title": "patch.object",
+            "kind": "fact",
+            "pieces": [4, 5],
+            "concept": KNOWN,
+            "cards": [
+                '`patch.object(target, "name")` patches one attribute on an object you already hold.'
+            ],
+            "worked_example": "",
+            "synthesis": "",
+            "questions": [
+                {
+                    "type": "exact",
+                    "about": 0,
+                    "prompt": "You hold a module object in a variable. Which helper swaps one of its attributes for a mock?",
+                    "answer": "patch.object",
+                    "idea_units": [],
+                    "source_url": DOCS,
+                    "source_span": "patch.object patches the named member",
+                    "explanation": 'patch.object(obj, "attr") swaps obj.attr.',
+                    "guess": {
+                        "options": [
+                            "setattr(obj, name, mock)",
+                            "patch.object",
+                            "patch.dict",
+                        ],
+                        "answer": "patch.object",
+                    },
+                },
+                {
+                    "type": "free",
+                    "about": 0,
+                    "prompt": "When is `patch.object` handier than `patch` with a dotted string?",
+                    "answer": "When you already hold the object, so you don't have to spell out its import path.",
+                    "idea_units": ["you already hold the object"],
+                    "source_url": DOCS,
+                    "source_span": "patches the named member (attribute) on an object",
+                    "explanation": "It skips resolving a dotted path.",
+                },
+            ],
+        },
+    ],
+}
 
 
 FOLLOW_UP = [
-    {"title": "Scoping a patch", "kind": "fact", "pieces": [0, 1],
-     "cards": ["`patch` works as a decorator or as a `with` block; either way it undoes itself.",
-               "`autospec=True` builds the mock from the real object, so wrong calls fail."],
-     "worked_example": "", "synthesis": "",
-     "questions": [
-         {"type": "free", "about": 0,
-          "prompt": "Why prefer `with patch(...)` over assigning a mock to the attribute yourself?",
-          "answer": "The context manager restores the original attribute when the block ends.",
-          "idea_units": ["it restores the original afterwards"],
-          "source_url": DOCS, "source_span": "patch() can be used as a decorator",
-          "explanation": "Manual assignment leaks the mock into later tests."},
-         {"type": "free", "about": 1,
-          "prompt": "A mock accepts a call with the wrong arguments and the test passes. What option stops that?",
-          "answer": "autospec=True, so the mock has the same signature as the object it replaces.",
-          "idea_units": ["autospec copies the real signature"],
-          "source_url": DOCS, "source_span": "same attributes and methods as the objects they are replacing",
-          "explanation": "An autospecced mock raises TypeError on a bad call."}]}]
+    {
+        "title": "Scoping a patch",
+        "kind": "fact",
+        "pieces": [0, 1],
+        "cards": [
+            "`patch` works as a decorator or as a `with` block; either way it undoes itself.",
+            "`autospec=True` builds the mock from the real object, so wrong calls fail.",
+        ],
+        "worked_example": "",
+        "synthesis": "",
+        "questions": [
+            {
+                "type": "free",
+                "about": 0,
+                "prompt": "Why prefer `with patch(...)` over assigning a mock to the attribute yourself?",
+                "answer": "The context manager restores the original attribute when the block ends.",
+                "idea_units": ["it restores the original afterwards"],
+                "source_url": DOCS,
+                "source_span": "patch() can be used as a decorator",
+                "explanation": "Manual assignment leaks the mock into later tests.",
+            },
+            {
+                "type": "free",
+                "about": 1,
+                "prompt": "A mock accepts a call with the wrong arguments and the test passes. What option stops that?",
+                "answer": "autospec=True, so the mock has the same signature as the object it replaces.",
+                "idea_units": ["autospec copies the real signature"],
+                "source_url": DOCS,
+                "source_span": "same attributes and methods as the objects they are replacing",
+                "explanation": "An autospecced mock raises TypeError on a bad call.",
+            },
+        ],
+    }
+]
 
 
 def words(text):
@@ -166,10 +264,13 @@ MEANINGS = {
 
 def fake_ask(prompt, search=False):
     import copy
+
     if prompt.startswith("Explain a word as a novel uses it"):
         word = re.search(r'looked up "(.*?)"', prompt)[1]
         # "entail" takes longer, so its loading state is on screen for the screenshot.
-        time.sleep(float(os.environ.get("LOOKUP_DELAY", "2")) * (4 if word == "entail" else 1))
+        time.sleep(
+            float(os.environ.get("LOOKUP_DELAY", "2")) * (4 if word == "entail" else 1)
+        )
         if word.lower() not in MEANINGS:
             raise RuntimeError("synthetic model outage")
         return {"meaning": MEANINGS[word.lower()]}, "fake"
@@ -191,11 +292,19 @@ def fake_ask(prompt, search=False):
         if "honestly" in given.lower():
             raise RuntimeError("synthetic grader outage")
         ref = re.search(r"^Reference answer: (.*)$", prompt, re.M)[1]
-        units = re.findall(r"^- (.*)$", prompt.split("Required idea units:")[1].split("Answer given:")[0], re.M)
+        units = re.findall(
+            r"^- (.*)$",
+            prompt.split("Required idea units:")[1].split("Answer given:")[0],
+            re.M,
+        )
         ok = len(words(given) & words(ref)) >= 0.4 * len(words(ref))
-        return {"idea_units": [{"unit": u, "present": ok} for u in units],
-                "verdict": "pass" if ok else "fail",
-                "note": "Names the mechanism." if ok else "Misses that the module holds its own name."}, "fake"
+        return {
+            "idea_units": [{"unit": u, "present": ok} for u in units],
+            "verdict": "pass" if ok else "fail",
+            "note": "Names the mechanism."
+            if ok
+            else "Misses that the module holds its own name.",
+        }, "fake"
     if prompt.startswith("This answer already passed"):
         return {"grade": "good", "reason": "fine"}, "fake"
     if prompt.startswith("Check one review card"):  # the model atomicity check
@@ -203,45 +312,74 @@ def fake_ask(prompt, search=False):
         asked = re.search(r"^Question: (.*)$", prompt, re.M)[1]
         two_part = "patching clock.now miss it" in asked and checks.two_part(asked)
         return {"two_part": two_part, "unasked": [], "reason": "checked"}, "fake"
-    if prompt.startswith(("Explain this", "Explain the answer", "Reword this", "Write a contrast",
-                          "Go deeper", "Answer his question")):
+    if prompt.startswith(
+        (
+            "Explain this",
+            "Explain the answer",
+            "Reword this",
+            "Write a contrast",
+            "Go deeper",
+            "Answer his question",
+        )
+    ):
         time.sleep(float(os.environ.get("REEXPLAIN_DELAY", "3")))
     if prompt.startswith("Explain this lesson card three other ways"):
-        return {"scenario": "Say `billing.py` runs `from clock import now` at import. Python stores "
-                "that function as `billing.now`. Later `patch(\"clock.now\")` rebinds only "
-                "`clock.now`, so `charge()` still stamps the real time.",
-                "analogy": "Two phones each save a contact for the same person. Editing the "
-                "number in one phone leaves the other phone dialing the old one.",
-                "prerequisite": "A Python name is a label in one namespace, not the object. Two "
-                "modules can each hold a label for the same function."}, "fake"
+        return {
+            "scenario": "Say `billing.py` runs `from clock import now` at import. Python stores "
+            'that function as `billing.now`. Later `patch("clock.now")` rebinds only '
+            "`clock.now`, so `charge()` still stamps the real time.",
+            "analogy": "Two phones each save a contact for the same person. Editing the "
+            "number in one phone leaves the other phone dialing the old one.",
+            "prerequisite": "A Python name is a label in one namespace, not the object. Two "
+            "modules can each hold a label for the same function.",
+        }, "fake"
     if prompt.startswith("Reword this practice question once"):
         if "requests.get" in prompt:
-            return {"rewrite": "Put plainly: your test swaps out `requests.get`. Later `sync.fetch()` "
-                    "calls `requests.get(url)`. Which function runs, the swapped one or the original?"}, "fake"
-        asked = re.search(r"^Practice question: (?:Reason (?:long |two-part )?card [\d.]+: )?(.*)$", prompt, re.M)[1]
-        asked = " ".join(asked.split()[:lessons.REWORD_WORDS - 2])  # within the rewording's limit
+            return {
+                "rewrite": "Put plainly: your test swaps out `requests.get`. Later `sync.fetch()` "
+                "calls `requests.get(url)`. Which function runs, the swapped one or the original?"
+            }, "fake"
+        asked = re.search(
+            r"^Practice question: (?:Reason (?:long |two-part )?card [\d.]+: )?(.*)$",
+            prompt,
+            re.M,
+        )[1]
+        asked = " ".join(
+            asked.split()[: lessons.REWORD_WORDS - 2]
+        )  # within the rewording's limit
         return {"rewrite": f"Put plainly: {asked[0].upper()}{asked[1:]}"}, "fake"
     if prompt.startswith("Explain the answer to this practice question"):
-        return {"why": "Picture `sync.fetch()` running: it evaluates `requests.get` right then, "
-                "reading the attribute off the shared module object, which the patch replaced.",
-                "wrong": "" if "Grade: passed" in prompt else
-                "Your answer treats the import as a copy of `get`; only a from-import copies.",
-                "background": {"prompt": "What does `import requests` bind in the importing module?",
-                               "answer": "The name `requests`, bound to the module object itself.",
-                               "idea_units": ["the module object"]}}, "fake"
+        return {
+            "why": "Picture `sync.fetch()` running: it evaluates `requests.get` right then, "
+            "reading the attribute off the shared module object, which the patch replaced.",
+            "wrong": ""
+            if "Grade: passed" in prompt
+            else "Your answer treats the import as a copy of `get`; only a from-import copies.",
+            "background": {
+                "prompt": "What does `import requests` bind in the importing module?",
+                "answer": "The name `requests`, bound to the module object itself.",
+                "idea_units": ["the module object"],
+            },
+        }, "fake"
     if prompt.startswith("Write a contrast case"):
-        return {"prompt": "`report.py` did `import clock` and calls `clock.now()`. Why does patching "
-                "`clock.now` reach it, when it misses code that ran `from clock import now`?",
-                "answer": "It looks `now` up on the shared module at call time; the from-import "
-                "copied its own name before the patch.",
-                "idea_units": ["looks the attribute up on the module at call time"]}, "fake"
+        return {
+            "prompt": "`report.py` did `import clock` and calls `clock.now()`. Why does patching "
+            "`clock.now` reach it, when it misses code that ran `from clock import now`?",
+            "answer": "It looks `now` up on the shared module at call time; the from-import "
+            "copied its own name before the patch.",
+            "idea_units": ["looks the attribute up on the module at call time"],
+        }, "fake"
     if prompt.startswith("Go deeper on one explanation"):
-        return {"explanation": "Step 1: `from clock import now` runs once. Step 2: it copies the "
-                "function into `billing` under the name `now`. Step 3: `patch` changes "
-                "`clock.now` only. Step 4: `charge()` reads `billing.now`: the original."}, "fake"
+        return {
+            "explanation": "Step 1: `from clock import now` runs once. Step 2: it copies the "
+            "function into `billing` under the name `now`. Step 3: `patch` changes "
+            "`clock.now` only. Step 4: `charge()` reads `billing.now`: the original."
+        }, "fake"
     if prompt.startswith("Answer his question about a card"):
-        return {"explanation": "Because `billing` never reads `clock.now` again after import: it "
-                "reads its own name, so patch the name `billing` reads."}, "fake"
+        return {
+            "explanation": "Because `billing` never reads `clock.now` again after import: it "
+            "reads its own name, so patch the name `billing` reads."
+        }, "fake"
     raise RuntimeError(f"unexpected prompt: {prompt[:60]}")
 
 
@@ -255,17 +393,32 @@ def fake_whisper(samples, prompt):
     # outside the count below.
     if "knighthood" in prompt or not prompt:
         time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
-        return [{"text": " " + (fake_book.HEARD if prompt else SAID), "no_speech_prob": 0.01,
-                 "compression_ratio": 1.3, "avg_logprob": -0.2, "start": 0.0,
-                 "end": len(samples) / speech.RATE}]
+        return [
+            {
+                "text": " " + (fake_book.HEARD if prompt else SAID),
+                "no_speech_prob": 0.01,
+                "compression_ratio": 1.3,
+                "avg_logprob": -0.2,
+                "start": 0.0,
+                "end": len(samples) / speech.RATE,
+            }
+        ]
     transcriptions.append(prompt)
     time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
     if len(transcriptions) == 1:
         raise RuntimeError("synthetic model outage")
     if len(transcriptions) == 2:
         return []
-    return [{"text": " " + HEARD, "no_speech_prob": 0.01, "compression_ratio": 1.3,
-             "avg_logprob": -0.2, "start": 0.0, "end": len(samples) / speech.RATE}]
+    return [
+        {
+            "text": " " + HEARD,
+            "no_speech_prob": 0.01,
+            "compression_ratio": 1.3,
+            "avg_logprob": -0.2,
+            "start": 0.0,
+            "end": len(samples) / speech.RATE,
+        }
+    ]
 
 
 llm.ask = fake_ask
@@ -281,7 +434,9 @@ def lose_sessions(conn, body):
     return 200, {"lost": n}
 
 
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/lose-sessions$"), lose_sessions, "application/json"))
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/lose-sessions$"), lose_sessions, "application/json")
+)
 
 
 def set_budget(conn, body):
@@ -293,7 +448,9 @@ def set_budget(conn, body):
 
 
 session.BUDGET_START = 1000
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/budget$"), set_budget, "application/json"))
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/budget$"), set_budget, "application/json")
+)
 
 
 def lesson_ahead(conn, body):
@@ -301,29 +458,42 @@ def lesson_ahead(conn, body):
     waits for it ("opens later today"); {"on": false} removes it unserved."""
     with conn:
         if body["on"]:
-            lid = conn.execute("INSERT INTO lessons (target, context, created_at, status) VALUES"
-                               " ('A lesson ahead', '', ?, 'ready')", (store.now().isoformat(),)
-                               ).lastrowid
-            iid = conn.execute("INSERT INTO items (lesson_id, idx, title, kind) VALUES"
-                               " (?, 0, 'Stand-in', 'conceptual')", (lid,)).lastrowid
-            conn.execute("INSERT INTO steps (lesson_id, kind, item_id) VALUES (?, 'explain', ?)",
-                         (lid, iid))
+            lid = conn.execute(
+                "INSERT INTO lessons (target, context, created_at, status) VALUES"
+                " ('A lesson ahead', '', ?, 'ready')",
+                (store.now().isoformat(),),
+            ).lastrowid
+            iid = conn.execute(
+                "INSERT INTO items (lesson_id, idx, title, kind) VALUES"
+                " (?, 0, 'Stand-in', 'conceptual')",
+                (lid,),
+            ).lastrowid
+            conn.execute(
+                "INSERT INTO steps (lesson_id, kind, item_id) VALUES (?, 'explain', ?)",
+                (lid, iid),
+            )
         else:
-            lid = conn.execute("SELECT id FROM lessons WHERE target = 'A lesson ahead'").fetchone()[0]
+            lid = conn.execute(
+                "SELECT id FROM lessons WHERE target = 'A lesson ahead'"
+            ).fetchone()[0]
             conn.execute("DELETE FROM steps WHERE lesson_id = ?", (lid,))
             conn.execute("DELETE FROM items WHERE lesson_id = ?", (lid,))
             conn.execute("DELETE FROM lessons WHERE id = ?", (lid,))
     return 200, {}
 
 
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/lesson-ahead$"), lesson_ahead, "application/json"))
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/lesson-ahead$"), lesson_ahead, "application/json")
+)
 
-LONG_WHY = ("Step 1: `from clock import now` runs once, when billing is imported. "
-            "Step 2: it copies the function into billing under the name `now`. "
-            "Step 3: `patch(\"clock.now\")` rebinds the name in clock and nowhere else. "
-            "Step 4: `charge()` reads `billing.now`, which still points at the original. "
-            "Step 5: so patch `billing.now`, the name the code under test looks up. "
-            "Step 6: the same holds for any from-import: the importer holds its own name.")
+LONG_WHY = (
+    "Step 1: `from clock import now` runs once, when billing is imported. "
+    "Step 2: it copies the function into billing under the name `now`. "
+    'Step 3: `patch("clock.now")` rebinds the name in clock and nowhere else. '
+    "Step 4: `charge()` reads `billing.now`, which still points at the original. "
+    "Step 5: so patch `billing.now`, the name the code under test looks up. "
+    "Step 6: the same holds for any from-import: the importer holds its own name."
+)
 adding = threading.Lock()
 
 
@@ -332,59 +502,116 @@ def review_cards(conn, body):
     whatever ran before it. The batch number comes from the cards already there, so it
     survives a restart on the same database."""
     with adding:
-        n = conn.execute("SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Polish card %'").fetchone()[0] // 2 + 1
+        n = (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Polish card %'"
+            ).fetchone()[0]
+            // 2
+            + 1
+        )
         for i in (1, 2):
-            cid = store.add_card(conn, f"Polish card {n}.{i}: which name should the test patch, and why?",
-                                 "billing.now, because billing holds its own reference to the function.",
-                                 "lesson:seed", explanation=LONG_WHY, idea_units=["billing holds its own reference"])
-            store.record_review(conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson")
+            cid = store.add_card(
+                conn,
+                f"Polish card {n}.{i}: which name should the test patch, and why?",
+                "billing.now, because billing holds its own reference to the function.",
+                "lesson:seed",
+                explanation=LONG_WHY,
+                idea_units=["billing holds its own reference"],
+            )
+            store.record_review(
+                conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+            )
     return 200, {"batch": n}
 
 
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/review-cards$"), review_cards, "application/json"))
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/review-cards$"), review_cards, "application/json")
+)
 
-REASON_CARDS = [("after `from clock import now` in billing, which name should the test patch?",
-                 "billing.now, the name billing looks up."),
-                ("which module's attribute does `patch(\"clock.now\")` rebind?",
-                 "clock's attribute now, and no other name.")]
+REASON_CARDS = [
+    (
+        "after `from clock import now` in billing, which name should the test patch?",
+        "billing.now, the name billing looks up.",
+    ),
+    (
+        'which module\'s attribute does `patch("clock.now")` rebind?',
+        "clock's attribute now, and no other name.",
+    ),
+]
 
 
 def reason_cards(conn, body):
     """Two due review cards and a due card of fake_book's book, for the reason picker's flow.
     Numbered from the cards already there, like review_cards."""
     with adding:
-        n = conn.execute("SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Reason book card %'").fetchone()[0] + 1
+        n = (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Reason book card %'"
+            ).fetchone()[0]
+            + 1
+        )
         for i, (prompt, answer) in enumerate(REASON_CARDS, 1):
-            cid = store.add_card(conn, f"Reason card {n}.{i}: {prompt}", answer, "lesson:seed",
-                                 explanation="Patch the name the code under test looks up.",
-                                 idea_units=["the name the code looks up"])
-            store.record_review(conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson")
-        cid = store.add_card(conn, f"Reason book card {n}: How did Sir William Lucas get his knighthood?",
-                             "He was knighted after an address to the King while mayor.", "Pride and Prejudice",
-                             idea_units=["an address to the King as mayor"])
-        section = conn.execute("SELECT id FROM book_sections WHERE idx = 0").fetchone()[0]
+            cid = store.add_card(
+                conn,
+                f"Reason card {n}.{i}: {prompt}",
+                answer,
+                "lesson:seed",
+                explanation="Patch the name the code under test looks up.",
+                idea_units=["the name the code looks up"],
+            )
+            store.record_review(
+                conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+            )
+        cid = store.add_card(
+            conn,
+            f"Reason book card {n}: How did Sir William Lucas get his knighthood?",
+            "He was knighted after an address to the King while mayor.",
+            "Pride and Prejudice",
+            idea_units=["an address to the King as mayor"],
+        )
+        section = conn.execute("SELECT id FROM book_sections WHERE idx = 0").fetchone()[
+            0
+        ]
         with conn:
-            conn.execute("INSERT INTO book_cards VALUES (?,?,?,?,?,?)",
-                         (cid, section, f"reason-{n}", "recall", 7, None))
-        store.record_review(conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson")
+            conn.execute(
+                "INSERT INTO book_cards VALUES (?,?,?,?,?,?)",
+                (cid, section, f"reason-{n}", "recall", 7, None),
+            )
+        store.record_review(
+            conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+        )
     return 200, {"batch": n}
 
 
-LONG_CARD = ("a test module imports `billing`, and `billing` ran `from clock import now` at import, "
-             "before the test; the test then applies `patch(\"clock.now\")` as a "
-             "decorator, calls `billing.charge(order)`, and finds the order stamped with the real time "
-             "instead of the frozen one it set up, even though the patch raised no error: which "
-             "name should it patch?")
+LONG_CARD = (
+    "a test module imports `billing`, and `billing` ran `from clock import now` at import, "
+    'before the test; the test then applies `patch("clock.now")` as a '
+    "decorator, calls `billing.charge(order)`, and finds the order stamped with the real time "
+    "instead of the frozen one it set up, even though the patch raised no error: which "
+    "name should it patch?"
+)
 
 
 def long_card(conn, body):
     """A due review card whose question runs to 60 words, for the answer box and Check answer
     under the keyboard."""
     with adding:
-        n = conn.execute("SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Reason long card %'").fetchone()[0] + 1
-        cid = store.add_card(conn, f"Reason long card {n}: {LONG_CARD}", "billing.now, the name billing looks up.",
-                             "lesson:seed", idea_units=["the name billing looks up"])
-        store.record_review(conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson")
+        n = (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Reason long card %'"
+            ).fetchone()[0]
+            + 1
+        )
+        cid = store.add_card(
+            conn,
+            f"Reason long card {n}: {LONG_CARD}",
+            "billing.now, the name billing looks up.",
+            "lesson:seed",
+            idea_units=["the name billing looks up"],
+        )
+        store.record_review(
+            conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+        )
     return 200, {"batch": n, "words": len(f"Reason long card {n}: {LONG_CARD}".split())}
 
 
@@ -392,11 +619,23 @@ def two_part_card(conn, body):
     """A due review card that asks two things, like live card 25: every rewording of it asks
     two things too."""
     with adding:
-        n = conn.execute("SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Reason two-part card %'").fetchone()[0] + 1
-        cid = store.add_card(conn, f"Reason two-part card {n}: which name does billing look up, and why does"
-                             " patching clock.now miss it?", "billing.now; billing copied its own name at import.",
-                             "lesson:seed", idea_units=["billing.now", "its own name copied at import"])
-        store.record_review(conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson")
+        n = (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Reason two-part card %'"
+            ).fetchone()[0]
+            + 1
+        )
+        cid = store.add_card(
+            conn,
+            f"Reason two-part card {n}: which name does billing look up, and why does"
+            " patching clock.now miss it?",
+            "billing.now; billing copied its own name at import.",
+            "lesson:seed",
+            idea_units=["billing.now", "its own name copied at import"],
+        )
+        store.record_review(
+            conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+        )
     return 200, {"batch": n}
 
 
@@ -404,19 +643,42 @@ def reasons(conn, body):
     """What the reason picker left on the server: each tap's reason, the cards flagged unclear
     and the cards added from a reply."""
     return 200, {
-        "modes": [r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")],
-        "unclear": [r[0] for r in conn.execute(
-            "SELECT c.prompt FROM rewrite_flags f JOIN cards c ON c.id = f.card_id WHERE f.reason = 'unclear'")],
-        "two_part": [r[0] for r in conn.execute(
-            "SELECT c.prompt FROM rewrite_flags f JOIN cards c ON c.id = f.card_id WHERE f.reason = 'two-part'")],
-        "added": [r[0] for r in conn.execute(
-            "SELECT prompt FROM cards WHERE source LIKE 'confusion %' AND fsrs_card IS NOT NULL")]}
+        "modes": [
+            r[0] for r in conn.execute("SELECT mode FROM confusions ORDER BY id")
+        ],
+        "unclear": [
+            r[0]
+            for r in conn.execute(
+                "SELECT c.prompt FROM rewrite_flags f JOIN cards c ON c.id = f.card_id WHERE f.reason = 'unclear'"
+            )
+        ],
+        "two_part": [
+            r[0]
+            for r in conn.execute(
+                "SELECT c.prompt FROM rewrite_flags f JOIN cards c ON c.id = f.card_id WHERE f.reason = 'two-part'"
+            )
+        ],
+        "added": [
+            r[0]
+            for r in conn.execute(
+                "SELECT prompt FROM cards WHERE source LIKE 'confusion %' AND fsrs_card IS NOT NULL"
+            )
+        ],
+    }
 
 
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/reason-cards$"), reason_cards, "application/json"))
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/reasons$"), reasons, "application/json"))
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/long-card$"), long_card, "application/json"))
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/two-part-card$"), two_part_card, "application/json"))
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/reason-cards$"), reason_cards, "application/json")
+)
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/reasons$"), reasons, "application/json")
+)
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/long-card$"), long_card, "application/json")
+)
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/two-part-card$"), two_part_card, "application/json")
+)
 
 
 def ping(conn, body):
@@ -424,17 +686,31 @@ def ping(conn, body):
     tests' launch arguments, so this waits until its saved server is this one: the default
     is the live server."""
     udid, app = os.environ["SIM_UDID"], "dev.kennedymindeman.learn"
-    data = subprocess.run(["xcrun", "simctl", "get_app_container", udid, app, "data"],
-                          check=True, capture_output=True, text=True).stdout.strip()
+    data = subprocess.run(
+        ["xcrun", "simctl", "get_app_container", udid, app, "data"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
     saved = Path(data, "Library/Preferences", f"{app}.plist")
     prefs = plistlib.loads(saved.read_bytes()) if saved.exists() else {}
     if not prefs.get("baseURL", "").startswith(f"http://127.0.0.1:{port}"):
         return 200, {"sent": False}
-    card = conn.execute("SELECT id, prompt FROM cards WHERE prompt LIKE 'Polish card %'"
-                        " ORDER BY id DESC LIMIT 1").fetchone()
-    subprocess.run(["xcrun", "simctl", "push", udid, app, "-"], check=True, text=True,
-                   input=json.dumps({"aps": {"alert": {"title": "One card", "body": card["prompt"]}},
-                                     "card_id": card["id"]}))
+    card = conn.execute(
+        "SELECT id, prompt FROM cards WHERE prompt LIKE 'Polish card %'"
+        " ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    subprocess.run(
+        ["xcrun", "simctl", "push", udid, app, "-"],
+        check=True,
+        text=True,
+        input=json.dumps(
+            {
+                "aps": {"alert": {"title": "One card", "body": card["prompt"]}},
+                "card_id": card["id"],
+            }
+        ),
+    )
     return 200, {"sent": True, "prompt": card["prompt"]}
 
 
@@ -447,7 +723,9 @@ def quit_server(conn, body):
     return 200, {"quitting": True}
 
 
-api.ROUTES.insert(0, ("POST", re.compile(r"^/test/quit$"), quit_server, "application/json"))
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/quit$"), quit_server, "application/json")
+)
 
 
 def noon(conn, ago):
@@ -455,44 +733,94 @@ def noon(conn, ago):
     reviews on the wrong side of the 04:00 day boundary between 03:00 and 04:00 in the weeks
     after a DST change, which broke the seeded streak."""
     day = streak.review_day(store.now(), conn) - timedelta(days=ago)
-    return datetime.combine(day, datetime.min.time().replace(hour=12)).astimezone(timezone.utc)
+    return datetime.combine(day, datetime.min.time().replace(hour=12)).astimezone(
+        timezone.utc
+    )
 
 
 def seed(conn):
     now = store.now()
     today = store.today(conn)
-    learned = [("What does FSRS stability measure?", "The days until recall probability falls to 90%."),
-               ("Why does `pg_try_advisory_lock` return at once?", "It doesn't wait: it returns false if another session holds the lock."),
-               ("What does a pytest fixture with `yield` run after the test?", "The code after the yield: its teardown.")]
+    learned = [
+        (
+            "What does FSRS stability measure?",
+            "The days until recall probability falls to 90%.",
+        ),
+        (
+            "Why does `pg_try_advisory_lock` return at once?",
+            "It doesn't wait: it returns false if another session holds the lock.",
+        ),
+        (
+            "What does a pytest fixture with `yield` run after the test?",
+            "The code after the yield: its teardown.",
+        ),
+    ]
     for prompt, answer in learned:
-        cid = store.add_card(conn, prompt, answer, "lesson:seed", idea_units=["core idea"])
+        cid = store.add_card(
+            conn, prompt, answer, "lesson:seed", idea_units=["core idea"]
+        )
         for ago in (40, 25, 9):
-            store.record_review(conn, cid, Rating.Good, answer, at=noon(conn, ago),
-                                origin="review" if ago != 40 else "lesson")
+            store.record_review(
+                conn,
+                cid,
+                Rating.Good,
+                answer,
+                at=noon(conn, ago),
+                origin="review" if ago != 40 else "lesson",
+            )
         store.record_review(conn, cid, Rating.Good, answer, at=noon(conn, 3))
-    due = [("A card has stability of 10 days. With desired retention at 0.9, about how many days until it's due?",
-            "About 10 days", "exact", "Stability is the interval at which recall falls to 90%."),
-           ("Why should a test patch `billing.now` rather than `clock.now` after `from clock import now`?",
+    due = [
+        (
+            "A card has stability of 10 days. With desired retention at 0.9, about how many days until it's due?",
+            "About 10 days",
+            "exact",
+            "Stability is the interval at which recall falls to 90%.",
+        ),
+        (
+            "Why should a test patch `billing.now` rather than `clock.now` after `from clock import now`?",
             "billing holds its own reference to now, so patching clock.now doesn't change the name billing looks up.",
-            "free", "Patch where the name is looked up.")]
+            "free",
+            "Patch where the name is looked up.",
+        ),
+    ]
     for prompt, answer, kind, why in due:
-        cid = store.add_card(conn, prompt, answer, "lesson:seed", kind=kind, explanation=why,
-                             idea_units=[] if kind == "exact" else ["billing has its own reference"])
-        store.record_review(conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson")
+        cid = store.add_card(
+            conn,
+            prompt,
+            answer,
+            "lesson:seed",
+            kind=kind,
+            explanation=why,
+            idea_units=[] if kind == "exact" else ["billing has its own reference"],
+        )
+        store.record_review(
+            conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+        )
     # A daily streak: with the learned cards' reviews 3 days ago, days -7 to -3 and -1 have
     # one, and -2 used a freeze: 6 days, 1 freeze, until a review today makes 7 and earns it back.
     streak_day = streak.review_day(now, conn)
-    cid = store.add_card(conn, "Which day does a review at 01:30 count for?", "The evening before.",
-                         "lesson:seed", idea_units=["the evening before"])
+    cid = store.add_card(
+        conn,
+        "Which day does a review at 01:30 count for?",
+        "The evening before.",
+        "lesson:seed",
+        idea_units=["the evening before"],
+    )
     for ago in (7, 6, 5, 4, 1):
-        at = datetime.combine(streak_day - timedelta(days=ago), datetime.min.time().replace(hour=12))
+        at = datetime.combine(
+            streak_day - timedelta(days=ago), datetime.min.time().replace(hour=12)
+        )
         store.record_review(conn, cid, Rating.Good, "", at=at.astimezone(timezone.utc))
     with conn:  # due well after the run, so it changes no screen the tests expect
-        conn.execute("UPDATE cards SET due = ? WHERE id = ?",
-                     ((now + timedelta(days=365)).isoformat(), cid))
+        conn.execute(
+            "UPDATE cards SET due = ? WHERE id = ?",
+            ((now + timedelta(days=365)).isoformat(), cid),
+        )
     streak.add_pause(conn, today + timedelta(days=6), today + timedelta(days=13))
     with conn:
-        conn.execute("INSERT INTO concepts VALUES (?, 'known', ?)", (KNOWN, now.isoformat()))
+        conn.execute(
+            "INSERT INTO concepts VALUES (?, 'known', ?)", (KNOWN, now.isoformat())
+        )
 
 
 if "--seed" in sys.argv:
@@ -500,7 +828,9 @@ if "--seed" in sys.argv:
     fake_book.seed(store.connect())
     join = store.db_path().with_name("join.db")
     fake_book.add(store.connect(join), fake_book.JOIN)
-    threading.Thread(target=api.make_server(port=port + 1, path=join).serve_forever, daemon=True).start()
+    threading.Thread(
+        target=api.make_server(port=port + 1, path=join).serve_forever, daemon=True
+    ).start()
 server = api.make_server(port=port)
 print(f"fake learn on http://127.0.0.1:{port}", flush=True)
 server.serve_forever()
