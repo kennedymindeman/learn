@@ -1538,7 +1538,8 @@ def test_review_microphone(conn, fake, monkeypatch):
     def drive(page):
         page.set_default_timeout(5000)
         page.wait_for_selector("#answer:focus")
-        page.evaluate("""clip => {
+        page.evaluate(
+            """clip => {
             navigator.mediaDevices.getUserMedia = async () => {
                 const audio = new AudioContext(), talk = audio.createBufferSource();
                 const dest = audio.createMediaStreamDestination();
@@ -1548,7 +1549,9 @@ def test_review_microphone(conn, fake, monkeypatch):
                 window.track = dest.stream.getAudioTracks()[0];
                 return dest.stream;
             };
-        }""", list(wav(2.5)))
+        }""",
+            list(wav(2.5)),
+        )
         pending = []
         for edit in (False, True):
             page.wait_for_selector("#answer:focus")
