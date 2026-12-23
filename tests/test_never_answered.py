@@ -190,6 +190,43 @@ def test_a_next_call_right_after_a_card_is_shown_gets_it_again(
     assert move_on()["step_id"] != first["step_id"]
 
 
+def test_a_card_is_shown_from_when_the_write_lock_is_held(conn, fake, monkeypatch):
+    """A slow writer must not use up the second in which a call repeats the card."""
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(seconds=1))
+    at = [store.now()]
+    monkeypatch.setattr(store, "now", lambda: at[0])
+    for n in range(3):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid, pick = session.start(conn), session._pick
+
+    def waited(conn, sid):  # the call started five seconds before it got the lock
+        at[0] += timedelta(seconds=5)
+        return pick(conn, sid)
+
+    monkeypatch.setattr(session, "_pick", waited)
+    first = session.next_step(conn, sid)
+    assert session.next_step(conn, sid)["step_id"] == first["step_id"]
+
+
+def test_a_clock_set_back_does_not_repeat_a_shown_card(conn, fake, monkeypatch):
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(seconds=1))
+    at = [store.now()]
+    monkeypatch.setattr(store, "now", lambda: at[0])
+    for n in range(3):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid = session.start(conn)
+    first = session.next_step(conn, sid)
+    at[0] -= timedelta(minutes=5)
+    assert session.next_step(conn, sid)["step_id"] != first["step_id"]
+
+
+def test_a_shown_card_is_marked_as_no_lesson_text(conn, fake):
+    """So the page draws [[ and ]] in its answer instead of reading a glossary link."""
+    due_card(conn, "Test a file in bash?", answer="[[ -f file ]]")
+    step = session.next_step(conn, session.start(conn))
+    assert step["body"].endswith("[[ -f file ]]") and step["lesson"] is False
+
+
 def first_answer(conn, given):
     """Show, ask and answer a new card, and move on so its grade applies."""
     cid = due_card(conn, "new")

@@ -1987,7 +1987,9 @@
             example: "Worked example",
             synthesis: "Putting it together",
           }[s.kind];
-          h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.body));
+          // A shown card is no lesson text: its [[ ]] are its own, not glossary links.
+          const body = s.lesson === false ? md(s.body) : g(md(s.body));
+          h = (kick ? `<p class="kicker">${kick}</p>` : "") + body;
         } else {
           const tag = s.guess
             ? "Guess first, not scored"

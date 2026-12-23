@@ -952,6 +952,7 @@ def next_step(conn, sid: int) -> dict | None:
     never-answered card being shown gets it again: it overlapped the call that showed it,
     or its reply was lost, and that card is never shown later.
     """
+    called = store.now()
     served = _serial(conn, sid)  # a concurrent call that serves first changes this
     _touch(conn, sid)
     now = store.now().isoformat()
@@ -979,7 +980,7 @@ def next_step(conn, sid: int) -> dict | None:
         if (
             last
             and (last["kind"], last["lesson_id"]) == ("explain", None)
-            and last["served_at"] > (store.now() - SHOWN_AGAIN).isoformat()
+            and abs(called - datetime.fromisoformat(last["served_at"])) < SHOWN_AGAIN
         ):
             step_id = last["id"]
     if current:
@@ -1041,11 +1042,12 @@ def next_step(conn, sid: int) -> dict | None:
                 else:
                     step_id = _pick(conn, sid)
                 if step_id is not None and _serial(conn, sid) == served:
+                    at = store.now().isoformat()  # not `now`: the lock can take a while
                     conn.execute(
                         "UPDATE steps SET session_id = ?, served_at = ?, done_at = CASE"
                         " WHEN kind IN ('question', 'guesses', 'words') THEN NULL ELSE ? END"
                         " WHERE id = ?",
-                        (sid, now, now, step_id),
+                        (sid, at, at, step_id),
                     )
             if step_id is None:
                 return None
@@ -1057,6 +1059,8 @@ def next_step(conn, sid: int) -> dict | None:
         out["diagram"] = diagram
     if step["kind"] == "guesses":  # a section break's guesses, beside their answers
         return out | {"guesses": json.loads(step["body"])}
+    if step["kind"] == "explain" and step["lesson_id"] is None:  # a shown card
+        return out | {"body": step["body"], "lesson": False}
     if step["kind"] != "question":
         return out | {"body": step["body"]}
     return out | _served_question(conn, sid, step)
