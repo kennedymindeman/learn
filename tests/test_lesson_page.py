@@ -12,6 +12,7 @@ from fsrs import Rating
 from playwright.sync_api import expect, sync_playwright
 
 from learn import api, cli, lessons, llm, session, speech, store
+from test_api import wav
 
 CALLERS_GUESS = {
     "options": [
@@ -1507,7 +1508,7 @@ def test_help_excludes_a_second_submission(one_review, monkeypatch):
 
 
 def test_review_microphone(conn, fake, monkeypatch):
-    """A synthetic tone through MediaRecorder, WAV conversion and the real session endpoint."""
+    """Recorded speech through MediaRecorder, WAV conversion and the real session endpoint."""
     for prompt in ("First?", "Second?", "Third?", "Fourth?", "Fifth?"):
         cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
         store.record_review(
@@ -1537,15 +1538,17 @@ def test_review_microphone(conn, fake, monkeypatch):
     def drive(page):
         page.set_default_timeout(5000)
         page.wait_for_selector("#answer:focus")
-        page.evaluate("""() => {
+        page.evaluate("""clip => {
             navigator.mediaDevices.getUserMedia = async () => {
-                const audio = new AudioContext(), tone = audio.createOscillator();
+                const audio = new AudioContext(), talk = audio.createBufferSource();
                 const dest = audio.createMediaStreamDestination();
-                tone.connect(dest); tone.start();
+                talk.buffer = await audio.decodeAudioData(new Uint8Array(clip).buffer);
+                talk.loop = true;
+                talk.connect(dest); talk.start();
                 window.track = dest.stream.getAudioTracks()[0];
                 return dest.stream;
             };
-        }""")
+        }""", list(wav(2.5)))
         pending = []
         for edit in (False, True):
             page.wait_for_selector("#answer:focus")

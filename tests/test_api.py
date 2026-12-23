@@ -1260,20 +1260,26 @@ def test_a_version_that_gives_the_answer_away_before_answering_is_dropped(
             409, {"error": "Couldn't rephrase without giving it away."})
 
 
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
 def wav(seconds=1.0, amplitude=8000, rate=16000, channels=1):
-    """A 220 Hz tone (silence at amplitude 0) as WAV bytes."""
+    """Someone reading aloud, looped and scaled to a peak of `amplitude` (silence at 0), as
+    WAV bytes. The clip is 2.5 s of "Christmas Bells" (Longfellow) read by pkolter for LibriVox,
+    public domain: archive.org/details/short_poetry_001_librivox, from 20.1 s in."""
     import array
     import io
-    import math
     import wave
-    tone = array.array("h", (int(amplitude * math.sin(2 * math.pi * 220 * i / rate))
-                             for i in range(int(seconds * rate)) for _ in range(channels)))
+    said = speech.pcm((FIXTURES / "librivox-christmas-bells.wav").read_bytes())
+    peak = max(map(abs, said))
+    samples = array.array("h", (int(amplitude * said[i % len(said)] / peak)
+                                for i in range(int(seconds * rate)) for _ in range(channels)))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(channels)
         w.setsampwidth(2)
         w.setframerate(rate)
-        w.writeframes(tone.tobytes())
+        w.writeframes(samples.tobytes())
     return buf.getvalue()
 
 
@@ -1383,8 +1389,8 @@ def test_transcribe_errors(call, conn, monkeypatch, capsys):
 
 def test_a_segment_over_a_pause_is_dropped(call, monkeypatch):
     step = first_question(call)
-    tone, pause = wav(1.0), wav(4.0, amplitude=0)
-    clip = tone[:44] + tone[44:] + pause[44:] + tone[44:]  # speech, 4 s pause, speech
+    talk, pause = wav(1.0), wav(4.0, amplitude=0)
+    clip = talk[:44] + talk[44:] + pause[44:] + talk[44:]  # speech, 4 s pause, speech
     clip = clip[:4] + (len(clip) - 8).to_bytes(4, "little") + clip[8:40] + \
         (len(clip) - 44).to_bytes(4, "little") + clip[44:]
     monkeypatch.setattr(speech, "whisper", lambda samples, prompt: [
@@ -1397,9 +1403,6 @@ def test_a_segment_over_a_pause_is_dropped(call, monkeypatch):
     monkeypatch.setattr(speech, "whisper", lambda samples, prompt: [
         segment(" Calls", start=0.0, end=1.0), segment(" up", start=1.01, end=1.19)])
     assert transcribe(call, step["step_id"], wav(2.0))[1] == {"text": "Calls"}
-
-
-FIXTURES = __import__("pathlib").Path(__file__).parent / "fixtures"
 
 
 def wav_chunks(fmt_tag=0xFFFE, subformat=1, extra=b"FLLR\x08\x00\x00\x00" + bytes(8)):
@@ -1422,12 +1425,14 @@ def test_wav_written_by_apple_and_extensible_wav_are_read(call, monkeypatch):
                         or [segment(" heard")])
     # AVAudioFile with Recorder.swift's settings: JUNK and FLLR chunks around fmt.
     apple = (FIXTURES / "avaudiofile-tone.wav").read_bytes()
-    assert transcribe(call, step["step_id"], apple) == (200, {"text": "heard"})
+    assert len(speech.pcm(apple)) == 16000
+    # It is a loud steady tone, which Whisper once heard words in (#9).
+    assert transcribe(call, step["step_id"], apple) == (200, {"text": ""})
     # AVAudioRecorder's own header, from a Mac with no input: no samples, so silence.
     empty = (FIXTURES / "avaudiorecorder-empty.wav").read_bytes()
     assert transcribe(call, step["step_id"], empty) == (200, {"text": ""})
     assert transcribe(call, step["step_id"], wav_chunks()) == (200, {"text": "heard"})
-    assert heard == [16000, 16000]
+    assert heard == [16000]
     assert transcribe(call, step["step_id"], wav_chunks(subformat=3))[0] == 400  # float
     assert transcribe(call, step["step_id"], wav_chunks(fmt_tag=3))[0] == 400
     assert transcribe(call, step["step_id"], wav_chunks()[:30])[0] == 400  # cut short

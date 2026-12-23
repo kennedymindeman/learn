@@ -1,7 +1,8 @@
-"""Spoken answers to text with Whisper (Apple silicon), behind a silence gate (#30).
+"""Spoken answers to text with Whisper (Apple silicon), behind a silence and noise gate (#30, #9).
 
-Whisper invents text on silence ("You", "Thank you."), so quiet audio never reaches it,
-and segments it marks as likely invented are dropped from what it returns."""
+Whisper invents text on silence ("You", "Thank you.") and on steady noise, so audio that is
+quiet or holds no voice never reaches it, and segments it marks as likely invented are dropped
+from what it returns."""
 
 import array
 import math
@@ -17,8 +18,12 @@ RATE = 16000                # the app records 16 kHz mono 16-bit WAV
 FRAMES_PER_S = 50
 FRAME = RATE // FRAMES_PER_S  # 20 ms
 SPEECH_RMS = 300            # a frame this loud (about -40 dBFS) may be speech; room noise isn't
-MIN_SPEECH = 0.2            # seconds of such frames before Whisper hears it, or a segment
-                            # of what it wrote is kept
+MIN_VOICE = 0.5             # the voice detector's own threshold for a chunk that is speech
+VOICE_PAD = 0.2             # seconds kept on each side of one: it hears a word's edges late
+MIN_STEADY = 0.5            # seconds; a shorter burst is no fan, and the detector can miss
+                            # a word that short, so it goes to Whisper unchecked
+MIN_SPEECH = 0.2            # seconds of loud frames near a voice before Whisper hears it,
+                            # or a segment of what it wrote is kept
 MAX_NO_SPEECH = 0.6         # Whisper's own thresholds for a segment it likely invented:
 MIN_LOGPROB = -1.0          # no speech counts only when it is also unsure of the words
 MAX_COMPRESSION = 2.4       # a looping repeat compresses well
@@ -86,9 +91,30 @@ def loud_frames(samples: array.array) -> list[bool]:
             for i in range(0, len(samples) - FRAME + 1, FRAME)]
 
 
-def spoken(loud: list[bool], start: float = 0, end: float = math.inf) -> bool:
-    """Whether the span from `start` to `end` seconds holds enough loud frames."""
-    span = loud[math.ceil(start * FRAMES_PER_S):None if end == math.inf else
+def voiced_frames(samples: array.array) -> list[bool]:
+    """Per 20 ms frame: is it loud, and within VOICE_PAD of a voice? A fan or a tone is loud
+    all through, but Silero's voice detector hears nobody in it. A short burst counts whole."""
+    frames = loud_frames(samples)
+    if not spoken(frames):
+        return frames  # too quiet for Whisper already
+    first, last = frames.index(True), len(frames) - 1 - frames[::-1].index(True)
+    if last - first + 1 < MIN_STEADY * FRAMES_PER_S:
+        return frames
+    from pysilero_vad import SileroVoiceActivityDetector
+    voice = SileroVoiceActivityDetector()  # it remembers what it heard, so one per clip
+    size = voice.chunk_samples()
+    near = set()
+    for i in range(0, len(samples), size):
+        chunk = samples[i:i + size].tobytes().ljust(voice.chunk_bytes(), b"\0")
+        if voice(chunk) > MIN_VOICE:
+            near.update(range(math.floor((i / RATE - VOICE_PAD) * FRAMES_PER_S),
+                              math.ceil(((i + size) / RATE + VOICE_PAD) * FRAMES_PER_S)))
+    return [loud and i in near for i, loud in enumerate(frames)]
+
+
+def spoken(said: list[bool], start: float = 0, end: float = math.inf) -> bool:
+    """Whether the span from `start` to `end` seconds holds enough frames of speech."""
+    span = said[math.ceil(start * FRAMES_PER_S):None if end == math.inf else
                 math.floor(end * FRAMES_PER_S)]  # whole frames inside the span
     return sum(span) >= MIN_SPEECH * FRAMES_PER_S
 
@@ -152,8 +178,8 @@ def transcribe(conn, step_id: int | None, wav: bytes) -> str:
     with no vocabulary prompt); "" when he said nothing."""
     card = None if step_id is None else _card(conn, step_id)
     samples = pcm(wav)
-    loud = loud_frames(samples)
-    if not spoken(loud):
+    voiced = voiced_frames(samples)
+    if not spoken(voiced):
         return ""
     cards = [r[0] for r in conn.execute(
         "SELECT body FROM steps WHERE item_id = ? AND kind = 'explain' GROUP BY body"
@@ -163,8 +189,8 @@ def transcribe(conn, step_id: int | None, wav: bytes) -> str:
                            or "")
     except Exception as e:
         raise llm.Unavailable("transcription failed; try again") from e
-    # A segment over a pause is Whisper's invention, however sure it is.
+    # A segment over a pause, or over noise alone, is Whisper's invention, however sure it is.
     return " ".join(s["text"].strip() for s in segments
                     if not (s["no_speech_prob"] > MAX_NO_SPEECH and s["avg_logprob"] < MIN_LOGPROB)
                     and s["compression_ratio"] <= MAX_COMPRESSION
-                    and spoken(loud, s["start"], s["end"]) and s["text"].strip())
+                    and spoken(voiced, s["start"], s["end"]) and s["text"].strip())
