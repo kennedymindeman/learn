@@ -504,6 +504,23 @@ final class OneCardSessionTests: XCTestCase {
     }
   }
 
+  /// Another server's card with the same id isn't handed the draft.
+  func testADraftStaysWithItsQuestion() async {
+    api.nexts = [.success(question(step: 3, card: 7))]
+    let m = tapped(7)
+    await m.begin()
+    m.setDraft("typed")
+    await m.end()
+    var other = question(step: 4, card: 7)
+    other.prompt = "Who?"
+    api.nexts = [.success(other)]
+    let later = tapped(7)
+    await later.begin()
+    XCTAssertEqual(later.snap?.draft, "")
+    XCTAssertEqual(later.snap?.drafts, [7: "typed"])
+    XCTAssertNil(later.snap?.draftNotice)
+  }
+
   /// "Try again" on the refused card fails too, and he closes: the answer is still kept. So
   /// is a half-typed one in a session the server lost.
   func testClosingAfterAFailedRetryKeepsTheAnswer() async {

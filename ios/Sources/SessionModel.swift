@@ -33,6 +33,9 @@ struct Snapshot: Codable, Equatable {
   var draft = ""
   /// Unsent drafts by card id: a card served again gets its draft back.
   var drafts: [Int: String] = [:]
+  /// The question each draft answers: on another server, or after a reset database, the
+  /// same id is another card.
+  var prompts: [Int: String]?
   /// Rejected drafts stay with their cards. Also tell the user on the first screen
   /// after a rejection, even if the server sends a different card or no card at all.
   var rejectedCards: Set<Int>?
@@ -89,6 +92,7 @@ struct Snapshot: Codable, Equatable {
     s.drafts = drafts
     // A tap among options, or a guess, isn't an answer he wrote.
     if step?.isGuess == true || step?.type == "mc", let card = step?.cardId { s.drafts[card] = nil }
+    s.prompts = prompts?.filter { s.drafts[$0.key] != nil }
     s.spoken = spoken?.filter { s.drafts[$0.key] != nil }
     s.rejectedCards = rejectedCards?.filter { s.drafts[$0] != nil }
     return s
@@ -122,15 +126,32 @@ struct Snapshot: Codable, Equatable {
   /// Refresh from the same session, even after a relaunch. Never retry the expired step.
   mutating func rejectAnswer(_ answer: String) {
     guard let card = step?.cardId, step?.isGuess != true else { return }
-    drafts[card] = draft.isEmpty ? answer : draft
+    keep(draft.isEmpty ? answer : draft, for: card)
     rejectedCards = (rejectedCards ?? []).union([card])
     lastRejectedCard = card
     step = nil
     draft = ""
   }
 
+  mutating func keep(_ text: String, for card: Int) {
+    drafts[card] = text
+    prompts = (prompts ?? [:]).merging([card: step?.prompt ?? ""]) { $1 }
+  }
+
+  /// The kept draft for the card just served, back in the box.
+  mutating func takeDraft() {
+    draft = ""
+    guard let card = step?.cardId, let kept = drafts[card] else { return }
+    if let asked = prompts?[card], asked != step?.prompt {
+      rejectedCards?.remove(card)
+    } else {
+      draft = kept
+    }
+  }
+
   mutating func clearDraft(for card: Int) {
     drafts[card] = nil
+    prompts?[card] = nil
     spoken?[card] = nil
     rejectedCards?.remove(card)
     if lastRejectedCard == card { lastRejectedCard = nil }
@@ -318,6 +339,7 @@ final class SessionModel: ObservableObject {
       bookId: section?.bookId)
     let before = last ?? Self.saved(Self.unsentKey)
     snap?.drafts = before?.drafts ?? [:]
+    snap?.prompts = before?.prompts
     snap?.spoken = before?.spoken
     snap?.rejectedCards = before?.rejectedCards
     snap?.lastRejectedCard = before?.lastRejectedCard
@@ -423,8 +445,7 @@ final class SessionModel: ObservableObject {
         let other = $0.tapped != nil && step.done != true && step.cardId != $0.tapped
         $0.tapNotice = other ? Snapshot.tapNotDue : nil
         $0.tapped = nil
-        let drafts = $0.drafts
-        $0.draft = step.cardId.flatMap { drafts[$0] } ?? ""
+        $0.takeDraft()
         $0.answer = nil
         $0.submitted = nil
         $0.feedback = nil
@@ -502,7 +523,7 @@ final class SessionModel: ObservableObject {
         if text.isEmpty {
           $0.clearDraft(for: card)
         } else {
-          $0.drafts[card] = text
+          $0.keep(text, for: card)
         }
       }
     }
