@@ -75,7 +75,7 @@ What the benchmark supports:
 
 **SuperMemo**
 
-- **SM-2 (1990):** "I(1):=1… I(2):=6… I(n):=I(n-1)_EF". "EF':=EF+(0.1-(5-q)_(0.08+(5-q)*0.02))", with EF starting at 2.5 and a floor of 1.3. "If the quality response was lower than 3 then start repetitions for the item from the beginning". ([SM-2](https://super-memory.com/english/ol/sm2.htm)). Official doc; strong as a definition.
+- **SM-2 (1990):** `I(1):=1… I(2):=6… I(n):=I(n-1)*EF`. `EF':=EF+(0.1-(5-q)*(0.08+(5-q)*0.02))`, with EF starting at 2.5 and a floor of 1.3. "If the quality response was lower than 3 then start repetitions for the item from the beginning". ([SM-2](https://super-memory.com/english/ol/sm2.htm)). Official doc; strong as a definition.
 - **The two-component model of memory:** [Woźniak et al. 1995](https://doi.org/10.55782/ane-1995-1090), a short theoretical/empirical paper.
 - **SM-20:** described only as "the latest version"; it uses machine learning and targets about 90% recall. No public benchmark. ([SuperMemo method](https://www.supermemo.com/en/supermemo-method)).
 - **FSRS vs SuperMemo, run by the FSRS team:**

@@ -37,6 +37,8 @@ def whisper(samples: array.array, prompt: str) -> list[dict]:
         import mlx_whisper
         import numpy as np
     except ModuleNotFoundError as e:
+        if e.name != "mlx_whisper":
+            raise  # installed, but broken: say what is missing
         raise llm.Unavailable(MISSING) from e
 
     audio = np.frombuffer(samples, dtype=np.int16).astype(np.float32) / 32768
@@ -143,6 +145,8 @@ def vocabulary(prompt: str, cards: list[str], answer: str) -> str:
             get_tokenizer,  # the tokenizer only: no model loads
         )
     except ModuleNotFoundError as e:
+        if e.name != "mlx_whisper":
+            raise  # installed, but broken: say what is missing
         raise llm.Unavailable(MISSING) from e
 
     tokens = get_tokenizer(True, num_languages=100).encode

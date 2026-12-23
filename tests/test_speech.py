@@ -13,11 +13,22 @@ MISSING = {
 }
 
 
+class Absent:
+    """Fails an import of mlx_whisper as Python does where it isn't installed."""
+
+    def find_spec(self, name, path=None, target=None):
+        if name == "mlx_whisper":
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+
 @pytest.fixture(autouse=True)
-def not_installed(monkeypatch):
+def absent(monkeypatch):
     monkeypatch.setattr(speech, "whisper", whisper)
-    for name in ("mlx_whisper", "mlx_whisper.tokenizer"):
-        monkeypatch.setitem(sys.modules, name, None)  # importing it now fails
+    for name in [m for m in sys.modules if m.split(".")[0] == "mlx_whisper"]:
+        monkeypatch.delitem(sys.modules, name)
+    finder = Absent()
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    return finder
 
 
 def test_a_spoken_answer_says_why_it_cannot_be_transcribed(call):  # noqa: F811
@@ -33,3 +44,25 @@ def test_a_spoken_answer_says_why_it_cannot_be_transcribed(call):  # noqa: F811
 def test_serve_starts_with_one_line_instead_of_a_traceback(capsys):
     speech.warm().join()
     assert capsys.readouterr().err == MISSING["error"] + "\n"
+
+
+@pytest.fixture
+def broken(monkeypatch, tmp_path, absent):
+    """mlx-whisper is there, but a module it needs isn't."""
+    package = tmp_path / "mlx_whisper"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "tokenizer.py").write_text("import a_missing_part")
+    sys.meta_path.remove(absent)
+    monkeypatch.syspath_prepend(tmp_path)
+    yield package
+    sys.modules.pop("mlx_whisper", None)
+
+
+def test_a_broken_install_is_not_called_a_missing_one(broken):
+    with pytest.raises(ModuleNotFoundError, match="a_missing_part"):
+        speech.vocabulary("a prompt", ["a card"], "an answer")
+    sys.modules.pop("mlx_whisper", None)
+    (broken / "__init__.py").write_text("import a_missing_part")
+    with pytest.raises(ModuleNotFoundError, match="a_missing_part"):
+        whisper([], "")
