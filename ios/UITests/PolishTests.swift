@@ -116,8 +116,10 @@ final class PolishTests: XCTestCase {
     XCTFail("no \(until) came up")
   }
 
+  /// In place of any text a test before left unsent on this card.
   func answer(_ s: String) {
     el("answerField").tap()
+    el("answerField").typeKey("a", modifierFlags: .command)
     el("answerField").typeText(s)
   }
 
