@@ -23,6 +23,7 @@ MAX_NO_SPEECH = 0.6  # Whisper's own thresholds for a segment it likely invented
 MIN_LOGPROB = -1.0  # no speech counts only when it is also unsure of the words
 MAX_COMPRESSION = 2.4  # a looping repeat compresses well
 MAX_PROMPT_TOKENS = 223  # Whisper keeps only the last 223 tokens of a prompt
+MISSING = "spoken answers need an Apple silicon Mac: mlx-whisper isn't installed"
 
 _lock = (
     threading.Lock()
@@ -32,8 +33,11 @@ _lock = (
 def whisper(samples: array.array, prompt: str) -> list[dict]:
     """The only call into the model, which loads on first use; mlx_whisper keeps it loaded.
     Returns Whisper's segments: text, no_speech_prob, compression_ratio."""
-    import mlx_whisper
-    import numpy as np
+    try:
+        import mlx_whisper
+        import numpy as np
+    except ModuleNotFoundError as e:
+        raise llm.Unavailable(MISSING) from e
 
     audio = np.frombuffer(samples, dtype=np.int16).astype(np.float32) / 32768
     with _lock:
@@ -46,13 +50,16 @@ def warm() -> threading.Thread:
     """Load the model in the background as the service starts, so the first spoken answer
     after a restart doesn't wait about 20 s for it (#115). A second of silence goes through
     the same call the transcribe routes use, so it fills the cache they read. A failure
-    (no model, no network) ends only this thread: its traceback goes to the log."""
-    thread = threading.Thread(
-        target=whisper,
-        args=(array.array("h", bytes(2 * RATE)), ""),
-        name="whisper-warm",
-        daemon=True,
-    )
+    (no model, no network) ends only this thread: its traceback goes to the log, or one
+    line where mlx-whisper isn't installed."""
+
+    def load():
+        try:
+            whisper(array.array("h", bytes(2 * RATE)), "")
+        except llm.Unavailable as e:
+            print(e, file=sys.stderr)
+
+    thread = threading.Thread(target=load, name="whisper-warm", daemon=True)
     thread.start()
     return thread
 
@@ -131,9 +138,12 @@ def vocabulary(prompt: str, cards: list[str], answer: str) -> str:
     roots = tuple(
         {_root(w) for w in set(_parts(answer)) - set(_parts(prompt)) if len(w) >= 3}
     )
-    from mlx_whisper.tokenizer import (
-        get_tokenizer,  # the tokenizer only: no model loads
-    )
+    try:
+        from mlx_whisper.tokenizer import (
+            get_tokenizer,  # the tokenizer only: no model loads
+        )
+    except ModuleNotFoundError as e:
+        raise llm.Unavailable(MISSING) from e
 
     tokens = get_tokenizer(True, num_languages=100).encode
     words = prompt.split() + [
@@ -198,6 +208,8 @@ def transcribe(conn, step_id: int | None, wav: bytes) -> str:
         segments = whisper(
             samples, card and vocabulary(card["prompt"], cards, card["answer"]) or ""
         )
+    except llm.Unavailable:  # not installed: trying again won't help
+        raise
     except Exception as e:
         raise llm.Unavailable("transcription failed; try again") from e
     # A segment over a pause is Whisper's invention, however sure it is.
