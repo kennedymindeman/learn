@@ -81,8 +81,8 @@ def test_drill_fetches_pr_with_gh(monkeypatch, conn):
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(llm, "ask", lambda p: ({"questions": []}, "m"))
-    cli.drill("kennedymindeman/dotfiles#12", inp=script(), conn=conn)
-    assert calls == [["gh", "pr", "diff", "12", "-R", "kennedymindeman/dotfiles"]]
+    cli.drill("example-owner/example-repo#12", inp=script(), conn=conn)
+    assert calls == [["gh", "pr", "diff", "12", "-R", "example-owner/example-repo"]]
 
 
 def test_blank_answer_is_again_without_llm(conn):
