@@ -22,6 +22,7 @@ EXACT = Scheduler(
 @pytest.fixture(autouse=True)
 def no_fuzz(monkeypatch):
     monkeypatch.setattr(store, "scheduler", EXACT)
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(0))  # cards read at once
 
 
 @pytest.fixture
@@ -140,10 +141,10 @@ def test_a_question_left_open_after_showing_is_asked_again_not_shown(conn, fake)
     assert play(conn, session.start(conn, replaces=sid)) == [("ask", "new")]
 
 
-def test_two_next_calls_at_once_serve_the_same_card(conn, fake, call, monkeypatch):
+def test_two_next_calls_at_once_serve_the_same_card(conn, fake, monkeypatch):
     for n in range(3):
         due_card(conn, f"new {n}", days=60 - n)
-    sid = call("POST", "/sessions", {})[1]["session_id"]
+    sid = session.start(conn)
     both, touch = threading.Barrier(2, timeout=10), session._touch
 
     def together(conn, sid):  # neither has served a card when both have started
@@ -152,19 +153,41 @@ def test_two_next_calls_at_once_serve_the_same_card(conn, fake, call, monkeypatc
 
     monkeypatch.setattr(session, "_touch", together)
     got = []
-    threads = [
-        threading.Thread(
-            target=lambda: got.append(call("POST", f"/sessions/{sid}/next", {}))
-        )
-        for _ in range(2)
-    ]
+
+    def move_on():
+        own = store.connect()
+        got.append(session.next_step(own, sid)["step_id"])
+        own.close()
+
+    threads = [threading.Thread(target=move_on) for _ in range(2)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert [code for code, _ in got] == [200, 200]
-    assert len({step["step_id"] for _, step in got}) == 1
+    assert len(got) == 2 and len(set(got)) == 1
     assert conn.execute("SELECT count(*) FROM steps").fetchone()[0] == 1
+
+
+def test_a_next_call_right_after_a_card_is_shown_gets_it_again(
+    conn, fake, call, monkeypatch
+):
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(seconds=1))
+    at = [store.now()]
+    monkeypatch.setattr(store, "now", lambda: at[0])
+    for n in range(3):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+
+    def move_on():
+        return call("POST", f"/sessions/{sid}/next", {})[1]
+
+    first = move_on()
+    at[0] += timedelta(milliseconds=900)  # an overlapping call, or a quick retry
+    again = move_on()
+    assert (again["step_id"], again["body"]) == (first["step_id"], first["body"])
+    assert conn.execute("SELECT count(*) FROM steps").fetchone()[0] == 1
+    at[0] += timedelta(milliseconds=100)
+    assert move_on()["step_id"] != first["step_id"]
 
 
 def first_answer(conn, given):

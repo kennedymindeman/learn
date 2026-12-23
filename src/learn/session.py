@@ -23,6 +23,7 @@ BUDGET_RAISE_AFTER = 7  # days running with due reviews all done, then one minut
 FORECAST_WEEKS = 4
 RETRY_GAP = 3  # other cards between a miss and its retry, or a card shown and asked
 EXPLAIN_SECONDS = 20  # reading time per explanation card
+SHOWN_AGAIN = timedelta(seconds=1)  # a next call this soon repeats a shown card
 QUESTION_SECONDS = 45  # per question until attempts are timed
 STALE_AFTER = timedelta(minutes=30)  # an idle session's open cards can be reclaimed
 MAX_GRADE_TRIES = 3  # then the attempt waits for a manual grade
@@ -947,7 +948,9 @@ def next_step(conn, sid: int) -> dict | None:
     """Move on from the current card and serve the next; None when nothing is left now.
 
     An unanswered question is served again: every question needs an attempt.
-    Explanation-type steps count as seen once served.
+    Explanation-type steps count as seen once served. But a call within SHOWN_AGAIN of a
+    never-answered card being shown gets it again: it overlapped the call that showed it,
+    or its reply was lost, and that card is never shown later.
     """
     served = _serial(conn, sid)  # a concurrent call that serves first changes this
     _touch(conn, sid)
@@ -967,6 +970,18 @@ def next_step(conn, sid: int) -> dict | None:
     ):
         recover(conn)  # its card may be left open in a session that has since stopped
     step_id, held = None, None
+    if not current:
+        last = conn.execute(
+            "SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+            " ORDER BY served_at DESC, id DESC LIMIT 1",
+            (sid,),
+        ).fetchone()
+        if (
+            last
+            and (last["kind"], last["lesson_id"]) == ("explain", None)
+            and last["served_at"] > (store.now() - SHOWN_AGAIN).isoformat()
+        ):
+            step_id = last["id"]
     if current:
         att = conn.execute(
             "SELECT * FROM attempts WHERE step_id = ?", (current["id"],)
