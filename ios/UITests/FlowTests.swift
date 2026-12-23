@@ -351,11 +351,14 @@ final class FlowTests: XCTestCase {
     XCTAssertFalse(el("breakOffer").waitForExistence(timeout: 3))
   }
 
+  /// fake_serve's second server listens on the port after the first's.
+  var joinPort: Int { (URL(string: env["BASE_URL"] ?? "")?.port ?? 8791) + 1 }
+
   /// Never started: "Where are you?" sets the last chapter finished in one move that joins
   /// the book there. A chapter inside the second section joins the first, with no break
   /// for it. Moved back to 0 afterwards, the card stays a bookmark, not the setup.
   func testBookJoin() {
-    app.launchArguments = ["-baseURL", "http://127.0.0.1:8792"]  // fake_serve's second server
+    app.launchArguments = ["-baseURL", "http://127.0.0.1:\(joinPort)"]  // fake_serve's second server
     app.launch()
     if el("endSession").waitForExistence(timeout: 3) { el("endSession").tap() }  // left by a failed test
     wait(el("chapterPicker"))
@@ -560,7 +563,7 @@ final class FlowTests: XCTestCase {
   /// relaunched, it comes back on the question; Check answer finds the session gone and
   /// goes back to Today, where it stays. On fake_serve's second server, after testBookJoin.
   func testLostSession() {
-    app.launchArguments = ["-baseURL", "http://127.0.0.1:8792"]
+    app.launchArguments = ["-baseURL", "http://127.0.0.1:\(joinPort)"]
     app.launch()
     if el("chapterPicker").waitForExistence(timeout: 5) {  // run on its own: join the book first
       el("chapterPicker").tap()
@@ -573,7 +576,7 @@ final class FlowTests: XCTestCase {
     if el("answerField").exists { type("Half an answer") } else { el("option").tap() }
     shot("s01-question-before-loss")
     app.terminate()
-    post("/test/lose-sessions", port: 8792)
+    post("/test/lose-sessions", port: joinPort)
     app.launch()
     wait(el("checkAnswer"))  // back on the question, as saved
     XCTAssertTrue(el("checkAnswer").isEnabled)
