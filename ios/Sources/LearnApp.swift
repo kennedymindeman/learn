@@ -47,11 +47,14 @@ struct RootView: View {
     .onChange(of: scenePhase) { _, phase in
       // A review the server recorded while the app wasn't looking: skip tonight's.
       // No answer to the timezone: the check's GET would only wait out a second timeout.
-      if phase != .inactive {
+      if phase != .inactive, !TestHost.active {
         let time = phase == .background && OneCard.on ? BackgroundTime() : nil
         Task {
           defer { time?.end() }
-          do { try await client.sendTimezone() } catch is URLError { return } catch {}
+          do { try await client.sendTimezone() } catch is URLError {
+            if OneCard.on { await Reminder.refresh() }  // from the saved cards
+            return
+          } catch {}
           await Reminder.check(client)
         }
       }
@@ -61,8 +64,7 @@ struct RootView: View {
       openTapped()
       // Relaunched mid-session: go straight back to the card he was on.
       // (Not as the unit tests' host: they own the saved session.)
-      let testHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-      if model == nil, !testHost, SessionModel.saved() != nil { open() }
+      if model == nil, !TestHost.active, SessionModel.saved() != nil { open() }
       KeyboardDismisser.install()
       UITabBar.appearance().backgroundColor = UIColor(
         red: 18 / 255, green: 17 / 255, blue: 16 / 255, alpha: 0.94)
@@ -73,9 +75,10 @@ struct RootView: View {
   func open(section: BookBreak? = nil) { model = SessionModel(client: client, section: section) }
 
   /// Open the tapped ping's card. An unfinished session wins, open or saved: SessionModel
-  /// goes back to it. One that is closing keeps the tap for onDismiss.
+  /// goes back to it. One that is closing keeps the tap for onDismiss. As the unit tests'
+  /// host, their taps aren't for this app.
   func openTapped() {
-    guard let card = taps.card else { return }
+    guard !TestHost.active, let card = taps.card else { return }
     if let model {
       guard !model.closing else { return }
       Task { await model.one(card) }

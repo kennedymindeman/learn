@@ -59,6 +59,7 @@ struct TodayView: View {
   @State private var today: TodayStatus?
   @AppStorage("reminder.on") private var reminderOn = true
   @AppStorage("onecard.on") private var oneCardOn = false
+  @AppStorage(OneCard.cardsKey) private var oneCards: Data?
   @State private var reminderDenied = false
   @State private var books: [Book] = []
   @State private var moving = false
@@ -139,6 +140,7 @@ struct TodayView: View {
     }
     .task { await pollPending() }
     .sheet(item: $lookingUp) { b in LookupSheet(model: LookupModel(api: client, book: b.bookId)) }
+    .closesForPing { lookingUp = nil }
   }
 
   // MARK: Pieces
@@ -358,7 +360,9 @@ struct TodayView: View {
           reminderDenied && (reminderOn || oneCardOn)
             ? "Notifications are off for learn in iOS Settings."
             : oneCardOn
-              ? OneCard.settings.summary : "\(Reminder.time), skipped once you've reviewed"
+              ? oneCards == nil
+                ? "Waiting for your cards from the server" : OneCard.settings.summary
+              : "\(Reminder.time), skipped once you've reviewed"
         )
         .font(.system(size: 13)).foregroundStyle(Color.text2)
       }

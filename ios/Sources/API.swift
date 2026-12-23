@@ -319,6 +319,19 @@ extension APIClient: SessionAPI {}
 
 // MARK: - Client
 
+/// The unit tests run inside the real app, whose saved or default server can be a real one.
+enum TestHost {
+  static var active: Bool {
+    ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+      || NSClassFromString("XCTestCase") != nil
+  }
+
+  /// In a test host only names that can't exist (RFC 6761), which tests answer themselves.
+  static func mayReach(_ url: URL) -> Bool {
+    !active || url.host()?.hasSuffix(".invalid") == true
+  }
+}
+
 struct APIClient {
   var baseURL: String
 
@@ -382,7 +395,10 @@ struct APIClient {
     // A plus sign in a query reads as a space.
     let time = until.ISO8601Format().replacingOccurrences(of: "Z", with: "%2B00:00")
     let l: List = try await call("GET", "reviews/upcoming?until=\(time)&limit=\(limit)")
-    return l.cards.compactMap(\.card)
+    let cards = l.cards.compactMap(\.card)
+    // Not one time could be read: that isn't "nothing due".
+    if cards.isEmpty, !l.cards.isEmpty { throw URLError(.cannotParseResponse) }
+    return cards
   }
 
   func books() async throws -> [Book] {
@@ -527,6 +543,7 @@ struct APIClient {
     else {
       throw APIError.badURL(baseURL)
     }
+    guard TestHost.mayReach(url) else { throw URLError(.notConnectedToInternet) }
     var req = URLRequest(url: url, timeoutInterval: timeout)
     req.httpMethod = method
     req.setValue(TimeZone.current.identifier, forHTTPHeaderField: "X-Timezone")

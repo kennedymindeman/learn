@@ -488,6 +488,7 @@ final class FakeCenter: ReminderCenter {
     pending[request.identifier] = Calendar.current.date(from: when)
     contents.append(request.content)
   }
+  func pendingIds() async -> Set<String> { Set(pending.keys) }
   /// The clock reaches `now`: requests due by then have gone off.
   func fire(until now: Date) { pending = pending.filter { $0.value > now } }
   func removePendingNotificationRequests(withIdentifiers ids: [String]) {
@@ -510,7 +511,7 @@ final class FakeCenter: ReminderCenter {
     Reminder.center = UNUserNotificationCenter.current()
     for k in [
       "reminder.on", "reminder.hour", "reminder.minute", "reminder.reviewedDay", "onecard.on",
-      "onecard.log",
+      "onecard.log", "onecard.perDay", "onecard.start", "onecard.end", OneCard.cardsKey,
     ] {
       UserDefaults.standard.removeObject(forKey: k)
     }

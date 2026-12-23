@@ -13,9 +13,14 @@ final class FakeAPI: SessionAPI {
   var lessons: [Int: LessonStatus] = [:]
   var ungraded: [Ungraded] = []
   var calls: [String] = []
+  var beforeNeedsGradeReply: (() async -> Void)?
 
   func needsGrade() async throws -> [Ungraded] {
     calls.append("needsGrade")
+    if let hook = beforeNeedsGradeReply {
+      beforeNeedsGradeReply = nil
+      await hook()
+    }
     return ungraded
   }
 
@@ -155,8 +160,14 @@ func feedback(_ aid: Int, final: String? = "good") -> Feedback {
 }
 @MainActor
 final class SessionModelTests: XCTestCase {
-  override func setUp() { UserDefaults.standard.removeObject(forKey: SessionModel.key) }
-  override func tearDown() { UserDefaults.standard.removeObject(forKey: SessionModel.key) }
+  override func setUp() { clear() }
+  override func tearDown() { clear() }
+
+  func clear() {
+    for k in [SessionModel.key, SessionModel.unsentKey] {
+      UserDefaults.standard.removeObject(forKey: k)
+    }
+  }
 
   func model(
     _ api: FakeAPI, on step: Step, draft: String = "",

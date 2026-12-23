@@ -19,6 +19,7 @@ POST /test/review-cards adds two due review cards whose Why is long.
 POST /test/long-card adds a due review card whose question is 60 words long.
 POST /test/two-part-card adds a due review card that asks two things.
 POST /test/ping sends the simulator SIM_UDID a one-card notification for the newest of those cards.
+POST /test/upcoming-down makes GET /reviews/upcoming fail, or work again.
 POST /test/quit stops the server.
 POST /test/reason-cards adds two due review cards and a due book card for "I don't get this"'s
 reasons; POST /test/reasons answers with the reasons logged, the cards flagged unclear and
@@ -715,6 +716,35 @@ def ping(conn, body):
 
 
 api.ROUTES.insert(0, ("POST", re.compile(r"^/test/ping$"), ping, "application/json"))
+
+
+upcoming_down = False
+
+
+def toggle_upcoming(conn, body):
+    global upcoming_down
+    upcoming_down = not upcoming_down
+    return 200, {"down": upcoming_down}
+
+
+def upcoming(conn, body):
+    if upcoming_down:
+        return 503, {"error": "down for the test"}
+    return api.get_upcoming(conn, body)
+
+
+api.ROUTES.insert(
+    0,
+    (
+        "POST",
+        re.compile(r"^/test/upcoming-down$"),
+        toggle_upcoming,
+        "application/json",
+    ),
+)
+api.ROUTES.insert(
+    0, ("GET", re.compile(r"^/reviews/upcoming$"), upcoming, "application/json")
+)
 
 
 def quit_server(conn, body):

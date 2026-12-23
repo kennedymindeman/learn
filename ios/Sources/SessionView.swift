@@ -31,7 +31,7 @@ struct SessionView: View {
               close()
             }
           }, edit: { editing = true })
-        if let notice = model.snap?.draftNotice {
+        if let notice = model.snap?.draftNotice ?? model.snap?.tapNotice {
           Label(notice, systemImage: "exclamationmark.circle")
             .font(.subheadline)
             .foregroundStyle(Color.text1)

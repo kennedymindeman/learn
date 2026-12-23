@@ -6,9 +6,14 @@ protocol ReminderCenter {
   func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
   func add(_ request: UNNotificationRequest) async throws
   func removePendingNotificationRequests(withIdentifiers: [String])
+  func pendingIds() async -> Set<String>
 }
 
-extension UNUserNotificationCenter: ReminderCenter {}
+extension UNUserNotificationCenter: ReminderCenter {
+  func pendingIds() async -> Set<String> {
+    Set(await pendingNotificationRequests().map(\.identifier))
+  }
+}
 
 /// At most one reminder a day, in the evening, at a time and cue he picks, never loss-framed.
 /// It is skipped for a day once he has reviewed in it (GET /today), and queued a week ahead,
@@ -92,35 +97,55 @@ enum Reminder {
 
   @MainActor private static var queue: Task<Void, Never>?
 
+  /// One change to the queue at a time, in the order asked for. Nothing in it waits for the
+  /// server or for him.
+  @MainActor @discardableResult
+  static func inTurn(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    let before = queue
+    let task = Task { @MainActor in
+      await before?.value
+      await work()
+    }
+    queue = task
+    return task
+  }
+
+  @MainActor private static var asks = 0
+  @MainActor private static var landed = 0
+
   /// Queue the reminders again from the current settings. False when notifications are
   /// turned off for learn in iOS Settings. Removing and adding run one call at a time, so an
   /// earlier call still queueing can't add tonight's back after a later one saw the review;
   /// the permission ask comes first, so a prompt left open doesn't hold the calls after it.
-  /// One-card pings need `client` for the cards; without it those queued stay.
+  /// One-card pings are queued at once from the saved cards, then again if `client` has newer.
   @MainActor @discardableResult
-  static func refresh(_ client: (any SessionAPI)? = nil, now: Date = .now) async -> Bool {
+  static func refresh(_ client: (any SessionAPI)? = nil, now: Date? = nil) async -> Bool {
     var allowed = true
-    // Turned off: at once, not after a fetch still under way.
-    if !OneCard.on { OneCard.clear(now: now) }
     if on || OneCard.on {
       allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) == true
     }
-    let before = queue
-    let task = Task { @MainActor in
-      _ = await before?.value
-      await requeue(now: now, allowed: allowed, client: client)
-    }
-    queue = task
-    await task.value
+    await inTurn { await requeue(now: now ?? .now, allowed: allowed) }.value
+    guard allowed, OneCard.on, let client else { return allowed }
+    asks += 1
+    let ask = asks
+    let until = (now ?? .now).addingTimeInterval(Double(OneCard.ahead) * 86400)
+    // Turned off, or a later ask answered, while these were on their way: not these.
+    guard let cards = try? await client.upcoming(until: until, limit: 30), OneCard.on, ask > landed
+    else { return allowed }
+    landed = ask
+    OneCard.cards = cards
+    await inTurn { await requeue(now: now ?? .now, allowed: allowed) }.value
     return allowed
   }
 
-  @MainActor private static func requeue(now: Date, allowed: Bool, client: (any SessionAPI)?) async
-  {
+  @MainActor private static func requeue(now: Date, allowed: Bool) async {
     center.removePendingNotificationRequests(
       withIdentifiers: [id] + (0..<ahead).map { "\(id).\($0)" })
-    if OneCard.on, allowed { return await OneCard.requeue(now: now, client: client) }
-    OneCard.clear(now: now)
+    await OneCard.clear(now: now)
+    if !OneCard.on { OneCard.cards = nil }  // old by the time it is on again
+    if allowed, OneCard.on, let cards = OneCard.cards {
+      return await OneCard.queue(cards, now: now)
+    }
     guard on, allowed else { return }
     let cue = d.string(forKey: "reminder.cue") ?? ""
     let reviewed = d.double(forKey: "reminder.reviewedDay") == reviewDay(now).timeIntervalSince1970
@@ -149,6 +174,7 @@ struct ReminderView: View {
   @AppStorage("onecard.perDay") private var perDay = OneCard.Settings().perDay
   @AppStorage("onecard.start") private var start = OneCard.Settings().start
   @AppStorage("onecard.end") private var end = OneCard.Settings().end
+  @AppStorage(OneCard.cardsKey) private var cards: Data?
   /// The hours on screen: saved only once the end is after the start.
   @State private var window = OneCard.settings
   @State private var denied = false
@@ -160,12 +186,16 @@ struct ReminderView: View {
       return "Pick an end time after the start. Until then, your last times stay."
     }
     if oneCard && denied { return Self.off }
+    if oneCard && cards == nil {
+      return "Waiting for the server to send your cards. "
+        + (on ? "The evening reminder stays until they come." : "Nothing will ask until they come.")
+    }
     return
       "Each notification asks one card that's due. After two without an answer, it stays quiet until you answer a card or the next day starts."
   }
 
   var eveningNote: String {
-    if oneCard { return "Waits while one card at a time is on." }
+    if oneCard && cards != nil { return "Waits while one card at a time is on." }
     return denied ? Self.off : "One reminder a day at most, skipped once you've reviewed that day."
   }
 

@@ -20,14 +20,20 @@ final class OneCardPlanTests: XCTestCase {
   }
 
   func plan(
-    _ now: Date, _ s: OneCard.Settings = .init(), sent: [OneCard.Ping] = [], answered: Int = 0,
+    _ now: Date, _ s: OneCard.Settings = .init(), sent: [OneCard.Ping] = [],
     cards: [OneCard.Card]
   ) -> [OneCard.Ping] {
-    OneCard.plan(now: now, settings: s, sent: sent, answered: answered, cards: cards, cal: cal)
+    OneCard.plan(now: now, settings: s, sent: sent, cards: cards, cal: cal)
+  }
+
+  func ping(_ fire: Date, _ card: Int, answered: Bool = false) -> OneCard.Ping {
+    var p = OneCard.Ping(fire, OneCard.Card(id: card, prompt: "Q\(card)", due: fire), cal)
+    p.answered = answered
+    return p
   }
 
   func on(_ mo: Int, _ d: Int, _ pings: [OneCard.Ping]) -> [Date] {
-    pings.map(\.fire).filter { Reminder.reviewDay($0, cal) == at(mo, d, 0) }
+    pings.map { $0.fire(cal) }.filter { Reminder.reviewDay($0, cal) == at(mo, d, 0) }
   }
 
   /// Behavior 1: evenly from the start hour to the end hour.
@@ -66,25 +72,28 @@ final class OneCardPlanTests: XCTestCase {
   func testAnAnswerAllowsMoreOfToday() {
     let all = cards(30, due: at(11, 1, 0))
     let s = OneCard.Settings(perDay: 4)
-    let sent = [
-      OneCard.Ping(fire: at(11, 10, 10), card: 1, prompt: "Q1"),
-      OneCard.Ping(fire: at(11, 10, 13, 20), card: 2, prompt: "Q2"),
-    ]
+    func sent(answered: Int) -> [OneCard.Ping] {
+      [
+        ping(at(11, 10, 10), 1, answered: answered > 0),
+        ping(at(11, 10, 13, 20), 2, answered: answered > 1),
+      ]
+    }
     let now = at(11, 10, 14)
-    XCTAssertEqual(on(11, 10, plan(now, s, sent: sent, answered: 0, cards: all)), [])
+    XCTAssertEqual(on(11, 10, plan(now, s, sent: sent(answered: 0), cards: all)), [])
     XCTAssertEqual(
-      on(11, 10, plan(now, s, sent: sent, answered: 1, cards: all)), [at(11, 10, 16, 40)])
+      on(11, 10, plan(now, s, sent: sent(answered: 1), cards: all)), [at(11, 10, 16, 40)])
     XCTAssertEqual(
-      on(11, 10, plan(now, s, sent: sent, answered: 2, cards: all)),
+      on(11, 10, plan(now, s, sent: sent(answered: 2), cards: all)),
       [at(11, 10, 16, 40), at(11, 10, 20)])
     // One of two went off: one more, not two.
     XCTAssertEqual(
-      on(11, 10, plan(at(11, 10, 11), s, sent: [sent[0]], cards: all)), [at(11, 10, 13, 20)])
+      on(11, 10, plan(at(11, 10, 11), s, sent: [ping(at(11, 10, 10), 1)], cards: all)),
+      [at(11, 10, 13, 20)])
   }
 
   /// Behavior 2: at 03:00 it is still the day before, and today's pings are the new day's.
   func testTheDayEndsAtFour() {
-    let sent = [10, 15].map { OneCard.Ping(fire: at(11, 10, $0), card: $0, prompt: "") }
+    let sent = [10, 15].map { ping(at(11, 10, $0), $0) }
     let got = plan(at(11, 11, 3), sent: sent, cards: cards(30, due: at(11, 1, 0)))
     XCTAssertEqual(on(11, 10, got), [])
     XCTAssertEqual(on(11, 11, got), [at(11, 11, 10), at(11, 11, 15)])
@@ -103,8 +112,8 @@ final class OneCardPlanTests: XCTestCase {
     let one = cards(1, due: at(11, 1, 0))
     let got = plan(at(11, 10, 8), cards: one)
     for d in 10..<17 { XCTAssertEqual(on(11, d, got).count, 1) }
-    let sent = [OneCard.Ping(fire: at(11, 10, 10), card: 1, prompt: "Q1")]
-    XCTAssertEqual(on(11, 10, plan(at(11, 10, 11), sent: sent, answered: 1, cards: one)), [])
+    let sent = [ping(at(11, 10, 10), 1, answered: true)]
+    XCTAssertEqual(on(11, 10, plan(at(11, 10, 11), sent: sent, cards: one)), [])
     // With enough cards, days don't repeat each other's.
     let many = plan(at(11, 10, 8), cards: cards(30, due: at(11, 1, 0))).map(\.card)
     XCTAssertEqual(Set(many).count, many.count)
@@ -115,11 +124,34 @@ final class OneCardPlanTests: XCTestCase {
     let fall = plan(at(10, 31, 8), cards: cards(30, due: at(10, 1, 0)))
     XCTAssertEqual(on(11, 1, fall), [at(11, 1, 10), at(11, 1, 15)])
     let spring = plan(at(3, 13, 8, year: 2027), cards: cards(30, due: at(10, 1, 0)))
-    XCTAssertTrue(spring.map(\.fire).contains(at(3, 14, 10, year: 2027)))
-    XCTAssertTrue(spring.map(\.fire).contains(at(3, 14, 15, year: 2027)))
+    XCTAssertTrue(spring.map { $0.fire(cal) }.contains(at(3, 14, 10, year: 2027)))
+    XCTAssertTrue(spring.map { $0.fire(cal) }.contains(at(3, 14, 15, year: 2027)))
     for p in fall + spring {
-      XCTAssertTrue([10, 15].contains(cal.component(.hour, from: p.fire)))
+      XCTAssertTrue([10, 15].contains(cal.component(.hour, from: p.fire(cal))))
     }
+  }
+
+  /// More answered than the count now chosen: none are left today, whatever the hours.
+  func testTheDailyCountHoldsThroughAChange() {
+    let sent = [10, 13].map { ping(at(11, 10, $0), $0, answered: true) }
+    let all = cards(30, due: at(11, 1, 0))
+    let later = OneCard.Settings(perDay: 3, start: 16, end: 20)
+    XCTAssertEqual(
+      on(11, 10, plan(at(11, 10, 15), later, sent: sent, cards: all)), [at(11, 10, 16)])
+    let fewer = OneCard.Settings(perDay: 2)
+    XCTAssertEqual(on(11, 10, plan(at(11, 10, 15), fewer, sent: sent, cards: all)), [])
+  }
+
+  /// Weeks of random answers, changes, outages and trips: never more than chosen in a day,
+  /// more than two unanswered, or a card twice, and never quieter than that asks.
+  func testTheRuleHoldsOverRandomWeeks() {
+    var delivered = 0
+    for seed in 1...40 as ClosedRange<UInt64> {
+      let sim = OneCardSim.run(seed: seed)
+      delivered += sim.delivered
+      XCTAssertEqual(sim.problems, [], "seed \(seed)")
+    }
+    XCTAssertGreaterThan(delivered, 500)
   }
 
   /// `due` as Python writes it, with and without microseconds.
@@ -129,6 +161,22 @@ final class OneCardPlanTests: XCTestCase {
     let micro = Upcoming(cardId: 7, prompt: "Why?", due: "2026-11-10T16:00:00.123456+00:00")
     XCTAssertEqual(micro.card?.due, at(11, 10, 10))
     XCTAssertNil(Upcoming(cardId: 7, prompt: "Why?", due: "soon").card)
+  }
+
+  /// A reply whose times can't be read is a failed one, not "nothing due", which would take
+  /// every ping back.
+  func testUnreadableTimesAreNotNothingDue() async throws {
+    URLProtocol.registerClass(StubProtocol.self)
+    defer { URLProtocol.unregisterClass(StubProtocol.self) }
+    let api = APIClient(baseURL: "http://stub.invalid")
+    StubProtocol.reply = (200, #"{"cards": []}"#)
+    let none = try await api.upcoming(until: at(11, 10, 0), limit: 30)
+    XCTAssertEqual(none, [])
+    StubProtocol.reply = (200, #"{"cards": [{"card_id": 7, "prompt": "Why?", "due": "soon"}]}"#)
+    do {
+      _ = try await api.upcoming(until: at(11, 10, 0), limit: 30)
+      XCTFail("read as nothing due")
+    } catch is URLError {}
   }
 }
 
@@ -186,14 +234,14 @@ final class OneCardQueueTests: XCTestCase {
     await Reminder.refresh(api, now: hour(16))
     await Reminder.refresh(api, now: hour(16))
     XCTAssertEqual(today, [])
-    OneCard.answered(now: hour(16))
+    await OneCard.answered(1, attempt: 1, now: hour(16)).value
     await Reminder.refresh(api, now: hour(16))
     XCTAssertEqual(today, [hour(20)])
   }
 
   /// Behavior 2: answers before any ping went off aren't saved up.
   func testEarlyAnswersAreNotSavedUp() async {
-    for _ in 0..<5 { OneCard.answered(now: morning) }
+    for i in 1...5 { await OneCard.answered(nil, attempt: i, now: morning).value }
     await Reminder.refresh(api, now: morning)
     XCTAssertEqual(today, [hour(10), hour(15)])
     fake.fire(until: hour(16))
@@ -222,6 +270,59 @@ final class OneCardQueueTests: XCTestCase {
     XCTAssertEqual(fake.pending, before)
   }
 
+  /// New hours and a new count take effect with the server unreachable, and before a slow one
+  /// answers.
+  func testAChangeNeedsNoServer() async {
+    await Reminder.refresh(api, now: morning)
+    UserDefaults.standard.set(12, forKey: "onecard.start")
+    UserDefaults.standard.set(14, forKey: "onecard.end")
+    var during: [Date] = []
+    api.cards = nil
+    api.beforeUpcomingReply = { during = self.today }
+    await Reminder.refresh(api, now: morning)
+    XCTAssertEqual(during, [hour(12), hour(13)])
+    XCTAssertEqual(today, during)
+    UserDefaults.standard.set(2, forKey: "onecard.perDay")
+    await Reminder.refresh(api, now: morning)
+    XCTAssertEqual(today, [hour(12), hour(14)])
+    XCTAssertEqual(fake.pending.count, OneCard.ahead * 2)
+  }
+
+  /// Turned on with the server unreachable: the evening reminder stays, and the pings take
+  /// over once it answers.
+  func testTheEveningReminderStaysUntilTheCardsCome() async {
+    UserDefaults.standard.set(false, forKey: "onecard.on")
+    await Reminder.refresh(api, now: morning)
+    let evenings = fake.pending
+    let cards = api.cards
+    api.cards = nil
+    UserDefaults.standard.set(true, forKey: "onecard.on")
+    await Reminder.refresh(api, now: morning)
+    XCTAssertEqual(fake.pending, evenings)
+    XCTAssertNil(OneCard.cards)
+    api.cards = cards
+    await Reminder.refresh(api, now: morning)
+    XCTAssertEqual(fake.pending.count, OneCard.ahead * 2)
+    XCTAssertTrue(fake.pending.keys.allSatisfy { $0.hasPrefix(OneCard.id) })
+  }
+
+  /// A west trip: a ping that went off isn't queued again for the same date, though its time
+  /// is still to come by the clock here.
+  func testAPingThatWentOffAheadOfThisClockCounts() async {
+    await Reminder.refresh(api, now: morning)
+    fake.pending = fake.pending.filter { ![hour(10), hour(15)].contains($0.value) }
+    await Reminder.refresh(api, now: hour(9))
+    XCTAssertEqual(today, [])
+  }
+
+  /// The same attempt told twice, as after a lost reply, is one answer.
+  func testAnAnswerSentTwiceCountsOnce() async {
+    await Reminder.refresh(api, now: morning)
+    fake.fire(until: hour(16))
+    for _ in 0..<2 { await OneCard.answered(1, attempt: 8, now: hour(16)).value }
+    XCTAssertEqual(OneCard.log.sent.map(\.answered), [false, true])
+  }
+
   /// Turned off while a fetch is under way: that fetch queues nothing.
   func testTurnedOffDuringAFetch() async {
     var off: Task<Bool, Never>?
@@ -248,7 +349,9 @@ final class OneCardSessionTests: XCTestCase {
   }
 
   func clear() {
-    for k in [SessionModel.key, "session.last"] { UserDefaults.standard.removeObject(forKey: k) }
+    for k in [SessionModel.key, SessionModel.unsentKey, "session.last"] {
+      UserDefaults.standard.removeObject(forKey: k)
+    }
     Taps.shared.card = nil
   }
 
@@ -290,6 +393,22 @@ final class OneCardSessionTests: XCTestCase {
     XCTAssertNil(m.error)
   }
 
+  /// The app hosting these tests acts on no tap and reaches no server.
+  func testTheTestHostReachesNoServer() async throws {
+    XCTAssertTrue(TestHost.active)
+    for s in [APIClient.defaultBaseURL, "http://127.0.0.1:9", "http://192.168.1.4:8791"] {
+      XCTAssertFalse(
+        TestHost.mayReach(try XCTUnwrap(URL(string: "today", relativeTo: URL(string: s)))))
+      do {
+        _ = try await APIClient(baseURL: s).today()
+        XCTFail("reached \(s)")
+      } catch let e as URLError { XCTAssertEqual(e.code, .notConnectedToInternet) }
+    }
+    Taps.shared.card = 7
+    try await Task.sleep(for: .milliseconds(300))
+    XCTAssertEqual(Taps.shared.card, 7, "the app took the tap")
+  }
+
   /// Behavior 4: with nothing due, the session is done before any card.
   func testNothingDue() async {
     api.nexts = [.success(nothing)]
@@ -314,12 +433,115 @@ final class OneCardSessionTests: XCTestCase {
       save(saved)
       let m = tapped(7)
       await m.begin()
-      XCTAssertEqual(m.snap, saved)
+      XCTAssertEqual(m.snap?.tapNotice, Snapshot.tapStillOpen)
       await m.one(9)  // a second tap, with it open
-      XCTAssertEqual(m.snap, saved)
-      XCTAssertEqual(SessionModel.saved(), saved)
+      XCTAssertEqual(m.snap, SessionModel.saved())
+      var same = try! XCTUnwrap(m.snap)
+      same.tapNotice = nil
+      XCTAssertEqual(same, saved)
+      save(saved)
+      let own = tapped(5)  // the card it has open: nothing to explain
+      await own.begin()
+      XCTAssertEqual(own.snap, saved)
     }
     XCTAssertEqual(starts, [])
+  }
+
+  /// Behavior 4: another card than the tapped one says why, until it is answered.
+  func testAnotherCardSaysWhy() async {
+    for card in [7, 8] {
+      clear()
+      api.nexts = [.success(question(step: 3, card: card))]
+      let m = tapped(7)
+      await m.begin()
+      XCTAssertEqual(m.snap?.tapNotice, card == 7 ? nil : Snapshot.tapNotDue)
+      api.submits = [.success(Submitted(attemptId: 8, reference: "R", explanation: "E"))]
+      api.feedbacks[8] = feedback(8)
+      await m.submit("an answer")
+      XCTAssertNil(m.snap?.tapNotice)
+    }
+    clear()
+    api.nexts = [.success(question(step: 3, card: 8))]
+    let more = tapped(nil)  // "One more" asked for no card by name
+    await more.begin()
+    XCTAssertNil(more.snap?.tapNotice)
+  }
+
+  /// A refused answer outlives its session, whichever way that ends, and is there when its
+  /// card comes back, in a session of either kind.
+  func testTypedAnswersOutliveTheirSession() async {
+    let typed = "a long answer"
+    for (reply, single) in [(question(step: 9, card: 8), true), (nothing, true), (nothing, false)] {
+      clear()
+      api.nexts = [.success(question(step: 3, card: 7)), .success(reply), .success(nothing)]
+      api.submits = [
+        .failure(APIError.status(409, "expired")),
+        .success(Submitted(attemptId: 8, reference: "R", explanation: "E")),
+      ]
+      api.feedbacks[8] = feedback(8)
+      let m = tapped(7)
+      await m.begin()
+      m.setDraft(typed)
+      await m.submit(typed)
+      if m.step?.cardId == 8 {
+        await m.submit("eight")
+        await m.refresh(8)
+        await m.next()
+      }
+      XCTAssertTrue(m.done)
+      await m.end()
+      XCTAssertNil(SessionModel.saved())
+      api.nexts = [.success(question(step: 11, card: 7)), .success(nothing)]
+      api.submits = [.success(Submitted(attemptId: 9, reference: "R", explanation: "E"))]
+      api.feedbacks[9] = feedback(9)
+      let later = single ? tapped(7) : SessionModel(client: api, recorder: FakeRecorder())
+      await later.begin()
+      XCTAssertEqual(later.snap?.draft, typed)
+      XCTAssertTrue(later.snap?.draftNotice?.contains("Check answer") == true)
+      await later.submit(typed)
+      await later.end()
+      XCTAssertEqual(SessionModel.saved(SessionModel.unsentKey)?.drafts, [:])
+    }
+  }
+
+  /// "Try again" on the refused card fails too, and he closes: the answer is still kept. So
+  /// is a half-typed one in a session the server lost.
+  func testClosingAfterAFailedRetryKeepsTheAnswer() async {
+    api.nexts = [.success(question(step: 3, card: 7)), .success(nothing)]
+    api.submits = [.failure(APIError.status(409, "expired"))]
+    let m = tapped(7)
+    await m.begin()
+    m.setDraft("typed")
+    await m.submit("typed")
+    api.startOneErrors = [URLError(.timedOut)]
+    await m.one(7)
+    XCTAssertNil(m.snap)
+    await m.end()
+    XCTAssertEqual(SessionModel.saved(SessionModel.unsentKey)?.drafts, [7: "typed"])
+
+    clear()
+    save(Snapshot(sessionId: 1, step: question(step: 3, card: 5)))
+    api.submits = [.failure(APIError.status(404, "no such session"))]
+    api.unknownSessions = [1]
+    let normal = SessionModel(client: api, recorder: FakeRecorder())
+    await normal.submit("half")
+    XCTAssertTrue(normal.gone)
+    XCTAssertEqual(SessionModel.saved(SessionModel.unsentKey)?.drafts, [5: "half"])
+  }
+
+  /// A tap while a finished session's list of answers to grade loads: that list isn't put
+  /// over the new card.
+  func testATapWhileTheUngradedListLoads() async {
+    save(Snapshot(sessionId: 1, step: nothing))
+    api.ungraded = [
+      Ungraded(attemptId: 4, prompt: "P", answer: "A", reference: "R", explanation: "")
+    ]
+    api.nexts = [.success(question(step: 3, card: 7))]
+    let m = SessionModel(client: api, recorder: FakeRecorder())
+    api.beforeNeedsGradeReply = { await m.one(7) }
+    await m.begin()
+    XCTAssertEqual(m.step?.cardId, 7)
+    XCTAssertEqual(m.snap?.ungraded, [])
   }
 
   /// An earlier answer waiting for its grade is on screen too, over a done step.
@@ -474,8 +696,9 @@ final class OneCardSessionTests: XCTestCase {
   /// Only an answer the server took counts, and only against pings that went off today.
   func testASubmittedAnswerCounts() async {
     _ = FakeCenter.install()
-    let now = Date.now
-    OneCard.log = OneCard.Log(pings: [OneCard.Ping(fire: now, card: 5, prompt: "Q")])
+    var log = OneCard.Log()
+    log.sent = [OneCard.Ping(.now, OneCard.Card(id: 5, prompt: "Q", due: .now))]
+    OneCard.log = log
     save(Snapshot(sessionId: 1, step: question(step: 3, card: 5)))
     let m = SessionModel(client: api, recorder: FakeRecorder())
     api.submits = [
@@ -483,9 +706,11 @@ final class OneCardSessionTests: XCTestCase {
       .success(Submitted(attemptId: 8, reference: "R", explanation: "E")),
     ]
     await m.submit("an answer")
-    XCTAssertEqual(OneCard.log.today(now).answered, 0)
+    await Reminder.inTurn {}.value
+    XCTAssertEqual(OneCard.log.sent.map(\.answered), [false])
     await m.submit("an answer")
-    XCTAssertEqual(OneCard.log.today(now).answered, 1)
+    await Reminder.inTurn {}.value
+    XCTAssertEqual(OneCard.log.sent.map(\.answered), [true])
   }
 
   /// A snapshot as the version before this one saved it, without the new keys.
