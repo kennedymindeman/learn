@@ -359,6 +359,7 @@ final class PolishTests: XCTestCase {
     row.tap()
     let toggle = app.switches["oneCardToggle"].firstMatch
     wait(toggle, 10)
+    if toggle.value as? String == "1" { flip(toggle) }  // left on by the test before
     return toggle
   }
 
