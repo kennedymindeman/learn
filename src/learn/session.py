@@ -1685,7 +1685,10 @@ def _apply(conn, aid):
     passed = final != Rating.Again and not (
         card["fsrs_card"] is None and att["other_reading"] and final == Rating.Hard
     )
-    log_id = retry_id = None
+    log_id, retry_id = (
+        None,
+        att["retry_step_id"],
+    )  # set: an earlier miss's, already served
     # Re-applying an old attempt's grade must not review a card a later attempt already did.
     later = conn.execute(
         "SELECT 1 FROM review_logs WHERE card_id = ? AND attempt_id > ?",
@@ -1748,7 +1751,9 @@ def _apply(conn, aid):
             attempt_id=aid,
             commit=False,
         )
-    if not passed and not guess:
+    if not passed and not guess and retry_id:
+        _reapply_last_retry(conn, att)
+    elif not passed and not guess and not _miss_overridden(conn, att, card):
         retry_id = conn.execute(
             "INSERT INTO steps (session_id, kind, card_id, item_id, retry, queued_at_serial)"
             " VALUES (?,?,?,?,1,?)",
@@ -1768,6 +1773,44 @@ def _apply(conn, aid):
         _maybe_complete_item(conn, card["item_id"])
     if log_id:
         reading.after_review(conn, card["id"], at)
+
+
+def _miss_overridden(conn, att, card) -> bool:
+    """Whether `att` answers a retry whose first miss, or an earlier retry's, was since
+    given a pass that scheduled the card: missing this retry then queues no other."""
+    if card["fsrs_card"] is None:
+        return False
+    while att := conn.execute(
+        "SELECT * FROM attempts WHERE retry_step_id = ?", (att["step_id"],)
+    ).fetchone():
+        if Rating(att["final"]) != Rating.Again:
+            return True
+    return False
+
+
+def _last_retry(conn, att):
+    """Follow a miss through its answered retries: the last attempt, and the retry step
+    that attempt queued if it is still unanswered."""
+    while att["retry_step_id"]:
+        answered = conn.execute(
+            "SELECT * FROM attempts WHERE step_id = ?", (att["retry_step_id"],)
+        ).fetchone()
+        if answered is None:
+            return att, conn.execute(
+                "SELECT * FROM steps WHERE id = ?", (att["retry_step_id"],)
+            ).fetchone()
+        att = answered
+    return att, None
+
+
+def _reapply_last_retry(conn, att):
+    """Part of the caller's transaction. A miss whose retry was already served is a miss
+    again: its last answered retry decides what follows, a graduation or another retry,
+    unless that is already in place."""
+    last, waiting = _last_retry(conn, att)
+    if waiting is None and last["settled"] and last["review_log_id"] is None:
+        conn.execute("UPDATE attempts SET settled = 0 WHERE id = ?", (last["id"],))
+        _apply(conn, last["id"])
 
 
 def _maybe_complete_item(conn, item_id):
@@ -1816,17 +1859,20 @@ def _unsettle(conn, att) -> bool:
     if log and log["origin"] == "lesson":
         _reopen_item(conn, att["card_id"])
         reading.reopen(conn, att["card_id"])
-    if att[
-        "retry_step_id"
-    ]:  # dropped, its id kept: it may have been served and released
+    # Drop the retry still waiting, whether this miss or a later miss of its retry queued
+    # it. Its id is kept: it may have been served and released. A served retry stays linked,
+    # so setting the miss back doesn't queue it twice.
+    last, waiting = _last_retry(conn, att)
+    if waiting and waiting["served_at"] is None:
         conn.execute(
-            f"UPDATE steps SET {TAKEN_BACK}, retry = 0 WHERE id = ? AND served_at"
-            " IS NULL",
-            (store.now().isoformat(), att["retry_step_id"]),
+            f"UPDATE steps SET {TAKEN_BACK}, retry = 0 WHERE id = ?",
+            (store.now().isoformat(), waiting["id"]),
+        )
+        conn.execute(
+            "UPDATE attempts SET retry_step_id = NULL WHERE id = ?", (last["id"],)
         )
     conn.execute(
-        "UPDATE attempts SET settled = 0, review_log_id = NULL, retry_step_id = NULL"
-        " WHERE id = ?",
+        "UPDATE attempts SET settled = 0, review_log_id = NULL WHERE id = ?",
         (att["id"],),
     )
     return True
