@@ -170,10 +170,21 @@ def recover(conn, stale_after: timedelta = STALE_AFTER) -> None:
         _try_settle(conn, aid)
 
 
-def start(conn, replaces: int | None = None, section: int | None = None) -> int:
+def start(
+    conn,
+    replaces: int | None = None,
+    section: int | None = None,
+    single: bool = False,
+    card_id: int | None = None,
+) -> int:
     """A new session. `replaces` ends that earlier session (same device), so whatever it
     left is reclaimed now rather than after STALE_AFTER. With `section`, the session is
-    that book section's break and serves nothing else (reading.pick)."""
+    that book section's break and serves nothing else (reading.pick). With `single`, it
+    serves one review, `card_id` if it can be served, and nothing else (_pick_single)."""
+    if single and section is not None:
+        raise ValueError("a single session can't be a section's break")
+    if card_id is not None and not single:
+        raise ValueError("card_id needs single")
     if section is not None:
         reading.check_section(conn, section)
     if replaces is not None:
@@ -186,6 +197,8 @@ def start(conn, replaces: int | None = None, section: int | None = None) -> int:
         ).lastrowid
         if section is not None:
             conn.execute("INSERT INTO book_sessions VALUES (?,?)", (sid, section))
+        if single:
+            conn.execute("INSERT INTO single_sessions VALUES (?,?)", (sid, card_id))
         return sid
 
 
@@ -250,20 +263,53 @@ def _reviews_served_today(conn) -> int:
     ).fetchone()[0]
 
 
-def _due(conn) -> list:
+def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     """Due cards not already shown in a session nor waiting on a grade to take effect, nor
-    queued for repair practice or revealing a card that must be answered first."""
+    queued for repair practice or revealing a card that must be answered first. With `at`,
+    the cards due by then, held back or not as of now. With `restarting`, a card shown in
+    a session that ended or went idle counts as recover() will leave it."""
+    shown, params = "", ()
+    if restarting:  # an answer not yet applied, or a repair, still holds its card
+        shown = (
+            " AND (repair_after IS NOT NULL OR session_id NOT IN (SELECT id FROM"
+            " sessions WHERE ended_at IS NOT NULL OR"
+            " coalesce(last_seen_at, created_at) <= ?))"
+        )
+        params = (_cutoff(),)
     busy = {
         r[0]
         for r in conn.execute(
             "SELECT card_id FROM attempts WHERE settled = 0 UNION SELECT card_id FROM steps"
-            " WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL"
+            f" WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL{shown}"
             " UNION SELECT card_id FROM steps WHERE repair_after IS NOT NULL"
-            " AND retry = 1 AND served_at IS NULL"
+            " AND retry = 1 AND served_at IS NULL",
+            params,
         )
     }
     busy |= reading.held_back(conn)
-    return [c for c in store.due_cards(conn) if c["id"] not in busy]
+    return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
+
+
+def upcoming(conn, until: datetime, limit: int) -> list[dict]:
+    """Up to `limit` reviews a new session could serve by `until`: the ones due now, in
+    serving order, then the rest as they come due. Changes nothing, and gives the question
+    alone. Today's review cap doesn't count: `until` may be another day."""
+    now = _due(conn, restarting=True)
+    seen = {c["id"] for c in now}
+    later = [
+        c
+        for c in _due(conn, until.astimezone(UTC), restarting=True)
+        if c["id"] not in seen
+    ]
+    later.sort(key=lambda c: (c["due"], c["id"]))
+    return [
+        {
+            "card_id": c["id"],
+            "prompt": reading.shown(conn, c)["prompt"],
+            "due": c["due"],
+        }
+        for c in (now + later)[:limit]
+    ]
 
 
 def _reviews_on_restart(conn) -> tuple[int, int, int]:
@@ -652,7 +698,12 @@ def _pick(conn, sid):
     """Choose a ready repair, a due review, a retry whose gap has passed, a lesson step
     (only when no reviews can be served; a new lesson only within the budget), then a
     remaining retry or a repair deferred from an earlier session.
-    A section break serves only its own steps."""
+    A section break serves only its own steps, and a single session one due review."""
+    single = conn.execute(
+        "SELECT card_id FROM single_sessions WHERE session_id = ?", (sid,)
+    ).fetchone()
+    if single:
+        return _pick_single(conn, sid, single["card_id"])
     serial = _serial(conn, sid)
     if section := reading.section_of(conn, sid):
         retries, ready = _open_retries(
@@ -664,11 +715,8 @@ def _pick(conn, sid):
         return repair
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
     due = _due(conn)
-    if due and room:  # the INSERT is part of the caller's transaction
-        return conn.execute(
-            "INSERT INTO steps (session_id, kind, card_id) VALUES (?,?,?)",
-            (sid, "question", due[0]["id"]),
-        ).lastrowid
+    if due and room:
+        return _add_review(conn, sid, due[0]["id"])
     retries, ready = _open_retries(
         conn,
         sid,
@@ -703,6 +751,31 @@ def _pick(conn, sid):
                 )
             return step["id"]
     return retries[0]["id"] if retries else deferred
+
+
+def _add_review(conn, sid, card_id) -> int:
+    """Part of the caller's transaction: a step asking a due card."""
+    return conn.execute(
+        "INSERT INTO steps (session_id, kind, card_id) VALUES (?,?,?)",
+        (sid, "question", card_id),
+    ).lastrowid
+
+
+def _pick_single(conn, sid, card_id) -> int | None:
+    """Part of the caller's transaction. A single session's one review: `card_id` if it
+    can be served now, else the next due one, within the daily cap. Once that is answered
+    the session is over, and ends, so a later session can take the retry of a miss at once.
+    A card taken back unanswered doesn't count as served."""
+    if _serial(conn, sid):
+        conn.execute(
+            "UPDATE sessions SET ended_at = ? WHERE id = ?",
+            (store.now().isoformat(), sid),
+        )
+        return None
+    due = [c["id"] for c in _due(conn)]
+    if not due or _reviews_served_today(conn) >= DAILY_REVIEW_CAP:
+        return None
+    return _add_review(conn, sid, card_id if card_id in due else due[0])
 
 
 def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
