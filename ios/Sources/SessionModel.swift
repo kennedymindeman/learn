@@ -40,6 +40,9 @@ struct Snapshot: Codable, Equatable {
   /// after a rejection, even if the server sends a different card or no card at all.
   var rejectedCards: Set<Int>?
   var lastRejectedCard: Int?
+  /// Cards whose answer was sent without word that it arrived, by the step it answered.
+  /// Sending the same step again is safe; a later review of the card would count it twice.
+  var maybeSent: [Int: Int]?
   /// Earlier grading failures, shown before the next card.
   var ungraded: [Ungraded] = []
   /// Attempts he moved on from before their grade arrived: an Again queues a retry.
@@ -95,6 +98,7 @@ struct Snapshot: Codable, Equatable {
     s.prompts = prompts?.filter { s.drafts[$0.key] != nil }
     s.spoken = spoken?.filter { s.drafts[$0.key] != nil }
     s.rejectedCards = rejectedCards?.filter { s.drafts[$0] != nil }
+    s.maybeSent = maybeSent?.filter { s.drafts[$0.key] != nil }
     return s
   }
 
@@ -106,6 +110,10 @@ struct Snapshot: Codable, Equatable {
 
   var draftNotice: String? {
     guard submitted == nil, ungraded.isEmpty else { return nil }
+    if let card = step?.cardId, !draft.isEmpty, let sent = maybeSent?[card], sent != step?.stepId {
+      return
+        "This is your answer from last time, and it may already be saved. Clear it to answer again."
+    }
     if let card = step?.cardId, rejectedCards?.contains(card) == true, step?.isGuess != true {
       return
         "The question expired. Your answer wasn't graded. Review your draft and tap Check answer."
@@ -128,6 +136,7 @@ struct Snapshot: Codable, Equatable {
     guard let card = step?.cardId, step?.isGuess != true else { return }
     keep(draft.isEmpty ? answer : draft, for: card)
     rejectedCards = (rejectedCards ?? []).union([card])
+    maybeSent?[card] = nil
     lastRejectedCard = card
     step = nil
     draft = ""
@@ -153,6 +162,7 @@ struct Snapshot: Codable, Equatable {
     drafts[card] = nil
     prompts?[card] = nil
     spoken?[card] = nil
+    maybeSent?[card] = nil
     rejectedCards?.remove(card)
     if lastRejectedCard == card { lastRejectedCard = nil }
   }
@@ -342,6 +352,7 @@ final class SessionModel: ObservableObject {
     snap?.prompts = before?.prompts
     snap?.spoken = before?.spoken
     snap?.rejectedCards = before?.rejectedCards
+    snap?.maybeSent = before?.maybeSent
     snap?.lastRejectedCard = before?.lastRejectedCard
     if let one {
       snap?.single = true
@@ -563,6 +574,9 @@ final class SessionModel: ObservableObject {
           $0.rejectedCards?.remove(card)
           $0.lastRejectedCard = nil
         }
+      }
+      if let card = s.step?.cardId, s.step?.isGuess != true {
+        self.update { $0.maybeSent = ($0.maybeSent ?? [:]).merging([card: stepId]) { $1 } }
       }
       do {
         let out = try await self.client.submit(

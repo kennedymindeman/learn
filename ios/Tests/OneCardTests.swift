@@ -504,6 +504,33 @@ final class OneCardSessionTests: XCTestCase {
     }
   }
 
+  /// The server may have taken an answer whose reply was lost: the text comes back, and says so.
+  func testAnAnswerThatMayBeSavedSaysSo() async {
+    clear()
+    api.nexts = [.success(question(step: 3, card: 7))]
+    api.submits = [.failure(URLError(.timedOut))]
+    let m = tapped(7)
+    await m.begin()
+    m.setDraft("mine")
+    await m.submit("mine")
+    XCTAssertNil(m.snap?.draftNotice)  // the same step again is safe
+    await m.end()
+    api.nexts = [.success(question(step: 11, card: 7)), .success(nothing)]
+    api.submits = [.success(Submitted(attemptId: 9, reference: "R", explanation: "E"))]
+    api.feedbacks[9] = feedback(9)
+    let later = tapped(7)
+    await later.begin()
+    XCTAssertEqual(later.snap?.draft, "mine")
+    XCTAssertTrue(later.snap?.draftNotice?.contains("may already be saved") == true)
+    later.setDraft("")
+    XCTAssertNil(later.snap?.draftNotice)
+    later.setDraft("new")
+    await later.submit("new")
+    await later.end()
+    XCTAssertEqual(SessionModel.saved(SessionModel.unsentKey)?.drafts, [:])
+    XCTAssertEqual(SessionModel.saved(SessionModel.unsentKey)?.maybeSent ?? [:], [:])
+  }
+
   /// Another server's card with the same id isn't handed the draft.
   func testADraftStaysWithItsQuestion() async {
     api.nexts = [.success(question(step: 3, card: 7))]
