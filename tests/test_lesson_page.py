@@ -1550,7 +1550,7 @@ def test_review_microphone(conn, fake, monkeypatch):
                 return dest.stream;
             };
         }""",
-            list(wav(2.5)),
+            list(wav(2.5, amplitude=30000)),  # loud from its first word
         )
         pending = []
         for edit in (False, True):
