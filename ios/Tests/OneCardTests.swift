@@ -253,7 +253,7 @@ final class OneCardQueueTests: XCTestCase {
   func testTheNotificationShowsOnlyTheQuestion() async throws {
     api.cards = [OneCard.Card(id: 7, prompt: "What does `patch` do?", due: .distantPast)]
     await Reminder.refresh(api, now: morning)
-    let content = try XCTUnwrap(fake.contents.first)
+    let content = try XCTUnwrap(fake.contents.last)
     XCTAssertEqual(content.title, "One card")
     XCTAssertEqual(content.body, "What does patch do?")
     XCTAssertEqual(content.subtitle, "")
