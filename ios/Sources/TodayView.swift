@@ -134,7 +134,7 @@ struct TodayView: View {
       .navigationDestination(for: String.self) { _ in StreakView(client: client) }
     }
     .task(id: closed) { await load() }  // again after every session
-    .onChange(of: [reminderOn, oneCardOn]) { _, _ in
+    .onChange(of: reminderOn) { _, _ in
       Task { reminderDenied = !(await Reminder.refresh(client)) }
     }
     .task { await pollPending() }
@@ -342,6 +342,13 @@ struct TodayView: View {
   /// are in Streak › Reminder.
   var reminderRow: some View {
     let title = oneCardOn ? "One card at a time" : "Evening reminder"
+    // Shown only while on, so a tap turns it off and the evening reminder is back.
+    let oneCard = Binding(
+      get: { oneCardOn },
+      set: {
+        oneCardOn = $0
+        Task { reminderDenied = !(await Reminder.refresh(client)) }
+      })
     return HStack(spacing: 12) {
       IconTile(symbol: "bell", fg: .sage, fill: .sageBg)
       VStack(alignment: .leading, spacing: 1) {
@@ -356,7 +363,7 @@ struct TodayView: View {
         .font(.system(size: 13)).foregroundStyle(Color.text2)
       }
       Spacer()
-      Toggle(title, isOn: oneCardOn ? $oneCardOn : $reminderOn).labelsHidden().tint(.sageStrong)
+      Toggle(title, isOn: oneCardOn ? oneCard : $reminderOn).labelsHidden().tint(.sageStrong)
         .accessibilityIdentifier("reminderToggle")
     }
     .padding(.horizontal, 14).padding(.vertical, 12).card()
