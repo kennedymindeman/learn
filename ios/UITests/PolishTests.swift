@@ -342,12 +342,13 @@ final class PolishTests: XCTestCase {
   /// Open the app and its Reminder screen, and return the one-card switch, still off.
   func openReminder() -> XCUIElement {
     app.launch()
-    // Saved for the launches a ping makes, which get no arguments.
+    // Saved for the launches a ping makes, which get no arguments. The space is trimmed: an
+    // address other than the argument's would flip back to it later and reset every screen.
     app.tabBars.buttons["Settings"].tap()
     let server = el("serverField")
     wait(server)
     server.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-    server.typeText("/\n")
+    server.typeText(" \n")
     app.tabBars.buttons["Today"].tap()
     wait(el("streakPill"))
     el("streakPill").tap()
