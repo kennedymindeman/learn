@@ -4,7 +4,9 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -14,7 +16,8 @@ REAL_ASK = llm.ask  # before conftest's isolate fixture replaces it
 
 # Run in place of the CLI: `mode` says how it misbehaves. It hangs on its first `hangs`
 # runs, then answers. "child" also leaves a process holding its output pipes; "deaf" never
-# reads its prompt.
+# reads its prompt; "chatty" leaves a process that prints for 2 s after the reply;
+# "garbled" fails after printing a byte that isn't UTF-8.
 FAKE_CLI = """
 import json, subprocess, sys, time
 from pathlib import Path
@@ -31,9 +34,15 @@ if mode in ("child", "answers"):
 if n < hangs:
     time.sleep(25)
 reply = json.dumps({"result": "4"})
-if mode == "fails":
+if mode == "garbled":
+    sys.stdout.buffer.write(b"\\xfc")
+if mode in ("fails", "garbled"):
     sys.exit("not logged in")
-print(reply if backend == "copilot" else json.dumps({"result": reply, "modelUsage": {"m": {}}}))
+print(reply if backend == "copilot" else json.dumps({"result": reply, "modelUsage": {"m": {}}}), flush=True)
+if mode == "chatty":
+    dots = "import os, time; end = time.time() + 2\\nwhile time.time() < end: os.write(1, b'.')"
+    subprocess.Popen([sys.executable, "-c", dots])
+    time.sleep(0.5)
 """
 
 
@@ -49,6 +58,7 @@ def cli(request, monkeypatch, tmp_path):
 
     def popen(cmd, *args, **kw):
         assert cmd[0] == request.param
+        how["stdout"] = kw["stdout"]
         fake = [str(script), str(tmp_path), how["mode"], str(how["hangs"]), cmd[0]]
         return real_popen([python, *fake], *args, **kw)
 
@@ -95,8 +105,24 @@ def test_a_reply_is_kept_when_a_child_of_the_cli_outlives_it(cli, monkeypatch):
     assert time.monotonic() - start < 8
 
 
-def test_a_failed_cli_raises_with_what_it_said(cli):
-    cli["mode"] = "fails"
+def test_a_reply_is_kept_while_a_child_of_the_cli_still_prints(cli, monkeypatch):
+    if os.environ["LEARN_LLM"] == "claude":
+        pytest.skip("its whole output must be JSON, so the child's own text spoils it")
+    cli["mode"] = "chatty"
+    assert llm.ask("hi")[0] == {"result": "4"}
+
+
+def test_output_is_kept_in_a_folder_of_its_own(cli):
+    """The temp folder itself can be open to other accounts on Windows."""
+    llm.ask("hi")
+    folder = Path(cli["stdout"].name).parent
+    assert folder.parent == Path(tempfile.gettempdir())
+    assert not folder.exists()  # removed with the reply in it
+
+
+@pytest.mark.parametrize("mode", ["fails", "garbled"])
+def test_a_failed_cli_raises_with_what_it_said(cli, mode):
+    cli["mode"] = mode
     with pytest.raises(subprocess.CalledProcessError) as e:
         llm.ask("hi")
     assert e.value.returncode == 1 and "not logged in" in e.value.stderr

@@ -7,6 +7,7 @@ import tempfile
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 
 TIMEOUT = 600  # seconds; a lesson written from long source pages takes a while
 SEARCH_TIMEOUT = 300  # seconds, the source search
@@ -69,12 +70,17 @@ def _run(cmd: list[str], prompt: str, cwd: str, timeout: float) -> str:
     `timeout` is up, whatever the CLI or its children are doing. subprocess.run can't
     promise that on Windows, where it writes the prompt before it starts the clock and,
     after killing the CLI, waits for every child holding an output pipe. So output goes to
-    files, and a thread writes the prompt."""
+    files, and a thread writes the prompt. The files get a folder only this account can
+    open, because the temp folder itself can be shared with others on Windows."""
     data = prompt.encode("utf-8")
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        proc = subprocess.Popen(
-            cmd, stdin=subprocess.PIPE, stdout=out, stderr=err, cwd=cwd
-        )
+    with tempfile.TemporaryDirectory(
+        prefix="learn-llm-out-", ignore_cleanup_errors=True
+    ) as private:
+        out, err = Path(private, "out"), Path(private, "err")
+        with out.open("wb") as o, err.open("wb") as e:
+            proc = subprocess.Popen(
+                cmd, stdin=subprocess.PIPE, stdout=o, stderr=e, cwd=cwd
+            )
 
         def feed():
             try:
@@ -90,13 +96,17 @@ def _run(cmd: list[str], prompt: str, cwd: str, timeout: float) -> str:
             proc.kill()
             proc.wait()
             raise
-        out.seek(0)
-        err.seek(0)
-        stdout = out.read().decode("utf-8")
-        stderr = err.read().decode("utf-8", "replace")
-    if code:
-        raise subprocess.CalledProcessError(code, cmd, stdout, stderr)
-    return stdout
+        # Opened anew: a child still printing shares the first handles' position, so
+        # rewinding those would let it write over the reply.
+        stdout, stderr = out.read_bytes(), err.read_bytes()
+    if code:  # before the strict decode, whose ValueError would hide the failure
+        raise subprocess.CalledProcessError(
+            code,
+            cmd,
+            stdout.decode("utf-8", "replace"),
+            stderr.decode("utf-8", "replace"),
+        )
+    return stdout.decode("utf-8")
 
 
 def ask(prompt: str, search: bool = False) -> tuple[dict, str]:
