@@ -317,6 +317,86 @@ final class PolishTests: XCTestCase {
     XCTAssertEqual(cue.value as? String, "After dinner")
   }
 
+  // MARK: - #134: one card at a time
+
+  /// Tap the pushed ping's banner; the server sends none until the app has saved its URL.
+  func tapPing() -> String {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    for _ in 0..<10 {
+      if let prompt = post("ping")["prompt"] as? String {
+        let banner = springboard.descendants(matching: .any).matching(
+          NSPredicate(format: "label CONTAINS %@", String(prompt.prefix(15)))
+        ).firstMatch
+        if banner.waitForExistence(timeout: 8) {
+          if banner.isHittable { shot("p03-ping") }
+          banner.tap()
+          return prompt
+        }
+      }
+      Thread.sleep(forTimeInterval: 2)
+    }
+    XCTFail("no ping came")
+    return ""
+  }
+
+  /// Turn it on, tap a ping with the app closed, answer that one card, take one more, and
+  /// tap another ping over a half-typed answer, which stays.
+  func testOneCardPing() {
+    app.launch()
+    // Saved for the launches a ping makes, which get no arguments.
+    app.tabBars.buttons["Settings"].tap()
+    let server = el("serverField")
+    wait(server)
+    server.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    server.typeText("/\n")
+    app.tabBars.buttons["Today"].tap()
+    wait(el("streakPill"))
+    el("streakPill").tap()
+    if !el("dayCard").waitForExistence(timeout: 8) { el("streakPill").tap() }
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reminder'")).firstMatch
+    app.swipeUp()
+    wait(row, 10)
+    row.tap()
+    let toggle = app.switches["oneCardToggle"].firstMatch
+    wait(toggle, 10)
+    XCTAssertEqual(toggle.value as? String, "0")
+    shot("p01-one-card-off")
+    let inner = toggle.switches.firstMatch
+    (inner.exists ? inner : toggle).tap()
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+    if allow.waitForExistence(timeout: 8) { allow.tap() }
+    wait(el("oneCardPerDay"))
+    XCTAssertEqual(toggle.value as? String, "1")
+    shot("p02-one-card-on")
+
+    post("review-cards")
+    app.terminate()
+    let asked = tapPing()
+    wait(el("checkAnswer"))
+    XCTAssertTrue(text(asked).exists, "another card than the ping's")
+    shot("p04-one-card")
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(text("Incorrect"))
+    el("continue").tap()
+    wait(el("oneMore"))
+    XCTAssertTrue(text("That was your one card.").exists)
+    shot("p05-done")
+    el("oneMore").tap()
+    wait(el("checkAnswer"))
+    XCTAssertFalse(text(asked).exists)
+    answer("half an answer")
+    let open = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'card'")).firstMatch.label
+
+    XCUIDevice.shared.press(.home)
+    _ = tapPing()
+    wait(el("answerField"))
+    XCTAssertEqual(el("answerField").value as? String, "half an answer")
+    XCTAssertTrue(text(String(open.prefix(40))).exists)
+    shot("p06-draft-kept")
+    endSession()
+  }
+
   // MARK: - #79: the review flow, with and without motion
 
   /// `measure` read as fast as XCUITest allows while `act` runs and for `seconds` after.

@@ -18,6 +18,7 @@ POST /test/budget sets the review budget; POST /test/lesson-ahead adds or remove
 POST /test/review-cards adds two due review cards whose Why is long.
 POST /test/long-card adds a due review card whose question is 60 words long.
 POST /test/two-part-card adds a due review card that asks two things.
+POST /test/ping sends the simulator SIM_UDID a one-card notification for the newest of those cards.
 POST /test/quit stops the server.
 POST /test/reason-cards adds two due review cards and a due book card for "I don't get this"'s
 reasons; POST /test/reasons answers with the reasons logged, the cards flagged unclear and
@@ -25,10 +26,13 @@ the cards added from a reply.
 """
 import json
 import os
+import plistlib
 import re
+import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from datetime import date, timedelta, datetime, timezone
 
 port = int(sys.argv[1])
@@ -413,6 +417,28 @@ api.ROUTES.insert(0, ("POST", re.compile(r"^/test/reason-cards$"), reason_cards,
 api.ROUTES.insert(0, ("POST", re.compile(r"^/test/reasons$"), reasons, "application/json"))
 api.ROUTES.insert(0, ("POST", re.compile(r"^/test/long-card$"), long_card, "application/json"))
 api.ROUTES.insert(0, ("POST", re.compile(r"^/test/two-part-card$"), two_part_card, "application/json"))
+
+
+def ping(conn, body):
+    """Push the notification the app would have queued. A closed app opens without the
+    tests' launch arguments, so this waits until its saved server is this one: the default
+    is the live server."""
+    udid, app = os.environ["SIM_UDID"], "dev.kennedymindeman.learn"
+    data = subprocess.run(["xcrun", "simctl", "get_app_container", udid, app, "data"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    saved = Path(data, "Library/Preferences", f"{app}.plist")
+    prefs = plistlib.loads(saved.read_bytes()) if saved.exists() else {}
+    if not prefs.get("baseURL", "").startswith(f"http://127.0.0.1:{port}"):
+        return 200, {"sent": False}
+    card = conn.execute("SELECT id, prompt FROM cards WHERE prompt LIKE 'Polish card %'"
+                        " ORDER BY id DESC LIMIT 1").fetchone()
+    subprocess.run(["xcrun", "simctl", "push", udid, app, "-"], check=True, text=True,
+                   input=json.dumps({"aps": {"alert": {"title": "One card", "body": card["prompt"]}},
+                                     "card_id": card["id"]}))
+    return 200, {"sent": True, "prompt": card["prompt"]}
+
+
+api.ROUTES.insert(0, ("POST", re.compile(r"^/test/ping$"), ping, "application/json"))
 
 
 def quit_server(conn, body):
