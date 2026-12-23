@@ -74,7 +74,8 @@ def test_the_tone_whisper_heard_words_in_never_reaches_it(hear):
     assert hear(tone, segment(" with the second also the different thing.")) is None
 
 
-# A pure sine at 180 to 200 Hz from about -15 dBFS does get through: it passes for a voice.
+# Some noise does get through, because one wrong detection is enough: pure sines at 170 to 210 Hz
+# from about -15 dBFS, some hums with harmonics, and a few recorded fans.
 @pytest.mark.parametrize("level", [-30, -20, -10])
 @pytest.mark.parametrize(
     "kind", [60, 120, 220, 440, 1000, 3000, "white", "pink", "brown", "fan"]
