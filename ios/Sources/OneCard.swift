@@ -225,13 +225,6 @@ final class Taps: ObservableObject {
   }
 }
 
-extension View {
-  /// Close a sheet when a ping is tapped: its card can't open over one.
-  func closesForPing(_ close: @escaping () -> Void) -> some View {
-    onReceive(Taps.shared.$card) { if $0 != nil { close() } }
-  }
-}
-
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   /// Set before launch ends, or iOS drops the tap that launched the app.
   func application(

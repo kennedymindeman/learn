@@ -140,7 +140,6 @@ struct TodayView: View {
     }
     .task { await pollPending() }
     .sheet(item: $lookingUp) { b in LookupSheet(model: LookupModel(api: client, book: b.bookId)) }
-    .closesForPing { lookingUp = nil }
   }
 
   // MARK: Pieces

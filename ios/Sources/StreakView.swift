@@ -36,7 +36,6 @@ struct StreakView: View {
         await load()
       }
     }
-    .closesForPing { addingPause = false }
   }
 
   func dayCard(_ t: TodayStatus) -> some View {
