@@ -229,6 +229,21 @@ enum FollowUpCard: Equatable {
   }
 }
 
+/// GET /reviews/upcoming: a card a session would serve by `due`, an ISO 8601 time.
+struct Upcoming: Codable, Equatable {
+  var cardId: Int
+  var prompt: String
+  var due: String
+
+  /// nil for a time that can't be read. ISO8601DateFormatter takes no microseconds.
+  var card: OneCard.Card? {
+    let whole = due.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+    return ISO8601DateFormatter().date(from: whole).map {
+      OneCard.Card(id: cardId, prompt: prompt, due: $0)
+    }
+  }
+}
+
 /// GET /today: the daily streak. A day ends at 04:00 local.
 struct TodayStatus: Codable, Equatable {
   var reviewedToday: Bool
@@ -276,6 +291,10 @@ struct LessonStatus: Codable, Equatable {
 protocol SessionAPI {
   /// With `section`, that book section's break instead of a normal session.
   func startSession(replacing old: Int?, section: Int?) async throws -> Int
+  /// A session of one review: `card` if it can still be reviewed, else the next one due.
+  func startOneCard(replacing old: Int?, card: Int?) async throws -> Int
+  /// The cards due by `until`, in the order a session would serve them. Serves nothing.
+  func upcoming(until: Date, limit: Int) async throws -> [OneCard.Card]
   func endSession(_ id: Int) async throws
   /// Whether the server still has the session: a 404 from a session call may be about
   /// something else, such as a card.
@@ -348,6 +367,22 @@ struct APIClient {
     body["section"] = section
     let s: Started = try await call("POST", "sessions", body)
     return s.sessionId
+  }
+
+  func startOneCard(replacing old: Int?, card: Int?) async throws -> Int {
+    var body: [String: Any] = ["single": true]
+    body["replaces"] = old
+    body["card_id"] = card
+    let s: Started = try await call("POST", "sessions", body)
+    return s.sessionId
+  }
+
+  func upcoming(until: Date, limit: Int) async throws -> [OneCard.Card] {
+    struct List: Decodable { var cards: [Upcoming] }
+    // A plus sign in a query reads as a space.
+    let time = until.ISO8601Format().replacingOccurrences(of: "Z", with: "%2B00:00")
+    let l: List = try await call("GET", "reviews/upcoming?until=\(time)&limit=\(limit)")
+    return l.cards.compactMap(\.card)
   }
 
   func books() async throws -> [Book] {

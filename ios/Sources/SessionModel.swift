@@ -65,6 +65,12 @@ struct Snapshot: Codable, Equatable {
   var guessesOnly: Bool?
   /// That break's book, for looking up the words he marked.
   var bookId: Int?
+  /// A session of one card, and whether it had one to ask.
+  var single: Bool?
+  var served: Bool?
+
+  /// A card is on screen, with whatever he typed or was told about it.
+  var onCard: Bool { step != nil && step?.done != true || !ungraded.isEmpty }
 
   var draftNotice: String? {
     guard submitted == nil, ungraded.isEmpty else { return nil }
@@ -160,9 +166,21 @@ final class SessionModel: ObservableObject {
   @Published private(set) var feedbackUnavailable = false
 
   /// The book section whose break to start; nil for a normal session.
-  private let section: BookBreak?
+  private var section: BookBreak?
+  /// One card to ask, in a session of its own: this one, or with nil the next due.
+  struct One { var card: Int? }
+  private var one: One?
+  /// The finished session that one replaces, until it starts: its unsent drafts carry over.
+  private var last: Snapshot?
+  /// He ended the session, or the server lost it: the screen is about to close.
+  var closing: Bool { ending || gone }
+  private var ending = false
 
-  init(client: any SessionAPI, recorder: AudioRecorder = Recorder(), section: BookBreak? = nil) {
+  init(
+    client: any SessionAPI, recorder: AudioRecorder = Recorder(), section: BookBreak? = nil,
+    one: One? = nil
+  ) {
+    self.one = one
     self.client = client
     self.recorder = recorder
     self.section = section
@@ -205,9 +223,31 @@ final class SessionModel: ObservableObject {
 
   // MARK: - Flow
 
+  /// Ask one card, from a tapped ping or "One more". A session with a card on screen stays.
+  func one(_ card: Int?) async {
+    // Still opening: whether it has a card to show decides.
+    while busy, snap?.onCard != true { try? await Task.sleep(for: .milliseconds(50)) }
+    guard snap?.onCard != true, !closing else { return }
+    one = One(card: card)
+    section = nil
+    await begin()
+  }
+
+  private func start(replacing old: Int?) async throws -> Int {
+    if let one { return try await client.startOneCard(replacing: old, card: one.card) }
+    return try await client.startSession(replacing: old, section: section?.id)
+  }
+
   /// Resume the saved session, or start one and serve its first card.
   func begin() async {
     guard !busy else { return }
+    if snap?.onCard == true {
+      one = nil
+    } else if one != nil, let old = snap {
+      last = old  // stays saved until the new session starts
+      polling = nil
+      snap = nil
+    }
     if let s = snap, s.step != nil {
       if let aid = s.submitted?.attemptId { poll(aid) }
       markRendered()
@@ -220,15 +260,23 @@ final class SessionModel: ObservableObject {
         let old = UserDefaults.standard.object(forKey: "session.last") as? Int
         let sid: Int
         do {
-          sid = try await self.client.startSession(replacing: old, section: self.section?.id)
+          sid = try await self.start(replacing: old)
         } catch APIError.status(404, _) where old != nil {
           // The session to end is gone (a reset database): nothing to reclaim.
-          sid = try await self.client.startSession(replacing: nil, section: self.section?.id)
+          sid = try await self.start(replacing: nil)
         }
         UserDefaults.standard.set(sid, forKey: "session.last")
         self.snap = Snapshot(
           sessionId: sid, book: self.section?.label, guessesOnly: self.section?.guessesOnly,
           bookId: self.section?.bookId)
+        if self.one != nil {
+          self.snap?.single = true
+          self.snap?.drafts = self.last?.drafts ?? [:]
+          self.snap?.spoken = self.last?.spoken
+          self.snap?.rejectedCards = self.last?.rejectedCards
+          self.one = nil
+          self.last = nil
+        }
         self.save()  // before the first card: a failure or relaunch keeps the break
         try await self.advance()
       }
@@ -236,9 +284,10 @@ final class SessionModel: ObservableObject {
     await loadUngraded()
   }
 
-  /// Earlier failed attempts. The current card already handles its own failure.
+  /// Earlier failed attempts. The current card already handles its own failure. A session of
+  /// one card leaves them to a later one.
   func loadUngraded() async {
-    guard let list = try? await client.needsGrade() else { return }
+    guard snap?.single != true, let list = try? await client.needsGrade() else { return }
     let here = snap?.submitted?.attemptId
     update { $0.ungraded = list.filter { $0.attemptId != here } }
   }
@@ -321,6 +370,7 @@ final class SessionModel: ObservableObject {
         if let left { $0.gradesPending.append(left) }
         if $0.step != nil { $0.lastRejectedCard = nil }
         $0.step = step
+        if $0.single == true, step.done != true { $0.served = true }
         let drafts = $0.drafts
         $0.draft = step.cardId.flatMap { drafts[$0] } ?? ""
         $0.answer = nil
@@ -433,6 +483,7 @@ final class SessionModel: ObservableObject {
       do {
         let out = try await self.client.submit(
           s.sessionId, step: stepId, answer: text, client: client)
+        if s.step?.isGuess != true { OneCard.answered() }
         self.update {
           $0.answer = text
           $0.submitted = out
@@ -443,6 +494,7 @@ final class SessionModel: ObservableObject {
         if s.step?.isGuess != true { self.poll(out.attemptId) }
       } catch APIError.answered(let aid) {
         // Saved already; the first response was lost (timeout, relaunch). Show it.
+        if s.step?.isGuess != true { OneCard.answered() }
         let fb = try await self.client.feedback(aid)
         self.update {
           $0.answer = fb.answer ?? text  // what was recorded, not what was resent
@@ -514,10 +566,12 @@ final class SessionModel: ObservableObject {
     if let fb, snap?.submitted?.attemptId == aid {
       update(animated: true) { $0.feedback = fb }
     }
+    let landed = fb?.final != nil && snap?.submitted?.attemptId == aid
     if let action = afterRead.removeValue(forKey: aid) {
       busy = false
       if snap != nil { await action() }
     }
+    if landed, OneCard.on { await Reminder.check(client) }
     return fb
   }
 
@@ -726,6 +780,7 @@ final class SessionModel: ObservableObject {
     defer { if pending?.step == stepId { pending = nil } }
     do {
       let got = try await client.confusing(stepId, body)
+      if got.submitted != nil { OneCard.answered() }
       // A recorded miss comes with its grade already given: fetched before it shows, so
       // the card never reads "Checking your answer" first.
       let fb =
@@ -778,6 +833,7 @@ final class SessionModel: ObservableObject {
 
   /// Stop here. The server keeps any answered card; a shown card goes back in the queue.
   func end() async {
+    ending = true
     if mic == .starting || mic == .recording { _ = recorder.stop() }
     mic = .idle
     if let sid = snap?.sessionId { try? await client.endSession(sid) }

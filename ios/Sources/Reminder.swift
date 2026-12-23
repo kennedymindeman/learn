@@ -40,6 +40,7 @@ enum Reminder {
     }
 
     static var summary: String {
+        if OneCard.on { return "One card, \(OneCard.settings.perDay) a day" }
         guard on else { return "Off" }
         let cue = d.string(forKey: "reminder.cue") ?? ""
         return cue.isEmpty ? time : "\(cue), \(time)"
@@ -71,11 +72,12 @@ enum Reminder {
     }
 
     /// Skip tonight's once the server counts a review today. Called as grades land and as the
-    /// app comes and goes, not only when Today reloads.
+    /// app comes and goes, not only when Today reloads. One-card pings are queued again each time.
     @MainActor static func check(_ client: any SessionAPI) async {
-        guard let day = try? await client.today(), day.reviewedToday else { return }
-        setReviewed(true)
-        await refresh()
+        let reviewed = (try? await client.today())?.reviewedToday == true
+        if reviewed { setReviewed(true) }
+        guard reviewed || OneCard.on else { return }
+        await refresh(client)
     }
 
     @MainActor private static var queue: Task<Void, Never>?
@@ -84,22 +86,27 @@ enum Reminder {
     /// turned off for learn in iOS Settings. Removing and adding run one call at a time, so an
     /// earlier call still queueing can't add tonight's back after a later one saw the review;
     /// the permission ask comes first, so a prompt left open doesn't hold the calls after it.
+    /// One-card pings need `client` for the cards; without it those queued stay.
     @MainActor @discardableResult
-    static func refresh(now: Date = .now) async -> Bool {
+    static func refresh(_ client: (any SessionAPI)? = nil, now: Date = .now) async -> Bool {
         var allowed = true
-        if on { allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) == true }
+        // Turned off: at once, not after a fetch still under way.
+        if !OneCard.on { OneCard.clear(now: now) }
+        if on || OneCard.on { allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) == true }
         let before = queue
         let task = Task { @MainActor in
             _ = await before?.value
-            await requeue(now: now, allowed: allowed)
+            await requeue(now: now, allowed: allowed, client: client)
         }
         queue = task
         await task.value
         return allowed
     }
 
-    @MainActor private static func requeue(now: Date, allowed: Bool) async {
+    @MainActor private static func requeue(now: Date, allowed: Bool, client: (any SessionAPI)?) async {
         center.removePendingNotificationRequests(withIdentifiers: [id] + (0..<ahead).map { "\(id).\($0)" })
+        if OneCard.on, allowed { return await OneCard.requeue(now: now, client: client) }
+        OneCard.clear(now: now)
         guard on, allowed else { return }
         let cue = d.string(forKey: "reminder.cue") ?? ""
         let reviewed = d.double(forKey: "reminder.reviewedDay") == reviewDay(now).timeIntervalSince1970
@@ -116,11 +123,37 @@ enum Reminder {
 }
 
 struct ReminderView: View {
+    var client: any SessionAPI
     @AppStorage("reminder.on") private var on = true
     @AppStorage("reminder.hour") private var hour = 21
     @AppStorage("reminder.minute") private var minute = 30
     @AppStorage("reminder.cue") private var cue = ""
+    @AppStorage("onecard.on") private var oneCard = false
+    @AppStorage("onecard.perDay") private var perDay = OneCard.Settings().perDay
+    @AppStorage("onecard.start") private var start = OneCard.Settings().start
+    @AppStorage("onecard.end") private var end = OneCard.Settings().end
+    /// The hours on screen: saved only once the end is after the start.
+    @State private var window = OneCard.settings
     @State private var denied = false
+
+    static let off = "Notifications are off for learn. Turn them on in iOS Settings."
+
+    var oneCardNote: String {
+        if oneCard && !window.valid { return "Pick an end time after the start. Until then, your last times stay." }
+        if oneCard && denied { return Self.off }
+        return "Each notification asks one card that's due. After two without an answer, it stays quiet until you answer a card or the next day starts."
+    }
+
+    var eveningNote: String {
+        if oneCard { return "Waits while one card at a time is on." }
+        return denied ? Self.off : "One reminder a day at most, skipped once you've reviewed that day."
+    }
+
+    func hourPicker(_ title: String, _ hour: Binding<Int>) -> some View {
+        Picker(title, selection: hour) {
+            ForEach(Array(OneCard.hours), id: \.self) { Text(OneCard.Settings.hour($0)).tag($0) }
+        }
+    }
 
     var time: Binding<Date> {
         Binding(get: { DateComponents(calendar: .current, hour: hour, minute: minute).date ?? .now },
@@ -130,6 +163,20 @@ struct ReminderView: View {
     var body: some View {
         Form {
             Section {
+                Toggle("One card at a time", isOn: $oneCard).tint(.sageStrong)
+                    .accessibilityIdentifier("oneCardToggle")
+                if oneCard {
+                    Picker("Cards a day", selection: $perDay) {
+                        ForEach(Array(OneCard.perDayRange), id: \.self) { Text("\($0)").tag($0) }
+                    }
+                    .accessibilityIdentifier("oneCardPerDay")
+                    hourPicker("From", $window.start).accessibilityIdentifier("oneCardStart")
+                    hourPicker("Until", $window.end).accessibilityIdentifier("oneCardEnd")
+                }
+            } footer: {
+                Text(oneCardNote).accessibilityIdentifier("oneCardNote")
+            }
+            Section {
                 Toggle("Evening reminder", isOn: $on).tint(.sageStrong)
                 if on {
                     DatePicker("Time", selection: time, displayedComponents: .hourAndMinute)
@@ -137,16 +184,20 @@ struct ReminderView: View {
                         .accessibilityIdentifier("cueField")
                 }
             } footer: {
-                Text(denied ? "Notifications are off for learn. Turn them on in iOS Settings." : "One reminder a day at most, skipped once you've reviewed that day.")
+                Text(eveningNote)
             }
+            .disabled(oneCard)
         }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .background(Color.bg)
         .navigationTitle("Reminder")
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: "\(on) \(hour) \(minute) \(cue)") { _, _ in
-            Task { denied = !(await Reminder.refresh()) }
+        .onChange(of: window) { _, w in
+            if w.valid { (start, end) = (w.start, w.end) }
+        }
+        .onChange(of: "\(on) \(hour) \(minute) \(cue) \(oneCard) \(perDay) \(start) \(end)") { _, _ in
+            Task { denied = !(await Reminder.refresh(client)) }
         }
     }
 }

@@ -58,6 +58,7 @@ struct TodayView: View {
   @State private var progress: Progress?
   @State private var today: TodayStatus?
   @AppStorage("reminder.on") private var reminderOn = true
+  @AppStorage("onecard.on") private var oneCardOn = false
   @State private var reminderDenied = false
   @State private var books: [Book] = []
   @State private var moving = false
@@ -133,7 +134,9 @@ struct TodayView: View {
       .navigationDestination(for: String.self) { _ in StreakView(client: client) }
     }
     .task(id: closed) { await load() }  // again after every session
-    .onChange(of: reminderOn) { _, _ in Task { reminderDenied = !(await Reminder.refresh()) } }
+    .onChange(of: [reminderOn, oneCardOn]) { _, _ in
+      Task { reminderDenied = !(await Reminder.refresh(client)) }
+    }
     .task { await pollPending() }
     .sheet(item: $lookingUp) { b in LookupSheet(model: LookupModel(api: client, book: b.bookId)) }
   }
@@ -335,22 +338,25 @@ struct TodayView: View {
     .accessibilityIdentifier("pendingLesson")
   }
 
-  /// The evening reminder's switch; its time and cue are in Streak › Reminder.
+  /// The switch of the reminder in use, the evening one or one card at a time; their times
+  /// are in Streak › Reminder.
   var reminderRow: some View {
-    HStack(spacing: 12) {
+    let title = oneCardOn ? "One card at a time" : "Evening reminder"
+    return HStack(spacing: 12) {
       IconTile(symbol: "bell", fg: .sage, fill: .sageBg)
       VStack(alignment: .leading, spacing: 1) {
-        Text("Evening reminder").font(.system(size: 17, weight: .semibold)).foregroundStyle(
+        Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(
           Color.text1)
         Text(
-          reminderDenied && reminderOn
+          reminderDenied && (reminderOn || oneCardOn)
             ? "Notifications are off for learn in iOS Settings."
-            : "\(Reminder.time), skipped once you've reviewed"
+            : oneCardOn
+              ? OneCard.settings.summary : "\(Reminder.time), skipped once you've reviewed"
         )
         .font(.system(size: 13)).foregroundStyle(Color.text2)
       }
       Spacer()
-      Toggle("Evening reminder", isOn: $reminderOn).labelsHidden().tint(.sageStrong)
+      Toggle(title, isOn: oneCardOn ? $oneCardOn : $reminderOn).labelsHidden().tint(.sageStrong)
         .accessibilityIdentifier("reminderToggle")
     }
     .padding(.horizontal, 14).padding(.vertical, 12).card()
@@ -421,7 +427,7 @@ struct TodayView: View {
         error = nil
       }
       if let day { Reminder.setReviewed(day.reviewedToday) }
-      reminderDenied = !(await Reminder.refresh())  // today's is skipped once he has reviewed
+      reminderDenied = !(await Reminder.refresh(client))  // today's is skipped once he has reviewed
     } catch is CancellationError {
     } catch let e as URLError where e.code == .cancelled {
     } catch {

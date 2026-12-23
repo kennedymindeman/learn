@@ -125,7 +125,7 @@ struct StreakView: View {
                 .tint(.sageStrong).font(.system(size: 16)).foregroundStyle(Color.text1)
                 .padding(.horizontal, 14).frame(minHeight: 48)
             Rectangle().fill(Color.line).frame(height: 1)
-            NavigationLink { ReminderView() } label: {
+            NavigationLink { ReminderView(client: client) } label: {
                 HStack {
                     Text("Reminder").foregroundStyle(Color.text1)
                     Spacer()

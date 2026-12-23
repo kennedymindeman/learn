@@ -176,7 +176,7 @@ private struct TopBar: View {
         }
         .font(.system(size: 13)).foregroundStyle(Color.text3)
         .padding(.horizontal, 20).padding(.top, 6)
-      } else if let step, step.done != true, model.snap?.book == nil,
+      } else if let step, step.done != true, model.snap?.book == nil, model.snap?.single != true,
         let start = model.snap?.reviewStartMinutes
       {
         Bar(share: 1 - Double(step.reviewMinutes) / Double(max(start, step.reviewMinutes, 1)))
@@ -1380,6 +1380,27 @@ private struct DoneView: View {
   var lesson: LessonBar? { snap?.lessonBar }
   var checking: Bool { model.checking }
   var card: FollowUpCard { FollowUpCard(leftover: leftover, followUp: followUp) }
+  var single: Bool { snap?.single == true }
+
+  var title: String {
+    if single { return snap?.served == true ? "Done" : "Nothing due right now" }
+    return snap?.guessesOnly == true
+      ? "Guesses saved" : snap?.book != nil ? "Break done" : "That's all for now"
+  }
+
+  var message: String {
+    if single {
+      return snap?.served == true
+        ? "That was your one card." : "There's no card to ask at the moment."
+    }
+    return snap?.guessesOnly == true
+      ? "Read on. Once you finish the section, its break shows your guesses beside the answers."
+      : snap?.book != nil
+        ? "Its cards join your reviews. Read on, and move your bookmark on Today as you finish each chapter."
+        : step.lessonMinutes > 0 || card == .tomorrow
+          ? "Nothing else is waiting today. Your next lesson opens tomorrow."
+          : "Nothing else is waiting. Start a new lesson from Today whenever you like."
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -1402,27 +1423,21 @@ private struct DoneView: View {
       } else {
         VStack(spacing: 14) {
           IconTile(symbol: "leaf", fg: .sage, fill: .sageBg, size: 64)
-          Text(
-            snap?.guessesOnly == true
-              ? "Guesses saved" : snap?.book != nil ? "Break done" : "That's all for now"
-          )
-          .font(.system(size: 24, weight: .bold)).foregroundStyle(Color.text1)
-          Text(
-            snap?.guessesOnly == true
-              ? "Read on. Once you finish the section, its break shows your guesses beside the answers."
-              : snap?.book != nil
-                ? "Its cards join your reviews. Read on, and move your bookmark on Today as you finish each chapter."
-                : step.lessonMinutes > 0 || card == .tomorrow
-                  ? "Nothing else is waiting today. Your next lesson opens tomorrow."
-                  : "Nothing else is waiting. Start a new lesson from Today whenever you like."
-          )
-          .font(.system(size: 15)).foregroundStyle(Color.text2).multilineTextAlignment(.center)
+          Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(Color.text1)
+          Text(message).font(.system(size: 15)).foregroundStyle(Color.text2).multilineTextAlignment(.center)
         }
         .padding(.horizontal, 32)
         .accessibilityIdentifier("done")
       }
       Spacer()
       BottomButton(title: "Back to Today", id: "backToToday", action: close)
+      if single, snap?.served == true {
+        Button("One more") { Task { await model.one(nil) } }
+          .buttonStyle(QuietButtonStyle(color: .sage))
+          .disabled(model.busy)
+          .accessibilityIdentifier("oneMore")
+          .padding(.bottom, 8)
+      }
     }
     .task(id: step) {
       await load()
