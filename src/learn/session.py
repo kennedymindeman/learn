@@ -11,6 +11,7 @@ import math
 import statistics
 import threading
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 
 from fsrs import Card, Rating, Scheduler
 
@@ -412,6 +413,25 @@ def _place(conn, step) -> int:
     ).fetchone()[0]
 
 
+def _back_at(conn, sid) -> str:
+    """When he last came back to the session after it sat idle, "" if it never did. Read
+    from what it served and he answered: last_seen_at already holds the current call."""
+    times = [
+        r[0]
+        for r in conn.execute(
+            "SELECT served_at FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+            " UNION SELECT received_at FROM attempts WHERE session_id = ? ORDER BY 1",
+            (sid, sid),
+        )
+    ]
+    back = ""
+    for before, after in pairwise([*times, store.now().isoformat()]):
+        gap = datetime.fromisoformat(after) - datetime.fromisoformat(before)
+        if gap >= STALE_AFTER:
+            back = after
+    return back
+
+
 # Like store.scheduler, without fuzzing, so a forecast is the same each time it is asked.
 _forecaster = Scheduler(
     desired_retention=store.scheduler.desired_retention,
@@ -705,9 +725,9 @@ def _repair_turn(conn, sid):
 
 def _pick(conn, sid):
     """Choose a ready repair, a retry of this session's own miss whose gap has passed, a
-    due review, another session's ready retry, a lesson step (only when no reviews can be
-    served; a new lesson only within the budget), then a remaining retry or a repair
-    deferred from an earlier session.
+    due review, a ready retry left over from another session or from before this one sat
+    idle, a lesson step (only when no reviews can be served; a new lesson only within the
+    budget), then a remaining retry or a repair deferred from an earlier session.
     A section break serves only its own steps, and a single session one due review."""
     single = conn.execute(
         "SELECT card_id FROM single_sessions WHERE session_id = ?", (sid,)
@@ -728,14 +748,16 @@ def _pick(conn, sid):
         sid,
         serial,
         conn.execute(
-            "SELECT id, session_id, queued_at_serial, card_id, (SELECT session_id FROM"
-            " attempts WHERE retry_step_id = steps.id) AS missed_in FROM steps WHERE retry = 1"
+            "SELECT id, session_id, queued_at_serial, card_id, (SELECT received_at FROM"
+            " attempts WHERE retry_step_id = steps.id AND session_id = ?) AS"
+            " missed_at FROM steps WHERE retry = 1"
             f" AND served_at IS NULL AND repair_after IS NULL AND {_OPEN_RETRY} ORDER BY id",
-            (_cutoff(),),
+            (sid, _cutoff()),
         ).fetchall(),
     )
+    back = _back_at(conn, sid)  # an earlier miss is left over, like another session's
     for r in retries:
-        if r["missed_in"] == sid and r["id"] in ready:
+        if r["missed_at"] and r["missed_at"] >= back and r["id"] in ready:
             return r["id"]
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
     due = _due(conn)

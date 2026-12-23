@@ -65,8 +65,8 @@ def test_a_miss_returns_early_when_the_cards_run_out(conn, fake):
     assert play(conn, session.start(conn), ".x....") == "ABCb"
 
 
-@pytest.mark.parametrize("how", ["ended", "idle"])
-def test_retries_left_by_another_session_follow_the_due_reviews(conn, fake, clock, how):
+@pytest.mark.parametrize("how", ["ended", "idle", "resumed"])
+def test_retries_left_over_follow_the_due_reviews(conn, fake, clock, how):
     due(conn, "ABCDEFGH")
     old = session.start(conn)
     assert play(conn, old, "xxx") == "ABC"
@@ -75,8 +75,9 @@ def test_retries_left_by_another_session_follow_the_due_reviews(conn, fake, cloc
         session.end(conn, old)
     else:
         clock[0] += session.STALE_AFTER
+    sid = old if how == "resumed" else session.start(conn)  # the phone reopens its own
     # D is missed here, so only its retry comes ahead of the due reviews.
-    assert play(conn, session.start(conn), "x..........") == "DEFGdHabc"
+    assert play(conn, sid, "x..........") == "DEFGdHabc"
 
 
 def test_a_live_sessions_retry_follows_another_sessions_due_reviews(conn, fake):
