@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import tempfile
 from pathlib import Path
 
@@ -22,20 +21,22 @@ ISOLATION = [
 
 @pytest.fixture
 def real(monkeypatch):
-    # Reload the real function; conftest replaced it, but subprocess is faked here.
+    # Reload the real function; conftest replaced it, but the CLI run is faked here.
     import importlib
 
     calls = []
 
-    def fake_run(cmd, **kw):
-        calls.append((cmd, kw | {"seen": list(Path(kw["cwd"]).iterdir())}))
+    def fake_run(cmd, prompt, cwd, timeout):
+        kw = {"input": prompt, "cwd": cwd, "timeout": timeout}
+        calls.append((cmd, kw | {"seen": list(Path(cwd).iterdir())}))
         result = 'Here you go:\n```json\n{"grade": "good", "reason": "L4"}\n```'
         out = {"result": result, "modelUsage": {"claude-x": {}}}
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")
+        return json.dumps(out)
 
     monkeypatch.delenv("LEARN_LLM", raising=False)  # claude is the default
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    return importlib.reload(llm).ask, calls
+    importlib.reload(llm)
+    monkeypatch.setattr(llm, "_run", fake_run)
+    return llm.ask, calls
 
 
 def test_no_tools_and_no_mcp_by_default(real):
@@ -50,6 +51,14 @@ def test_no_tools_and_no_mcp_by_default(real):
     assert Path(kw["cwd"]).parent.resolve() == Path(tempfile.gettempdir()).resolve()
     assert kw["seen"] == []
     assert not Path(kw["cwd"]).exists()
+
+
+def test_a_time_limit_covers_only_its_block(real):
+    ask, calls = real
+    with llm.time_limit(5):
+        ask("hi")
+    ask("hi")
+    assert [kw["timeout"] for _, kw in calls] == [5, llm.TIMEOUT]
 
 
 def test_a_temp_dir_still_held_after_the_call_does_not_lose_the_reply(
@@ -164,14 +173,14 @@ def test_a_copied_joiner_never_reaches_the_reply(monkeypatch):
 
     seen = []
 
-    def echo(cmd, **kw):
-        seen.append(kw["input"])
-        reply = json.dumps({"source_span": kw["input"]}, ensure_ascii=False)
-        return subprocess.CompletedProcess(cmd, 0, reply, "")
+    def echo(cmd, prompt, cwd, timeout):
+        seen.append(prompt)
+        return json.dumps({"source_span": prompt}, ensure_ascii=False)
 
     monkeypatch.setenv("LEARN_LLM", "copilot")
-    monkeypatch.setattr(subprocess, "run", echo)
-    reply, _ = importlib.reload(llm).ask("@property and (@~/.ssh)")
+    importlib.reload(llm)
+    monkeypatch.setattr(llm, "_run", echo)
+    reply, _ = llm.ask("@property and (@~/.ssh)")
     assert llm.WORD_JOINER in seen[0]
     assert reply == {"source_span": "@property and (@~/.ssh)"}
 

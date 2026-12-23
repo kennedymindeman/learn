@@ -4,9 +4,13 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 TIMEOUT = 600  # seconds; a lesson written from long source pages takes a while
 SEARCH_TIMEOUT = 300  # seconds, the source search
+_limit = ContextVar("limit", default=None)  # set by time_limit
 # No MCP servers, no user/project/local settings (so no auto mode or hooks), no
 # customizations, and a permission mode that refuses anything not explicitly allowed.
 ISOLATION = [
@@ -48,6 +52,53 @@ class Unavailable(RuntimeError):
     it with a 502. Any detail goes in the cause, which only the server's log shows."""
 
 
+@contextmanager
+def time_limit(seconds: float):
+    """Calls made by this thread inside the block stop after `seconds` instead of the
+    general limit. Not an argument of `ask`, so whatever stands in for `ask` (the UI
+    tests' server) keeps its signature."""
+    token = _limit.set(seconds)
+    try:
+        yield
+    finally:
+        _limit.reset(token)
+
+
+def _run(cmd: list[str], prompt: str, cwd: str, timeout: float) -> str:
+    """Run `cmd` with `prompt` on stdin; return its stdout. Raises TimeoutExpired once
+    `timeout` is up, whatever the CLI or its children are doing. subprocess.run can't
+    promise that on Windows, where it writes the prompt before it starts the clock and,
+    after killing the CLI, waits for every child holding an output pipe. So output goes to
+    files, and a thread writes the prompt."""
+    data = prompt.encode("utf-8")
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=out, stderr=err, cwd=cwd
+        )
+
+        def feed():
+            try:
+                with proc.stdin as pipe:
+                    pipe.write(data)
+            except OSError:
+                pass  # the CLI ended without reading it all; its exit code tells
+
+        threading.Thread(target=feed, daemon=True).start()
+        try:
+            code = proc.wait(timeout)
+        except BaseException:  # Ctrl+C too
+            proc.kill()
+            proc.wait()
+            raise
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read().decode("utf-8")
+        stderr = err.read().decode("utf-8", "replace")
+    if code:
+        raise subprocess.CalledProcessError(code, cmd, stdout, stderr)
+    return stdout
+
+
 def ask(prompt: str, search: bool = False) -> tuple[dict, str]:
     """Run the model CLI LEARN_LLM names (`claude`, the default, or `copilot`); return the
     JSON object in its reply and the model that answered.
@@ -83,16 +134,8 @@ def ask(prompt: str, search: bool = False) -> tuple[dict, str]:
     with tempfile.TemporaryDirectory(
         prefix="learn-llm-", ignore_cleanup_errors=True
     ) as cwd:
-        stdout = subprocess.run(
-            cmd,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-            cwd=cwd,
-            timeout=SEARCH_TIMEOUT if search else TIMEOUT,
-        ).stdout
+        limit = _limit.get() or (SEARCH_TIMEOUT if search else TIMEOUT)
+        stdout = _run(cmd, prompt, cwd, limit)
     if copilot:  # -s prints only the reply; the model is whatever Copilot is set to use
         # A model that copies the prompt (a quoted span, code) copies the joiner too.
         text = stdout.replace(WORD_JOINER, "")

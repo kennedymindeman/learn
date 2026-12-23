@@ -1660,7 +1660,7 @@ def test_a_lesson_marked_failed_while_generating_stays_failed(monkeypatch, conn)
         assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
 
 
-def test_a_solve_outage_fails_the_lesson_after_one_retry(monkeypatch, conn):
+def test_a_solve_outage_fails_the_lesson_after_every_try(monkeypatch, conn):
     data = lesson_json()
     data["items"][1]["computed"] = [
         {
@@ -1679,15 +1679,15 @@ def test_a_solve_outage_fails_the_lesson_after_one_retry(monkeypatch, conn):
         return fake(prompt, search)
 
     monkeypatch.setattr(lessons.llm, "ask", ask)
-    limit = 1  # a single timeout is retried, and the item survives
+    limit = lessons.SOLVE_TRIES - 1  # timeouts are retried, and the item survives
     lessons.create(conn, "t")
+    assert len(outages) == limit
     assert (
         conn.execute("SELECT count(*) FROM items").fetchone()[0] == 3
         and not fake.solved
     )
-    limit = (
-        3  # an outage is not a disagreement: the lesson fails rather than lose items
-    )
+    # An outage is not a disagreement: the lesson fails rather than lose items.
+    limit = lessons.SOLVE_TRIES
     outages.clear()
     with conn:  # so the same questions aren't near-duplicates of the first lesson's
         conn.execute("DELETE FROM steps")
