@@ -387,6 +387,7 @@ final class ReminderTests: XCTestCase {
 /// Stands in for UNUserNotificationCenter: pending requests by id, with their local fire time.
 final class FakeCenter: ReminderCenter {
     var pending: [String: Date] = [:]
+    var contents: [UNNotificationContent] = []
     var removals = 0
     /// Runs inside the next add, before it lands.
     var onAdd: (() async -> Void)?
@@ -395,7 +396,10 @@ final class FakeCenter: ReminderCenter {
         if let hook = onAdd { onAdd = nil; await hook() }
         let when = (request.trigger as! UNCalendarNotificationTrigger).dateComponents
         pending[request.identifier] = Calendar.current.date(from: when)
+        contents.append(request.content)
     }
+    /// The clock reaches `now`: requests due by then have gone off.
+    func fire(until now: Date) { pending = pending.filter { $0.value > now } }
     func removePendingNotificationRequests(withIdentifiers ids: [String]) {
         removals += 1
         for id in ids { pending[id] = nil }
@@ -413,7 +417,7 @@ final class FakeCenter: ReminderCenter {
 
     @MainActor static func reset() {
         Reminder.center = UNUserNotificationCenter.current()
-        for k in ["reminder.on", "reminder.hour", "reminder.minute", "reminder.reviewedDay"] {
+        for k in ["reminder.on", "reminder.hour", "reminder.minute", "reminder.reviewedDay", "onecard.on", "onecard.log"] {
             UserDefaults.standard.removeObject(forKey: k)
         }
     }
