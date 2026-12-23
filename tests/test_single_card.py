@@ -1,10 +1,11 @@
-"""One card at a time: sessions of a single review (issue 134)."""
+"""One card at a time: sessions of a single review, and the reviews coming up (issue 134)."""
 
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from fsrs import Rating
@@ -68,6 +69,17 @@ def answer(conn, sid, step, given="right"):
 def served(conn, sid):
     step = session.next_step(conn, sid)
     return step and step.get("card_id")
+
+
+def upcoming(conn, until=None, limit=30):
+    until = until or store.now() + timedelta(hours=1)
+    return [c["card_id"] for c in session.upcoming(conn, until, limit)]
+
+
+def query(until, limit=30):
+    return "/reviews/upcoming?" + urllib.parse.urlencode(
+        {"until": until, "limit": limit}
+    )
 
 
 # A single session
@@ -204,6 +216,7 @@ def test_never_serves_a_ready_repair(conn, fake):
         answer(conn, old, session.next_step(conn, old))
     session.end(conn, old)
     sid = session.start(conn, single=True, card_id=broken)
+    assert broken not in upcoming(conn)
     step = session.next_step(conn, sid)
     assert step["card_id"] == rest[3] and not step["retry"]
     session.end(conn, sid)
@@ -280,3 +293,109 @@ def test_other_requests_start_a_normal_session(call, conn, body):
         answer(conn, sid, step)
     assert session.next_step(conn, sid) is None
     assert call("GET", f"/sessions/{sid}")[1]["ended"] is False
+
+
+# The reviews coming up
+
+
+def test_upcoming_lists_due_cards_in_serving_order_then_later_ones(conn, fake, clock):
+    soon = scheduled(conn, "soon", due=NOW + timedelta(hours=2))
+    sooner = scheduled(conn, "sooner", due=NOW + timedelta(hours=1))
+    scheduled(conn, "tomorrow", due=NOW + timedelta(days=1))
+    store.add_card(conn, "never learned", "A", "test")
+    first, second = scheduled(conn, "one"), scheduled(conn, "two")
+    until = NOW + timedelta(hours=2)  # due exactly then counts
+    assert upcoming(conn, until) == [first, second, sooner, soon]
+    assert upcoming(conn, until, limit=3) == [first, second, sooner]
+    assert upcoming(conn, until.astimezone(timezone(timedelta(hours=-5)))) == [
+        first,
+        second,
+        sooner,
+        soon,
+    ]
+    sid = session.start(conn)
+    for card in (first, second):
+        step = session.next_step(conn, sid)
+        assert step["card_id"] == card
+        answer(conn, sid, step)
+
+
+def test_upcoming_gives_questions_only_and_changes_nothing(call, conn):
+    card = scheduled(
+        conn, "Which?", kind="mc", options=["A", "B"], explanation="Because."
+    )
+    old = session.start(conn)
+    session.next_step(conn, old)
+    session.end(conn, old)  # its open card is not reclaimed by a read
+    before = list(conn.iterdump())
+    status, out = call("GET", query((store.now() + timedelta(hours=1)).isoformat()))
+    assert status == 200
+    due = store.get_card(conn, card)["due"]
+    assert out == {"cards": [{"card_id": card, "prompt": "Which?", "due": due}]}
+    assert datetime.fromisoformat(due).utcoffset() is not None
+    assert list(conn.iterdump()) == before
+
+
+def test_upcoming_leaves_out_what_a_session_would_not_serve(conn, fake, clock):
+    graded, opened, revealer, other = (
+        scheduled(conn, p) for p in ("graded", "opened", "revealer", "other")
+    )
+    with conn:
+        conn.execute("INSERT INTO book_card_reveals VALUES (?,?)", (revealer, other))
+    first = session.start(conn)
+    answer(conn, first, session.next_step(conn, first))  # its grade isn't applied yet
+    second = session.start(conn)
+    assert served(conn, second) == opened
+    assert upcoming(conn) == [other]
+    clock[0] += session.STALE_AFTER  # a new session would take back the open card
+    assert upcoming(conn) == [opened, other]
+    assert graded not in upcoming(conn)
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_upcoming_leaves_out_an_open_repair(conn, fake, ended):
+    broken = scheduled(conn, "broken")
+    sid = session.start(conn)
+    aid = answer(conn, sid, session.next_step(conn, sid), "wrong")
+    with conn:
+        conn.execute("UPDATE attempts SET settled = 1 WHERE id = ?", (aid,))
+        att = conn.execute("SELECT * FROM attempts WHERE id = ?", (aid,)).fetchone()
+        session.queue_repair(conn, att, [broken])
+    session.next_step(conn, sid)
+    later = session.start(conn, replaces=sid)
+    assert served(conn, later) == broken
+    if ended:
+        session.end(conn, later)
+    assert upcoming(conn) == []
+
+
+def test_upcoming_ignores_the_daily_cap(conn, fake, monkeypatch):
+    card = scheduled(conn, "one")
+    monkeypatch.setattr(session, "DAILY_REVIEW_CAP", 0)
+    assert upcoming(conn, store.now() + timedelta(days=1)) == [card]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/reviews/upcoming",
+        "/reviews/upcoming?limit=3",
+        "/reviews/upcoming?until=2026-12-22T20:00:00Z",
+        query("soon"),
+        query("2026-12-22T20:00:00"),
+        query("2026-12-22"),
+        query("0001-01-01T00:00:00+05:00"),
+        *(
+            query("2026-12-22T20:00:00+00:00", limit)
+            for limit in (0, 31, -1, "+3", "1.5", "true", "")
+        ),
+    ],
+)
+def test_upcoming_refuses_bad_values(call, path):
+    assert call("GET", path)[0] == 400
+
+
+@pytest.mark.parametrize("limit", [1, 30])
+def test_upcoming_accepts_its_limits(call, limit):
+    for until in ("2026-12-22T20:00:00Z", "2026-12-22T15:00:00-05:00"):
+        assert call("GET", query(until, limit)) == (200, {"cards": []})

@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import traceback
 import urllib.parse
-from datetime import date
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from importlib.metadata import version
@@ -564,6 +564,22 @@ def post_accept_lookup(conn, body, lookup_id):
         "answer": card["answer"],
         "explanation": card["explanation"],
     }
+
+
+@route("GET", "/reviews/upcoming")
+def get_upcoming(conn, body):
+    """?until=<ISO 8601 with offset>&limit=<1 to 30>: the reviews a new session could
+    serve by then, questions only, for the app's notifications. Serves nothing."""
+    try:
+        until = datetime.fromisoformat(body.get("until", ""))
+    except ValueError:
+        until = None
+    if until is None or until.utcoffset() is None:
+        raise ValueError("until must be an ISO 8601 time with an offset")
+    limit = body.get("limit", "")
+    if not re.fullmatch("[0-9]{1,2}", limit) or not 1 <= int(limit) <= 30:
+        raise ValueError("limit must be a whole number from 1 to 30")
+    return 200, {"cards": session.upcoming(conn, until, int(limit))}
 
 
 @route("POST", "/sessions")

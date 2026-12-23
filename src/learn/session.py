@@ -263,20 +263,53 @@ def _reviews_served_today(conn) -> int:
     ).fetchone()[0]
 
 
-def _due(conn) -> list:
+def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     """Due cards not already shown in a session nor waiting on a grade to take effect, nor
-    queued for repair practice or revealing a card that must be answered first."""
+    queued for repair practice or revealing a card that must be answered first. With `at`,
+    the cards due by then, held back or not as of now. With `restarting`, a card shown in
+    a session that ended or went idle counts as recover() will leave it."""
+    shown, params = "", ()
+    if restarting:  # an answer not yet applied, or a repair, still holds its card
+        shown = (
+            " AND (repair_after IS NOT NULL OR session_id NOT IN (SELECT id FROM"
+            " sessions WHERE ended_at IS NOT NULL OR"
+            " coalesce(last_seen_at, created_at) <= ?))"
+        )
+        params = (_cutoff(),)
     busy = {
         r[0]
         for r in conn.execute(
             "SELECT card_id FROM attempts WHERE settled = 0 UNION SELECT card_id FROM steps"
-            " WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL"
+            f" WHERE served_at IS NOT NULL AND done_at IS NULL AND card_id IS NOT NULL{shown}"
             " UNION SELECT card_id FROM steps WHERE repair_after IS NOT NULL"
-            " AND retry = 1 AND served_at IS NULL"
+            " AND retry = 1 AND served_at IS NULL",
+            params,
         )
     }
     busy |= reading.held_back(conn)
-    return [c for c in store.due_cards(conn) if c["id"] not in busy]
+    return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
+
+
+def upcoming(conn, until: datetime, limit: int) -> list[dict]:
+    """Up to `limit` reviews a new session could serve by `until`: the ones due now, in
+    serving order, then the rest as they come due. Changes nothing, and gives the question
+    alone. Today's review cap doesn't count: `until` may be another day."""
+    now = _due(conn, restarting=True)
+    seen = {c["id"] for c in now}
+    later = [
+        c
+        for c in _due(conn, until.astimezone(UTC), restarting=True)
+        if c["id"] not in seen
+    ]
+    later.sort(key=lambda c: (c["due"], c["id"]))
+    return [
+        {
+            "card_id": c["id"],
+            "prompt": reading.shown(conn, c)["prompt"],
+            "due": c["due"],
+        }
+        for c in (now + later)[:limit]
+    ]
 
 
 def _reviews_on_restart(conn) -> tuple[int, int, int]:
