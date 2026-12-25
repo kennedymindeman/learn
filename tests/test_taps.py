@@ -3,13 +3,25 @@
 import json
 import re
 import threading
+import time
 from datetime import timedelta
 
 import pytest
 from fsrs import Rating
 from test_never_answered import assert_as_if_new, call, due_card, no_fuzz  # noqa: F401
 
-from learn import api, llm, reading, repairs, session, store, taps
+from learn import (
+    api,
+    audit,
+    cli,
+    llm,
+    mcp_server,
+    reading,
+    repairs,
+    session,
+    store,
+    taps,
+)
 
 PROMPT = "Why does a stack return the newest item?"
 ANSWER = "Items leave from the top, where the newest one was put. A queue differs."
@@ -70,14 +82,14 @@ def shown(conn, **fields):
     """A card shown in a new session, its options written: (card id, session id)."""
     cid, sid = new_card(conn, **fields), session.start(conn)
     assert session.next_step(conn, sid)["kind"] == "explain"
-    session.drain()
+    session.drain(options=True)
     return cid, sid
 
 
 def tap(conn, sid, answer, step=None):
     step = step or session.next_step(conn, sid)
     aid = session.submit(conn, sid, step["step_id"], answer)["attempt_id"]
-    session.drain()
+    session.drain(options=True)
     return aid
 
 
@@ -93,7 +105,7 @@ def test_a_shown_card_is_asked_as_a_pick_and_stays_free_recall(conn, options):
     new_card(conn)
     before, sid = content(conn), session.start(conn)
     assert session.next_step(conn, sid)["kind"] == "explain"
-    session.drain()
+    session.drain(options=True)
     step = session.next_step(conn, sid)
     assert (step["kind"], step["type"], step["prompt"]) == ("question", "mc", PROMPT)
     assert len(step["options"]) == 3 and RIGHT in step["options"]
@@ -111,7 +123,7 @@ def test_a_right_tap_is_hard_and_recall_comes_the_next_day(conn, options, monkey
     out = session.submit(conn, sid, step["step_id"], RIGHT)
     assert out["reference"] == RIGHT
     assert out["explanation"] == f"The full answer: {ANSWER}\n\nThink of plates."
-    session.drain()
+    session.drain(options=True)
     fb = session.feedback(conn, out["attempt_id"])
     assert (fb["proposed"], fb["final"], fb["note"]) == (
         "hard",
@@ -145,7 +157,7 @@ def test_a_wrong_tap_is_a_miss_retried_by_free_recall(conn, options, answer):
     assert "options" not in retry
     assert_as_if_new(conn, cid, aid, Rating.Again)
     out = session.submit(conn, sid, retry["step_id"], answer)
-    session.drain()
+    session.drain(options=True)
     assert out["reference"] == ANSWER  # the retry is the card's own question
     due = store.get_card(conn, cid)["due"]
     again = session.next_step(conn, sid)
@@ -177,7 +189,7 @@ def test_options_that_come_late_are_never_used(conn, options):
     step = session.next_step(conn, sid)  # returns while the model still writes
     assert step["type"] == "free" and "options" not in step
     options.go.set()
-    session.drain()
+    session.drain(options=True)
     assert conn.execute("SELECT tap FROM steps WHERE kind = 'explain'").fetchone()[
         0
     ]  # they did arrive
@@ -274,7 +286,7 @@ def test_a_grade_lost_in_a_restart_is_still_a_tap(conn, options, monkeypatch):
     monkeypatch.undo()
     monkeypatch.setattr(llm, "ask", options)
     session.recover(conn)
-    session.drain()
+    session.drain(options=True)
     fb = session.feedback(conn, aid)
     assert (fb["final"], fb["note"]) == ("hard", "Correct choice.")
 
@@ -291,7 +303,7 @@ def test_a_lost_answer_sent_again_gets_the_same_feedback(conn, options, call):  
     assert first[0] == 201 and first[1]["reference"] == RIGHT
     code, out = call("POST", f"/sessions/{sid}/attempts", body)
     assert (code, out["attempt_id"]) == (409, first[1]["attempt_id"])
-    session.drain()
+    session.drain(options=True)
     fb = call("GET", f"/attempts/{out['attempt_id']}")[1]
     assert (fb["reference"], fb["answer"], fb["final"]) == (RIGHT, RIGHT, "hard")
 
@@ -324,7 +336,7 @@ def test_other_cards_get_no_options(conn, options, monkeypatch):
     tap(conn, sid, "right", step)
     for _ in range(3):
         assert session.next_step(conn, sid)["kind"] == "explain"
-    session.drain()
+    session.drain(options=True)
     assert options.calls == []
 
 
@@ -449,7 +461,7 @@ def test_a_missed_recall_after_a_right_tap_is_a_first_miss(conn, options, monkey
 def test_an_old_database_gets_the_column_and_keeps_its_rows(conn, options):
     cid, sid = new_card(conn), session.start(conn)
     session.next_step(conn, sid)
-    session.drain()
+    session.drain(options=True)
     with conn:
         conn.execute("ALTER TABLE steps DROP COLUMN tap")
     before = content(conn)
@@ -464,3 +476,279 @@ def test_an_old_database_gets_the_column_and_keeps_its_rows(conn, options):
         # Shown before the upgrade, with no options: asked by recall.
         step = session.next_step(db, sid)
         assert (step["card_id"], step["type"]) == (cid, "free")
+
+
+PHONE = {"device": "iPhone17,1", "input_mode": "tap"}
+
+
+@pytest.fixture
+def tapped(conn, options, call):  # noqa: F811
+    """A card he has just tapped on the phone: (card id, session id, try an edit)."""
+    cid, sid = shown(conn)
+    step = session.next_step(conn, sid)
+    body = {"step_id": step["step_id"], "answer": RIGHT, "client": PHONE}
+    assert call("POST", f"/sessions/{sid}/attempts", body)[1]["reference"] == RIGHT
+    session.drain(options=True)
+    return cid, sid, lambda **fields: call("POST", f"/cards/{cid}", fields)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"answer": RIGHT + " (LIFO)"},
+        {"answer": RIGHT},
+        {"answer": RIGHT + " (LIFO)", "prompt": "Why does a stack work so?"},
+        {"answer": "The end they join"},
+    ],
+)
+def test_an_edit_from_a_tapped_question_keeps_the_full_answer(conn, tapped, fields):
+    before = content(conn)
+    code, out = tapped[2](**fields)
+    assert code == 409 and "short option" in out["error"]
+    assert "attempt_id" not in out and "card_id" not in out  # the app shows the error
+    assert content(conn) == before
+
+
+def test_a_dont_know_or_a_later_session_keeps_the_full_answer(conn, options, call):  # noqa: F811
+    cid, sid = shown(conn)
+    step = session.next_step(conn, sid)
+    session.dont_know(conn, step["step_id"])
+    session.next_step(conn, session.start(conn, replaces=sid))
+    assert call("POST", f"/cards/{cid}", {"answer": RIGHT + "."})[0] == 409
+    assert store.get_card(conn, cid)["answer"] == ANSWER
+
+
+def recall(conn, sid, monkeypatch, device, know=True):
+    """The card a day after its tap, recalled on `device`, or not with `know` false."""
+    session.next_step(conn, sid)
+    later = store.now() + timedelta(days=2)
+    monkeypatch.setattr(store, "now", lambda: later)
+    sid = session.start(conn, replaces=sid)
+    step = session.next_step(conn, sid)
+    assert step["type"] == "free"
+    if know:
+        out = session.submit(conn, sid, step["step_id"], "right", {"device": device})
+    else:
+        out = session.dont_know(conn, step["step_id"])
+        other = due_card(conn, "Old?", "lesson")
+        step = session.next_step(conn, sid)
+        assert step["card_id"] == other
+        session.submit(conn, sid, step["step_id"], "right", {"device": device})
+    session.drain(options=True)
+    assert out["reference"] == ANSWER
+
+
+@pytest.mark.parametrize("know", [True, False])
+def test_a_recall_on_the_web_does_not_free_the_phones_old_screen(
+    conn, tapped, monkeypatch, know
+):
+    cid, sid, edit = tapped
+    recall(conn, sid, monkeypatch, "web", know)
+    assert edit(answer=RIGHT + " (LIFO)")[0] == 409  # the phone still shows the tap
+    assert store.get_card(conn, cid)["answer"] == ANSWER
+
+
+@pytest.mark.parametrize("know", [True, False])
+def test_the_answer_can_be_edited_after_a_recall_on_the_phone(
+    conn, tapped, monkeypatch, know
+):
+    cid, sid, edit = tapped
+    recall(conn, sid, monkeypatch, "iPhone17,1", know)
+    assert edit(answer="Items leave from the top.")[1]["reset"]
+    assert store.get_card(conn, cid)["answer"] == "Items leave from the top."
+
+
+def test_the_question_can_be_edited_after_a_tap(conn, tapped):
+    code, out = tapped[2](prompt="Which item leaves a stack first?")
+    assert code == 200 and out["reset"]
+    assert store.get_card(conn, tapped[0])["answer"] == ANSWER
+
+
+def test_an_answer_that_was_its_own_option_can_be_edited_after_the_tap(
+    conn, options, call
+):  # noqa: F811
+    cid, sid = shown(conn, answer=RIGHT + ".")
+    tap(conn, sid, RIGHT)
+    assert call("POST", f"/cards/{cid}", {"answer": RIGHT + " (LIFO)"})[0] == 200
+
+
+def test_an_agent_that_read_the_card_can_edit_its_answer_after_a_tap(
+    conn, tapped, monkeypatch, call
+):  # noqa: F811
+    monkeypatch.setattr(mcp_server, "call", lambda *a: call(*a)[1])
+    out = mcp_server.edit_card(tapped[0], answer="Items leave from the top.")
+    assert out["reset"]
+    assert store.get_card(conn, tapped[0])["answer"] == "Items leave from the top."
+    for flag in ("yes", 1, None):
+        assert tapped[2](answer="B", full_answer=flag)[0] == 400
+    assert tapped[2](full_answer=True)[0] == 400  # nothing to edit
+    assert tapped[2](answer="B", full_answer=False)[0] == 409
+
+
+def test_a_wrong_tap_right_under_another_reading_is_hard(conn, options):
+    """The existing multiple-choice rule: the question was at fault, not him."""
+    cid, sid = shown(conn)
+    step = session.next_step(conn, sid)
+    options.fake.other_reading = "'return' read as peek"
+    aid = tap(conn, sid, next(o for o in step["options"] if o != RIGHT), step)
+    fb = session.feedback(conn, aid)
+    assert (fb["final"], fb["other_reading"]) == ("hard", "'return' read as peek")
+    assert session.next_step(conn, sid) is None  # no retry
+    assert_as_if_new(conn, cid, aid, Rating.Hard)
+
+
+@pytest.mark.parametrize("field", ["prompt", "answer"])
+@pytest.mark.parametrize("option", ["right", "wrong"])
+def test_a_tap_on_wording_an_audit_replaced_does_not_count(
+    conn, options, field, option
+):
+    cid, sid = shown(conn)
+    step = session.next_step(conn, sid)
+    change = {field: "Which item does a queue return first?"}
+    repair = {"id": cid, "action": "rewrite", "set": change}
+    audit.apply(conn, {"repairs": [repair]})
+    before = content(conn)
+    assert session.next_step(conn, sid) == step
+    wrong = next(o for o in step["options"] if o != RIGHT)
+    tap(conn, sid, RIGHT if option == "right" else wrong, step)
+    step = session.next_step(conn, sid)
+    assert content(conn) == before  # no review of a question he wasn't asked
+    assert (step["card_id"], step["type"]) == (cid, "free")
+    assert step["prompt"] == store.get_card(conn, cid)["prompt"]
+
+
+def left_unsent(conn, monkeypatch):
+    """A pick on the phone, not sent, and its session idle: (card, session, step)."""
+    cid, sid = shown(conn)
+    step = session.next_step(conn, sid)
+    assert step["type"] == "mc"
+    later = store.now() + session.STALE_AFTER * 2
+    monkeypatch.setattr(store, "now", lambda: later)
+    return cid, sid, step
+
+
+@pytest.mark.parametrize("given", [RIGHT, WRONG[0], None])
+def test_an_unsent_pick_never_meets_the_recall_box(conn, options, monkeypatch, given):
+    """The app keeps an unsent pick as the card's draft for the rest of its session."""
+    cid, phone, step = left_unsent(conn, monkeypatch)
+    web = session.start(conn)
+    if given is None:
+        store.edit_card(conn, cid, prompt="Which item leaves a stack first?")
+    else:
+        tap(conn, web, given)
+        session.next_step(conn, web)
+    session.end(conn, web)
+    session.recover(conn)
+    later = store.now() + timedelta(days=2)  # due again, or its retry is open
+    monkeypatch.setattr(store, "now", lambda: later)
+    with pytest.raises(LookupError):
+        session.submit(conn, phone, step["step_id"], RIGHT)
+    old = due_card(conn, "Old?", "lesson")
+    got = session.next_step(conn, phone)
+    assert got["card_id"] == old  # its other cards still come
+    tap(conn, phone, "right", got)
+    assert session.next_step(conn, phone) is None
+    got = session.next_step(conn, session.start(conn, replaces=phone))
+    assert (got["card_id"], got["type"]) == (cid, "free")  # no draft here
+
+
+def test_an_unsent_pick_meets_the_same_options_again(conn, options, monkeypatch):
+    cid, phone, step = left_unsent(conn, monkeypatch)
+    session.recover(conn)
+    with pytest.raises(LookupError):
+        session.submit(conn, phone, step["step_id"], RIGHT)
+    again = session.next_step(conn, phone)
+    assert (again["card_id"], again["options"]) == (cid, step["options"])
+    wrong = next(o for o in step["options"] if o != RIGHT)
+    tap(conn, phone, wrong, again)  # sent, so the app drops the draft
+    retry = session.next_step(conn, phone)
+    assert (retry["card_id"], retry["type"]) == (cid, "free")
+
+
+def test_a_repaired_question_waits_for_a_session_without_the_pick(
+    conn, options, monkeypatch
+):
+    cid, phone, _ = left_unsent(conn, monkeypatch)
+    web = session.start(conn)
+    aid = tap(conn, web, WRONG[0], session.next_step(conn, web))
+    with conn:
+        conn.execute("UPDATE attempts SET settled = 1 WHERE id = ?", (aid,))
+        session.queue_repair(conn, session._attempt(conn, aid), [cid])
+    session.end(conn, web)
+    session.recover(conn)
+    assert session.next_step(conn, phone) is None
+    got = session.next_step(conn, session.start(conn, replaces=phone))
+    assert (got["card_id"], got["type"]) == (cid, "free")
+
+
+def test_tap_times_do_not_count_as_recall_times(conn, options):
+    old, sid = due_card(conn, "Old?", "lesson"), session.start(conn)
+    step = session.next_step(conn, sid)
+    assert step["card_id"] == old
+    typed = {"rendered_at": 0.0, "submitted_at": 36.0}
+    session.submit(conn, sid, step["step_id"], "right", typed)
+    for n in range(3):
+        new_card(conn, prompt=f"{PROMPT} {n}")
+    for _ in range(3):
+        assert session.next_step(conn, sid)["kind"] == "explain"
+    session.drain(options=True)
+    for _ in range(3):
+        step = session.next_step(conn, sid)
+        assert step["type"] == "mc"
+        quick = {"rendered_at": 0.0, "submitted_at": 6.0}
+        session.submit(conn, sid, step["step_id"], RIGHT, quick)
+    session.drain(options=True)
+    assert session.question_seconds(conn) == 36.0
+
+
+def test_ending_a_terminal_session_does_not_wait_for_options(
+    conn, options, monkeypatch
+):
+    options.go.clear()  # the model stalls
+    new_card(conn)
+
+    def answer(url):
+        with store.connect(store.db_path_of(conn)) as other:
+            sid = other.execute("SELECT max(id) FROM sessions").fetchone()[0]
+            assert session.next_step(other, sid)["kind"] == "explain"
+            session.end(other, sid)
+
+    monkeypatch.setattr(cli.webbrowser, "open", answer)
+    done = threading.Event()
+
+    def review():
+        with store.connect(store.db_path_of(conn)) as own:
+            cli.review(own)
+        done.set()
+
+    threading.Thread(target=review, daemon=True).start()
+    assert done.wait(10)
+    assert not options.go.is_set() and options.calls == ["write"]
+
+
+def test_options_never_land_on_another_card_with_a_reused_id(conn, options):
+    options.go.clear()
+    cid, sid = new_card(conn), session.start(conn)
+    first = session.next_step(conn, sid)
+    while not options.calls:  # the writer has read the card
+        time.sleep(0.01)
+    audit.apply(conn, {"repairs": [{"id": cid, "action": "delete"}]})
+    # Its ids, freed, go to another card and the step that shows it.
+    other = new_card(conn, prompt="What colour is copper?", answer="Reddish brown.")
+    options.write = OSError("no options for this one")
+    with conn:
+        step = session._add_review(conn, sid, other, show=True)
+    assert (other, step) == (cid, first["step_id"])
+    options.write = {"right": RIGHT, "wrong": WRONG}
+    options.go.set()
+    session.drain(options=True)
+    assert (
+        conn.execute("SELECT tap FROM steps WHERE id = ?", (step,)).fetchone()[0]
+        is None
+    )
+
+
+def test_a_card_made_exact_before_it_is_asked_is_asked_as_exact(conn, options):
+    cid, sid = shown(conn)
+    store.edit_card(conn, cid, kind="exact")
+    assert session.next_step(conn, sid)["type"] == "exact"

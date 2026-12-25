@@ -48,6 +48,7 @@ SIGNALS = (
 )
 
 _jobs: list[threading.Thread] = []
+_writers: list[threading.Thread] = []  # writing options for a tap (taps.write)
 # A review step shown and taken back unanswered, or a retry an override dropped: in no
 # session, never served again, its id kept so it is never handed to another card while a
 # client may still hold it. Takes the time as its parameter.
@@ -77,10 +78,13 @@ _lock = threading.RLock()
 _feedback_changed = threading.Condition()
 
 
-def drain():
-    """Wait for background grading to finish (CLI and tests)."""
+def drain(options=False):
+    """Wait for background grading to finish (CLI and tests). With `options`, also for the
+    options still being written (tests only): a card can do without them."""
     while _jobs:
         _jobs.pop().join()
+    while options and _writers:
+        _writers.pop().join()
 
 
 _inflight: set[int] = set()  # attempts this process is grading right now
@@ -249,13 +253,16 @@ def _step(conn, step_id):
 
 
 def question_seconds(conn) -> float:
-    """Median client-timed question duration (render to grade, else to submit)."""
+    """Median client-timed question duration (render to grade, else to submit). Not of a
+    free-recall card's tap: its later reviews take longer."""
     times = [
         r[0]
         for r in conn.execute(
             "SELECT coalesce(graded_at, submitted_at) - rendered_at FROM attempts"
             " WHERE typeof(rendered_at) IN ('integer', 'real')"
             " AND typeof(coalesce(graded_at, submitted_at)) IN ('integer', 'real')"
+            " AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.id = step_id"
+            " AND s.tap IS NOT NULL)"
         )
         if r[0] is not None and r[0] > 0
     ]
@@ -295,6 +302,16 @@ def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     }
     busy |= reading.held_back(conn)
     return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
+
+
+def _due_in(conn, sid) -> list:
+    """Due cards session `sid` may ask: none by recall that it left as a tap."""
+    unsent = taps.unsent(conn, sid)
+    return [
+        c
+        for c in _due(conn)
+        if c["id"] not in unsent or taps.first_question(conn, sid, c["id"])
+    ]
 
 
 def _in_turn(conn, due) -> tuple[list, list, list]:
@@ -732,7 +749,7 @@ def _repair_turn(conn, sid):
         f" AND retry = 1 AND served_at IS NULL AND {_OPEN_RETRY} ORDER BY id",
         (_cutoff(),),
     ).fetchall()
-    held = reading.held_back(conn) if pending else set()
+    held = reading.held_back(conn) | taps.unsent(conn, sid) if pending else set()
     fallback = None
     for step in pending:
         if step["card_id"] in held:
@@ -799,7 +816,7 @@ def _pick(conn, sid):
         if r["missed_at"] and r["missed_at"] >= back and r["id"] in ready:
             return r["id"]
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
-    ask, new, waiting = _in_turn(conn, _due(conn))
+    ask, new, waiting = _in_turn(conn, _due_in(conn, sid))
     due = ask + new
     if due and room:
         return _add_review(conn, sid, due[0]["id"], show=not ask)
@@ -840,7 +857,7 @@ def _add_review(conn, sid, card_id, show=False) -> int:
         card = reading.shown(conn, store.get_card(conn, card_id))
         kind, body = "explain", f"{card['prompt']}\n\nAnswer: {card['answer']}"
     else:
-        tap = taps.first_question(conn, card_id)
+        tap = taps.first_question(conn, sid, card_id)
     return conn.execute(
         "INSERT INTO steps (session_id, kind, body, card_id, tap) VALUES (?,?,?,?,?)",
         (sid, kind, body, card_id, tap),
@@ -859,7 +876,7 @@ def _pick_single(conn, sid, card_id) -> int | None:
             (store.now().isoformat(), sid),
         )
         return None
-    due = [c["id"] for c in _askable(conn, _due(conn))]
+    due = [c["id"] for c in _askable(conn, _due_in(conn, sid))]
     if not due or _reviews_served_today(conn) >= DAILY_REVIEW_CAP:
         return None
     if card_id not in due:
@@ -876,7 +893,7 @@ def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
     ready now. A retry waits RETRY_GAP cards in the session that missed it. Another session
     may take it only once that gap has passed or the owner ended or went idle. None that
     the serving rule holds back (reading.held_back): it waits for the cards it reveals to
-    be answered, then comes back."""
+    be answered, then comes back. Nor one this session left as a tap (taps.unsent)."""
     idle = {
         r[0]
         for r in conn.execute(
@@ -885,7 +902,7 @@ def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
             (_cutoff(),),
         )
     }
-    held = reading.held_back(conn)
+    held = reading.held_back(conn) | taps.unsent(conn, sid)
     retries = [
         r
         for r in rows
@@ -1151,7 +1168,7 @@ def _spawn_options(conn, step_id):
     job = threading.Thread(
         target=taps.write, args=(store.db_path_of(conn), step_id), daemon=True
     )
-    _jobs.append(job)
+    _writers.append(job)
     job.start()
 
 
@@ -1844,10 +1861,14 @@ def _apply(conn, aid, overriding=False):
     ).fetchone()
     # An answer to wording the card no longer has (a reset edit since) can't count for the
     # new question: no review or graduation, and the new wording is asked again later.
+    # A tap keeps the wording it was served with, so there an audit's or a repair's edit,
+    # which resets nothing, counts too.
     outdated = conn.execute(
         "SELECT 1 FROM card_versions WHERE card_id = ? AND reset = 1 AND version > ?",
         (card["id"], att["card_version"]),
-    ).fetchone()
+    ).fetchone() or (
+        taps.of(step) and store.asked_changed(conn, card["id"], att["card_version"])
+    )
     # A prequestion's guess, made before the card that teaches it: the same card is asked
     # again, scored, later in the lesson, so the guess neither graduates nor retries.
     guess = (

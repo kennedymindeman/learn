@@ -125,7 +125,8 @@ CREATE TABLE IF NOT EXISTS steps (
     repair_after INTEGER,                   -- step whose answer starts a repair's practice gap
     tap TEXT,                               -- a free-recall card asked by options (taps.py):
                                             -- JSON {prompt, answer, options, version}, on the
-                                            -- step that showed it, then on its question
+                                            -- step that showed it, then on its question,
+                                            -- with the session that asked it
     served_at TEXT,
     done_at TEXT
 );

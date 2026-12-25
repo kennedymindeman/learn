@@ -113,23 +113,23 @@ def write(path, step_id: int) -> None:
     try:
         with contextlib.closing(store.connect(path)) as conn:
             step = conn.execute(
-                "SELECT card_id FROM steps WHERE id = ?", (step_id,)
+                "SELECT card_id, body FROM steps WHERE id = ?", (step_id,)
             ).fetchone()
             card = store.get_card(conn, step["card_id"])
             tap = make(card) | {"prompt": card["prompt"], "version": card["version"]}
-            with conn:
+            with conn:  # `body`: a deleted card's ids may now be another card's
                 conn.execute(
-                    "UPDATE steps SET tap = ? WHERE id = ? AND card_id = ?",
-                    (json.dumps(tap), step_id, card["id"]),
+                    "UPDATE steps SET tap = ? WHERE id = ? AND card_id = ? AND body = ?",
+                    (json.dumps(tap), step_id, card["id"], step["body"]),
                 )
     except Exception:  # noqa: BLE001, S110 -- no options: free recall
         pass
 
 
-def first_question(conn, card_id: int) -> str | None:
-    """Part of the caller's transaction: the `tap` of a new question step for the card.
-    Its options if this is its first question since it was shown, they are ready, and the
-    card still asks the same; None for free recall. A first question he left unanswered
+def first_question(conn, sid: int, card_id: int) -> str | None:
+    """Part of the caller's transaction: the `tap` of session `sid`'s new question for the
+    card. Its options if this is its first question since it was shown, they are ready, and
+    the card still asks the same; None for free recall. A first question he left unanswered
     keeps the form it was served in."""
     if conn.execute(
         "SELECT 1 FROM attempts WHERE card_id = ?", (card_id,)
@@ -148,13 +148,56 @@ def first_question(conn, card_id: int) -> str | None:
         (card_id, shown["id"]),
     ).fetchone()
     tap = json.loads((served or shown)["tap"] or "null")
-    if tap is None or store.asked_changed(conn, card_id, tap["version"]):
+    card = store.get_card(conn, card_id)
+    if (
+        tap is None
+        or card["kind"] != "free"
+        or store.asked_changed(conn, card_id, tap["version"])
+    ):
         return None
-    return json.dumps(tap | {"version": store.get_card(conn, card_id)["version"]})
+    return json.dumps(tap | {"version": card["version"], "session": sid})
+
+
+def unsent(conn, sid: int) -> set[int]:
+    """Cards session `sid` asked by tap and got no answer to. The iPhone app may still hold
+    the option he picked as the card's draft, for as long as the session lasts, and would
+    put it in a text box: the session never asks these by recall."""
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT card_id FROM steps WHERE kind = 'question' AND"
+            " json_extract(tap, '$.session') = ? EXCEPT SELECT a.card_id FROM attempts a"
+            " JOIN steps s ON s.id = a.step_id WHERE a.session_id = ? AND s.tap IS NOT NULL",
+            (sid, sid),
+        )
+    }
+
+
+def option_shown_as_answer(conn, card) -> bool:
+    """Whether a client may show the right option as the card's answer: the card's last
+    answer was a tap, or its last one in the iPhone app was. The app fills its edit form
+    with that option and can't say so. "I don't know" names no device: a tap may be the
+    app's, a recall is if its session has another answer from the app."""
+    app = (
+        " AND (a.device != 'web' OR a.device IS NULL AND (s.tap IS NOT NULL OR EXISTS"
+        " (SELECT 1 FROM attempts b WHERE b.session_id = a.session_id"
+        " AND b.device != 'web')))"
+    )
+    for who in ("", app):
+        step = conn.execute(
+            "SELECT s.* FROM attempts a JOIN steps s ON s.id = a.step_id"
+            f" WHERE a.card_id = ?{who} ORDER BY a.id DESC LIMIT 1",
+            (card["id"],),
+        ).fetchone()
+        tap = of(step)
+        if tap and grading._norm(tap["answer"]) != grading._norm(card["answer"]):
+            return True
+    return False
 
 
 def of(step) -> dict | None:
-    """The options a question step was served with: {prompt, answer, options, version}."""
+    """The options a question step was served with: {prompt, answer, options, version},
+    and the session that asked it."""
     if step is None or step["kind"] != "question" or not step["tap"]:
         return None
     return json.loads(step["tap"])
