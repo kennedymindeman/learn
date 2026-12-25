@@ -897,7 +897,7 @@ final class FlowTests: XCTestCase {
     case ("Why should a test patch", true):
       type(answer)
       check()
-      wait(text("Checking your answer"))
+      wait(el("continue"))  // an answer given in an earlier test is graded at once
       shot("14-review-free-pending")
       wait(text("Correct"))
       shot("15-review-free-graded")
