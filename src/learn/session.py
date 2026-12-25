@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from fsrs import Card, Rating, Scheduler
 
-from learn import corrections, grading, jev, lessons, reading, store, streak
+from learn import corrections, grading, jev, lessons, reading, store, streak, taps
 
 DAILY_REVIEW_CAP = 100  # reviews served per local day
 BUDGET_START = 15  # minutes a day of forecast reviews a new lesson or break must fit
@@ -225,10 +225,10 @@ def needs_grade(conn) -> list[dict]:
     """Attempts grading gave up on, waiting for him to grade them."""
     out = []
     for r in conn.execute(
-        "SELECT id, card_id, answer, reason FROM attempts WHERE grade_status"
+        "SELECT id, card_id, step_id, answer, reason FROM attempts WHERE grade_status"
         " = 'failed' AND final IS NULL ORDER BY id"
     ).fetchall():
-        c = reading.shown(conn, store.get_card(conn, r["card_id"]))
+        c = taps.asked(conn, r["card_id"], _step(conn, r["step_id"]))
         out.append(
             {
                 "attempt_id": r["id"],
@@ -240,6 +240,10 @@ def needs_grade(conn) -> list[dict]:
             }
         )
     return out
+
+
+def _step(conn, step_id):
+    return conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
 
 
 def question_seconds(conn) -> float:
@@ -792,14 +796,17 @@ def _pick(conn, sid):
 
 def _add_review(conn, sid, card_id, show=False) -> int:
     """Part of the caller's transaction: a step asking a due card or, with `show`, giving
-    its question and answer to read. That one is an explanation, which every client draws."""
-    kind, body = "question", ""
+    its question and answer to read. That one is an explanation, which every client draws.
+    A shown card's first question gives options to tap if they are ready (taps)."""
+    kind, body, tap = "question", "", None
     if show:
         card = reading.shown(conn, store.get_card(conn, card_id))
         kind, body = "explain", f"{card['prompt']}\n\nAnswer: {card['answer']}"
+    else:
+        tap = taps.first_question(conn, card_id)
     return conn.execute(
-        "INSERT INTO steps (session_id, kind, body, card_id) VALUES (?,?,?,?)",
-        (sid, kind, body, card_id),
+        "INSERT INTO steps (session_id, kind, body, card_id, tap) VALUES (?,?,?,?,?)",
+        (sid, kind, body, card_id, tap),
     ).lastrowid
 
 
@@ -1005,7 +1012,7 @@ def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
         ).fetchone()
     ):
         recover(conn)  # its card may be left open in a session that has since stopped
-    step_id, held = missed, None
+    step_id, held, new = missed, None, False
     if not current and leaving is None:
         last = _latest(conn, sid)
         if (
@@ -1082,9 +1089,12 @@ def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
                         " WHERE id = ?",
                         (sid, at, at, step_id),
                     )
+                    new = True
             if step_id is None:
                 return None
-    step = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
+    step = _step(conn, step_id)
+    if new and taps.wanted(conn, step):
+        _spawn_options(conn, step_id)
     out = {"session_id": sid, "step_id": step["id"], "kind": step["kind"]} | estimate(
         conn
     )
@@ -1099,6 +1109,15 @@ def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
     return out | _served_question(conn, sid, step)
 
 
+def _spawn_options(conn, step_id):
+    """Write a shown card's options while he reads it and the next cards."""
+    job = threading.Thread(
+        target=taps.write, args=(store.db_path_of(conn), step_id), daemon=True
+    )
+    _jobs.append(job)
+    job.start()
+
+
 def _scheduled_recall(card, step):
     return (
         card["kind"] == "free"
@@ -1110,7 +1129,7 @@ def _scheduled_recall(card, step):
 
 def _served_question(conn, sid, step) -> dict:
     """A served question step's fields beyond the step's own."""
-    card = reading.shown(conn, store.get_card(conn, step["card_id"]))
+    card = taps.asked(conn, step["card_id"], step)
     q = _question(card)
     if title := reading.book_title(
         conn, step["card_id"]
@@ -1185,7 +1204,6 @@ def submit(
     if guess:
         return {"attempt_id": aid, "reference": guess["answer"], "explanation": ""}
     _spawn_grade(conn, aid)
-    card = reading.shown(conn, card)
     return {
         "attempt_id": aid,
         "reference": card["answer"],
@@ -1219,7 +1237,6 @@ def dont_know(conn, step_id: int) -> dict | None:
                 " WHERE id = ?",
                 (int(Rating.Again), int(Rating.Again), practice, aid),
             )
-    card = reading.shown(conn, card)
     return {
         "attempt_id": aid,
         "reference": card["answer"],
@@ -1228,8 +1245,8 @@ def dont_know(conn, step_id: int) -> dict | None:
 
 
 def _record(conn, sid, step_id, answer, client):
-    """Part of the caller's transaction: (attempt id, card, the step's guess or None, or
-    "held" for a section break's guess)."""
+    """Part of the caller's transaction: (attempt id, the card as asked, the step's guess or
+    None, or "held" for a section break's guess)."""
     step = conn.execute(
         "SELECT * FROM steps WHERE id = ? AND session_id = ?", (step_id, sid)
     ).fetchone()
@@ -1247,7 +1264,7 @@ def _record(conn, sid, step_id, answer, client):
         or not step["served_at"]
     ):
         raise LookupError("no open question with that id in this session")
-    card = store.get_card(conn, step["card_id"])
+    card, tap = store.get_card(conn, step["card_id"]), taps.of(step)
     aid = conn.execute(
         "INSERT INTO attempts (session_id, step_id, card_id, card_version, answer,"
         f" prompt_len, answer_len, events, client, received_at, {', '.join(SIGNALS)})"
@@ -1256,7 +1273,7 @@ def _record(conn, sid, step_id, answer, client):
             sid,
             step_id,
             card["id"],
-            card["version"],
+            tap["version"] if tap else card["version"],  # the wording he answered
             answer,
             len(card["prompt"]),
             len(answer),
@@ -1285,7 +1302,7 @@ def _record(conn, sid, step_id, answer, client):
             (aid,),
         )
         guess = "held"
-    return aid, card, guess
+    return aid, taps.asked(conn, card["id"], step), guess
 
 
 def _spawn_grade(conn, aid) -> bool:
@@ -1544,7 +1561,7 @@ def _grade_job(path, aid):
             # No edit or override between checking eligibility and saving a repeat.
             conn.execute("BEGIN IMMEDIATE")
             att = _attempt(conn, aid)
-            card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+            card = taps.asked(conn, att["card_id"], _step(conn, att["step_id"]))
             g = _repeat_grade(conn, card, att)
             if g is None:
                 trial = _trial_review(conn, card, att)
@@ -2116,10 +2133,8 @@ def _clarity(att, guess=None):
 def _view(conn, att) -> dict:
     from learn import repairs
 
-    card = reading.shown(conn, store.get_card(conn, att["card_id"]))
-    step = conn.execute(
-        "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
-    ).fetchone()
+    step = _step(conn, att["step_id"])
+    card = taps.asked(conn, att["card_id"], step)
     guess = step and _guess(step)
     if step and reading.held(
         conn, step

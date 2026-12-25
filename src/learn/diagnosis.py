@@ -3,7 +3,7 @@
 import json
 import subprocess
 
-from learn import checks, grading, lessons, llm
+from learn import checks, grading, lessons, llm, taps
 from learn.writing import PLAIN
 
 PROMPT = (
@@ -49,7 +49,9 @@ def _evidence(conn, card, att):
         " ORDER BY id DESC LIMIT 3",
         (card["id"], card["version"], att["id"]),
     )
-    return {
+    step = conn.execute("SELECT * FROM steps WHERE id = ?", (att["step_id"],))
+    tap = taps.of(step.fetchone())  # a repair is still of the free-recall card
+    return ({"answer_was_a_tap_on_one_of": tap["options"]} if tap else {}) | {
         "card": {
             k: card[k]
             for k in ("kind", "prompt", "answer", "explanation", "source_span")

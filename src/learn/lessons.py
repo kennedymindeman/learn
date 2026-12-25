@@ -15,7 +15,7 @@ from datetime import timedelta
 
 from fsrs import Card, Rating
 
-from learn import checks, grading, llm, reading, store
+from learn import checks, grading, llm, reading, store, taps
 from learn.writing import PLAIN
 
 PROMPT_VERSION = "lesson-v4"
@@ -1490,7 +1490,7 @@ def _confused_about(conn, step):
         raise ValueError(
             "only explanation cards and scored questions can be explained again"
         )
-    card = reading.shown(conn, store.get_card(conn, step["card_id"]))
+    card = taps.asked(conn, step["card_id"], step)
     att = conn.execute(
         "SELECT * FROM attempts WHERE step_id = ?", (step["id"],)
     ).fetchone()
@@ -1752,9 +1752,7 @@ def confused(
                 store.now().isoformat(),
             ),
         ).lastrowid
-    asked = (
-        reading.shown(conn, store.get_card(conn, step["card_id"])) if reason else None
-    )
+    asked = taps.asked(conn, step["card_id"], step) if reason else None
     first = reason and not (deeper or question)
     split = None
     for _ in range(
