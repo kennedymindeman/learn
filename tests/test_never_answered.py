@@ -11,7 +11,7 @@ from datetime import timedelta
 import pytest
 from fsrs import Card, Rating, Scheduler
 
-from learn import grading, lessons, reading, session, store, streak
+from learn import grading, lessons, reading, session, store, streak, taps
 
 EXACT = Scheduler(
     desired_retention=0.9,
@@ -244,6 +244,8 @@ def test_a_stall_between_two_next_calls_at_once_serves_one_card(
         due_card(conn, f"new {n}", days=60 - n)
     sid = call("POST", "/sessions", {})[1]["session_id"]
     leaving = None if first else next_leaving(call, sid, leaving=None)["step_id"]
+    session.drain()
+    monkeypatch.setattr(taps, "write", lambda *_: None)  # only the two calls connect
     before = served(conn)
     real, order = store.connect, itertools.count()
     both, replied = threading.Barrier(2, timeout=10), threading.Event()

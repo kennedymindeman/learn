@@ -45,7 +45,7 @@ def isolate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(webbrowser, "open", no_real_browser)
     yield
-    session.drain()
+    session.drain(options=True)
 
 
 @pytest.fixture

@@ -123,6 +123,10 @@ CREATE TABLE IF NOT EXISTS steps (
     retry INTEGER NOT NULL DEFAULT 0,
     queued_at_serial INTEGER,               -- retries wait until RETRY_GAP more steps served
     repair_after INTEGER,                   -- step whose answer starts a repair's practice gap
+    tap TEXT,                               -- a free-recall card asked by options (taps.py):
+                                            -- JSON {prompt, answer, options, version}, on the
+                                            -- step that showed it, then on its question,
+                                            -- with the session that asked it
     served_at TEXT,
     done_at TEXT
 );
@@ -317,6 +321,7 @@ ADDED_COLUMNS = [
     ("attempts", "tutor_question"),
     ("attempts", "repair"),
     ("steps", "repair_after"),
+    ("steps", "tap"),
 ]
 
 

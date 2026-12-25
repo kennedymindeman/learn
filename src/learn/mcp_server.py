@@ -117,7 +117,12 @@ def edit_card(
         "POST",
         f"/cards/{card_id}",
         _given(
-            prompt=prompt, answer=answer, explanation=explanation, idea_units=idea_units
+            prompt=prompt,
+            answer=answer,
+            explanation=explanation,
+            idea_units=idea_units,
+            # Written from get_card's full answer, not from a tapped option.
+            full_answer=answer is not None or None,
         ),
     )
 
