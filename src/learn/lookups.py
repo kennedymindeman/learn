@@ -12,7 +12,9 @@ from fsrs import Card
 from learn import books, llm, store
 from learn.writing import PLAIN
 
-CONTENT = Path(__file__).resolve().parents[2] / "content"
+CONTENT = Path(__file__).resolve().parent / "content"  # the wheel puts it here
+if not CONTENT.is_dir():  # a checkout keeps it at its root
+    CONTENT = Path(__file__).resolve().parents[2] / "content"
 FIRST_DUE = timedelta(days=1)  # an accepted card's first review, with none before it
 ABBREV = re.compile(
     r"\b(?:Mr|Mrs|Dr|St|Esq)\.$"

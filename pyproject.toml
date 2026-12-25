@@ -5,14 +5,37 @@ description = "Explain-this-PR drill and FSRS reviews"
 readme = "README.md"
 authors = [{ name = "Kennedy Mindeman", email = "kennedymindeman@gmail.com" }]
 requires-python = ">=3.11"
-dependencies = ["fsrs>=6.3.2", "mcp>=2.3", "mlx-whisper>=0.4.3"]
+dependencies = [
+  "fsrs>=6.3.2",
+  "mcp>=2.3",
+  "mlx-whisper>=0.4.3; sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 
 [project.scripts]
 learn = "learn.cli:main"
 
 [build-system]
-requires = ["uv_build>=0.11.28,<0.12.0"]
-build-backend = "uv_build"
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+only-include = ["content", "src/learn"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/learn"]
+
+[tool.hatch.build.targets.wheel.force-include]
+content = "learn/content"
 
 [dependency-groups]
-dev = ["playwright>=1.65.3", "pytest>=9.1.1"]
+# The speech tests need Whisper's tokenizer, which loads on Linux with mlx's CPU build.
+dev = [
+  "mlx-whisper>=0.4.3; sys_platform == 'linux'",
+  "mlx[cpu]; sys_platform == 'linux'",
+  "playwright>=1.65.3",
+  "pytest>=9.1.1",
+]
+
+[tool.uv]
+# mlx-whisper asks for torch, a CUDA build of about 5 GB on Linux. The tokenizer doesn't use it.
+override-dependencies = ["torch; sys_platform == 'darwin'"]
