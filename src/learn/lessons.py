@@ -327,6 +327,12 @@ REPLACE_TRIES = (
 SAMPLES = (
     3  # self-consistency: the writer's result and 2 independent solves must all match
 )
+# A solve usually answers in 4-20 s, but some calls hang (#37). In the runs that measured
+# it, a question's two solves took at most 74 s together besides the hung tries, and one
+# question hung three times before it answered. So one question waits at most
+# 2 * 4 * 150 s = 20 min for its solves.
+SOLVE_TIMEOUT = 150  # seconds, one try
+SOLVE_TRIES = 4
 TYPES = {"free", "exact", "mc"}
 
 
@@ -786,14 +792,17 @@ def inconsistent(q) -> str:
 
 def _solved_again(question, result) -> str:
     """Solve `question` SAMPLES - 1 more times without tools; why a result differs, or "".
-    A failed call is tried once more; a second failure is an outage, not a disagreement,
-    so it raises and the lesson fails rather than lose items."""
+    A failed or hung call is tried again, SOLVE_TRIES times in all; when every try fails it
+    is an outage, not a disagreement, so it raises and the lesson fails rather than lose
+    items."""
     for _ in range(SAMPLES - 1):
-        for tries_left in (1, 0):
+        for tries_left in reversed(range(SOLVE_TRIES)):
             try:
-                got = llm.ask(SOLVE_PROMPT.format(question=question, options=""))[0][
-                    "result"
-                ]
+                with llm.time_limit(SOLVE_TIMEOUT):
+                    reply, _ = llm.ask(
+                        SOLVE_PROMPT.format(question=question, options="")
+                    )
+                got = reply["result"]
                 break
             except (OSError, subprocess.SubprocessError):
                 if not tries_left:
