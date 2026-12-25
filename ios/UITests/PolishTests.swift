@@ -13,6 +13,7 @@ final class PolishTests: XCTestCase {
   override func setUp() {
     continueAfterFailure = false
     app.launchArguments = ["-baseURL", base, "-reminder.on", "NO"]
+    if let audio = env["CANNED_AUDIO"] { app.launchArguments += ["-cannedAudio", audio] }
   }
 
   func shot(_ name: String) {
@@ -261,7 +262,7 @@ final class PolishTests: XCTestCase {
     openReview()
     answer("no idea")
     el("checkAnswer").tap()
-    wait(el("continue"))
+    wait(el("reference"))  // until then the reference can't be edited: that would show it
     el("more").tap()
     app.buttons["Edit card"].tap()
     let prompt = el("editPrompt")
@@ -518,10 +519,10 @@ final class PolishTests: XCTestCase {
     shot("\(tag)03-tapped-outside")
     answer("no idea at all")
     el("checkAnswer").tap()
-    let reference = el("reference")
-    wait(reference)
+    wait(text("Checking your answer"))
+    XCTAssertFalse(el("reference").exists)  // a follow-up may ask about what it says
     shot("\(tag)04-checking")
-    // The grade arrives: its idea unit opens under the answer and pushes everything below
+    // The grade arrives: the reference shows, its idea unit opens under the answer and pushes everything below
     // down. Track the tutor button because its frame follows the animation.
     let grade = el("askTutor")
     let before = grade.frame.minY
@@ -602,6 +603,124 @@ final class PolishTests: XCTestCase {
       }
     ) { el("continue").tap() }
     XCTAssertEqual(seen, 0, "the leaving card showed the next card's state")
+    endSession()
+  }
+
+  // MARK: - #149: the follow-up question on a near miss
+
+  /// Answer the follow-up card with one of its two ideas, which brings the question.
+  func openFollowUp() {
+    openReview(seed: "follow-up-card", until: "Follow-up card")
+    answer("billing has its own name for it")
+    Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
+    el("checkAnswer").tap()
+    wait(el("followUpQuestion"))
+    XCTAssertTrue(text("which name should the test patch").exists)
+    XCTAssertTrue(text("billing has its own name for it").exists)
+    XCTAssertFalse(el("reference").exists)
+    for verdict in ["Correct", "Almost", "Incorrect"] {
+      XCTAssertFalse(app.staticTexts[verdict].exists)
+    }
+    XCTAssertTrue(el("continue").isEnabled)
+    XCTAssertFalse(el("sendReply").isEnabled)
+    el("more").tap()
+    wait(app.buttons["Edit card"])
+    XCTAssertFalse(app.buttons["Edit card"].isEnabled)  // it would show the reference
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+    gone(app.buttons["Edit card"])
+  }
+
+  /// The question and his reply beside the first answer, with the reference.
+  func settled(_ verdict: String, reply: String) {
+    wait(app.staticTexts[verdict])
+    XCTAssertTrue(text("billing has its own name for it").exists)
+    XCTAssertTrue(text("which name should the test patch").exists)
+    XCTAssertTrue(app.staticTexts[reply].exists)
+    wait(el("reference"))
+  }
+
+  func testFollowUpTyped() {
+    openFollowUp()
+    shot("q01-follow-up")
+    let field = el("followUpField")
+    field.tap()
+    keyboardUp()
+    field.typeText("clock.now")
+    Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
+    XCTAssertTrue(el("sendReply").isHittable)
+    XCTAssertLessThanOrEqual(el("sendReply").frame.maxY, el("continue").frame.minY)
+    XCTAssertLessThanOrEqual(el("continue").frame.maxY, keyboard.frame.minY)
+    shot("q02-follow-up-typed")
+    el("sendReply").tap()
+    wait(text("Checking your follow-up"))
+    XCTAssertFalse(el("reference").exists)
+    XCTAssertTrue(app.staticTexts["clock.now"].exists)
+    XCTAssertTrue(el("continue").isEnabled)
+    shot("q03-follow-up-checking")
+    settled("Almost", reply: "clock.now")
+    XCTAssertFalse(text("Also worth knowing").exists)
+    shot("q04-almost")
+    el("continue").tap()
+    gone(el("reference"))
+    endSession()
+  }
+
+  /// Spoken, and right: Correct. A wrong answer beside it: Incorrect, with no question.
+  func testFollowUpSpoken() {
+    openFollowUp()
+    el("mic").tap()
+    wait(el("micStop"))
+    el("micStop").tap()
+    let heard = NSPredicate(format: "value CONTAINS 'billing.now'")
+    XCTAssertEqual(
+      XCTWaiter.wait(
+        for: [expectation(for: heard, evaluatedWith: el("followUpField"))], timeout: 30),
+      .completed)
+    el("sendReply").tap()
+    settled("Correct", reply: "billing.now")
+    XCTAssertTrue(text("Also worth knowing: a from-import").exists)
+    shot("q05-correct")
+    el("continue").tap()
+    gone(el("reference"))
+    endSession()
+    openReview(seed: "follow-up-card", until: "Follow-up card")
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(app.staticTexts["Incorrect"])
+    XCTAssertFalse(el("followUpQuestion").exists)
+    shot("q06-incorrect")
+    el("continue").tap()
+    endSession()
+  }
+
+  func testFollowUpSkipped() {
+    openFollowUp()
+    el("skipFollowUp").tap()
+    settled("Almost", reply: "Skipped")
+    shot("q07-skipped")
+    // Not asked again after a relaunch.
+    app.terminate()
+    app.launch()
+    settled("Almost", reply: "Skipped")
+    XCTAssertFalse(el("followUpQuestion").exists)
+    el("continue").tap()
+    gone(el("reference"))
+    endSession()
+  }
+
+  /// Continue with the question open, then with the reply being checked.
+  func testFollowUpContinue() {
+    openFollowUp()
+    el("continue").tap()
+    gone(el("followUpQuestion"))
+    endSession()
+    openFollowUp()
+    el("followUpField").tap()
+    el("followUpField").typeText("billing.now")
+    el("sendReply").tap()
+    wait(text("Checking your follow-up"))
+    el("continue").tap()
+    gone(text("Checking your follow-up"))
     endSession()
   }
 

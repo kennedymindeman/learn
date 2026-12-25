@@ -155,7 +155,9 @@ private struct TopBar: View {
         Menu {
           Button("Edit card", systemImage: "wrench.adjustable", action: edit)
             // A held guess: its answer isn't shown, so an edit would overwrite it unseen.
-            .disabled(model.snap?.submitted == nil || step?.held == true)
+            .disabled(
+              model.snap?.submitted == nil || step?.held == true
+                || model.snap?.hidesReference == true)
           Button("End session", systemImage: "xmark", role: .destructive, action: close)
         } label: {
           Image(systemName: "ellipsis").font(.system(size: 17, weight: .medium))
@@ -215,12 +217,13 @@ private struct BottomButton: View {
   var id: String
   var disabled = false
   var asking = false
+  var quiet = false
   var action: () -> Void
 
   var body: some View {
     Button(title, action: action)
       .keyboardShortcut(asking ? nil : KeyboardShortcut(.rightArrow, modifiers: .command))
-      .buttonStyle(PrimaryButtonStyle())
+      .buttonStyle(PrimaryButtonStyle(quiet: quiet))
       .disabled(disabled)
       .accessibilityIdentifier(id)
       .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
@@ -845,48 +848,68 @@ private struct QuestionView: View {
       .animation(Motion.change(reduce), value: picked)
       .sensoryFeedback(.selection, trigger: picked)
     } else {
-      VStack(alignment: .leading, spacing: 0) {
-        TextField(
-          "", text: Binding(get: { model.snap?.draft ?? "" }, set: { model.setDraft($0) }),
-          prompt: Text(step.type == "exact" ? "Short answer" : "Answer in your own words")
-            .foregroundStyle(Color.text3),
-          axis: .vertical
-        )
-        .font(.system(size: 17))
-        .lineSpacing(3)
-        .foregroundStyle(Color.text1)
-        .tint(.sage)
-        .lineLimit(step.type == "exact" ? 1...3 : 3...12)
-        .focused($focused)
-        .onGeometryChange(for: CGFloat.self) {
-          $0.size.height
-        } action: {
-          fieldHeight = $0
-        }
-        .accessibilityIdentifier("answerField")
-        Spacer(minLength: 10)
-        HStack {
-          MicButton(model: model, asking: asking)
-          Spacer()
-          if !(model.snap?.draft ?? "").isEmpty {
-            Button("Clear") { model.setDraft("") }
-              .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.text2)
-              .frame(minWidth: 44, minHeight: 44)
-              .accessibilityIdentifier("clearAnswer")
-          }
+      TypedAnswer(
+        model: model,
+        text: Binding(get: { model.snap?.draft ?? "" }, set: { model.setDraft($0) }),
+        placeholder: step.type == "exact" ? "Short answer" : "Answer in your own words",
+        lines: step.type == "exact" ? 1...3 : 3...12, minHeight: step.type == "exact" ? 60 : 112,
+        asking: asking, focused: $focused, height: $fieldHeight)
+    }
+  }
+}
+
+/// The box for an answer in words: typed, or spoken into its mic.
+private struct TypedAnswer: View {
+  @ObservedObject var model: SessionModel
+  @Binding var text: String
+  var placeholder: String
+  var lines: ClosedRange<Int>
+  var minHeight: CGFloat
+  var asking = false
+  var id = "answerField"
+  @FocusState.Binding var focused: Bool
+  @Binding var height: CGFloat
+  @ReduceMotion private var reduce
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      TextField(
+        "", text: $text, prompt: Text(placeholder).foregroundStyle(Color.text3), axis: .vertical
+      )
+      .font(.system(size: 17))
+      .lineSpacing(3)
+      .foregroundStyle(Color.text1)
+      .tint(.sage)
+      .lineLimit(lines)
+      .focused($focused)
+      .onGeometryChange(for: CGFloat.self) {
+        $0.size.height
+      } action: {
+        height = $0
+      }
+      .accessibilityIdentifier(id)
+      Spacer(minLength: 10)
+      HStack {
+        MicButton(model: model, asking: asking)
+        Spacer()
+        if !text.isEmpty {
+          Button("Clear") { text = "" }
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.text2)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityIdentifier("clearAnswer")
         }
       }
-      .padding(EdgeInsets(top: 14, leading: 16, bottom: 4, trailing: 12))
-      .frame(minHeight: step.type == "exact" ? 60 : 112, alignment: .topLeading)
-      .background(Color.s1, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 20, style: .continuous)
-          .strokeBorder(focused ? Color.sage : Color.sageLine, lineWidth: 1.5)
-      )
-      .animation(Motion.change(reduce), value: focused)
-      .contentShape(Rectangle())
-      .onTapGesture { DispatchQueue.main.async { focused = true } }  // after the field's own tap, as in LookupSheet
     }
+    .padding(EdgeInsets(top: 14, leading: 16, bottom: 4, trailing: 12))
+    .frame(minHeight: minHeight, alignment: .topLeading)
+    .background(Color.s1, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .overlay(
+      RoundedRectangle(cornerRadius: 20, style: .continuous)
+        .strokeBorder(focused ? Color.sage : Color.sageLine, lineWidth: 1.5)
+    )
+    .animation(Motion.change(reduce), value: focused)
+    .contentShape(Rectangle())
+    .onTapGesture { DispatchQueue.main.async { focused = true } }  // after the field's own tap, as in LookupSheet
   }
 }
 
@@ -1163,7 +1186,10 @@ private struct WordsView: View {
 private struct FeedbackView: View {
   @ObservedObject var model: SessionModel
   @FocusState private var asking: Bool
+  @FocusState private var replyFocused: Bool
+  @State private var replyHeight: CGFloat = 0
   @State private var tutorOpen = false
+  @ReduceMotion private var reduce
   /// The card's state as last drawn: it stays put while the card leaves, instead of
   /// showing the next card's state as it slides away.
   let snap: Snapshot?
@@ -1171,84 +1197,185 @@ private struct FeedbackView: View {
 
   var feedback: Feedback? { snap?.feedback }
   var final: String? { feedback?.final }
-  var wrong: Bool { feedback?.verdict == "Incorrect" }
+  /// The verdict on screen, once any follow-up is settled.
+  var shown: String? { snap?.verdict }
+  var wrong: Bool { shown == "Incorrect" }
+  var almost: Bool { shown == "Almost" }
   var failed: Bool { feedback?.needsGrade == true && final == nil }
   var pending: Bool { final == nil && !failed }
+  /// The follow-up waits for his reply, and none is on its way.
+  var asked: Bool { snap?.followUp == .open && model.replying != snap?.submitted?.attemptId }
+  var checking: Bool { snap?.followUp != nil && !asked }
+  var unavailable: Bool { model.feedbackUnavailable && !asked }
+  var color: Color { shown == nil ? .text2 : wrong ? .coral : almost ? .amber : .sage }
+  var fill: Color { shown == nil ? .s1 : wrong ? .coralBg : almost ? .amberBg : .sageBg }
+  var stroke: Color { shown == nil ? .line : wrong ? .coralLine : almost ? .amberLine : .sageLine }
 
   var body: some View {
     VStack(spacing: 0) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          verdict
-          if model.feedbackUnavailable {
-            Button("Try loading the grade again") { model.retryFeedback() }
-              .buttonStyle(QuietButtonStyle(color: .sage))
-              .disabled(model.busy)
-          }
-          Prompt(
-            model: model, original: step.prompt ?? "", reworded: snap?.reworded,
-            font: .system(size: 15), color: .text2
-          )
-          .padding(.top, 2)
-          if step.type == "mc" {
-            options  // the right option is marked there: no Reference box repeating it
-          } else {
-            mine
-            AnswerBox(
-              label: "Reference", text: snap?.submitted?.reference ?? "", fill: .s1, stroke: .line,
-              labelColor: .text2
-            )
-            .accessibilityIdentifier("reference")
-          }
-          if feedback?.isIncomplete == true, let note = feedback?.note, !note.isEmpty {
-            Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
-          }
-          if let why = snap?.submitted?.explanation, !why.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-              Kicker(text: "Why", symbol: "lightbulb")
-              Collapsible(id: "explanation") {
-                RichText(text: why, font: .system(size: 15), color: .text2)
+      ScrollViewReader { proxy in
+        scroll
+          .onChange(of: replyFocused) { _, on in
+            guard on else { return }
+            // The keyboard covers the reply's button: bring it up, clear of the fade.
+            Task {
+              try? await Task.sleep(for: .milliseconds(350))
+              withAnimation(Motion.change(reduce)) {
+                proxy.scrollTo("skipFollowUp", anchor: .bottom)
               }
             }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("explanation")
           }
-          OtherWays(model: model, snap: snap, focused: $asking, tutor: !failed, opened: $tutorOpen)
-          if let line = footnote {
-            Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
-              .contentTransition(.identity)  // swaps at once, like the verdict
-              .accessibilityIdentifier("footnote")
+          .onChange(of: replyHeight) {
+            guard replyFocused else { return }
+            withAnimation(Motion.change(reduce)) { proxy.scrollTo("skipFollowUp", anchor: .bottom) }
           }
-          if let error = model.error, model.retryReason == nil { ErrorNote(text: error) }
-        }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
       }
-      .fadesAtBottom()
-      .scrollDismissesKeyboard(.interactively)
-      .scrollIndicatorsFlash(onAppear: true)
-      .sensoryFeedback(trigger: final) { old, new in
-        guard new != nil else { return nil }
-        if old != nil { return .selection }
-        return wrong ? .error : .success
+      if snap?.followUp == nil {
+        // Its slot is kept while the grade is on its way, so the grade arriving doesn't
+        // shrink the scroll area and move what's in it.
+        DontGetIt(model: model, snap: snap).padding(.top, 8)
+          .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
       }
-      // Its slot is kept while the grade is on its way, so the grade arriving doesn't
-      // shrink the scroll area and move what's in it.
-      DontGetIt(model: model, snap: snap).padding(.top, 8)
-        .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
       BottomButton(
         title: "Continue", id: "continue",
         disabled: model.busy || tutorOpen || model.explaining == "ask",
-        asking: asking || tutorOpen
+        asking: asking || tutorOpen, quiet: asked
       ) {
         Task { await model.next() }
       }
     }
   }
 
+  var scroll: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 10) {
+        verdict
+        if unavailable {
+          Button("Try loading the grade again") { model.retryFeedback() }
+            .buttonStyle(QuietButtonStyle(color: .sage))
+            .disabled(model.busy)
+        }
+        Prompt(
+          model: model, original: step.prompt ?? "", reworded: snap?.reworded,
+          font: .system(size: 15), color: .text2
+        )
+        .padding(.top, 2)
+        if step.type == "mc" {
+          options  // the right option is marked there: no Reference box repeating it
+        } else {
+          mine
+          if asked { question } else { followUp }
+          if snap?.hidesReference != true {
+            AnswerBox(
+              label: "Reference", text: snap?.submitted?.reference ?? "", fill: .s1,
+              stroke: .line, labelColor: .text2
+            )
+            .accessibilityIdentifier("reference")
+          }
+        }
+        if almost || (wrong && feedback?.isIncomplete == true), let note = feedback?.note,
+          !note.isEmpty
+        {
+          Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
+        }
+        if shown == "Correct", let details = feedback?.details, !details.isEmpty {
+          Text("Also worth knowing: \(details.joined(separator: "; "))")
+            .font(.system(size: 15)).foregroundStyle(Color.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("details")
+        }
+        if snap?.hidesReference != true, let why = snap?.submitted?.explanation, !why.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            Kicker(text: "Why", symbol: "lightbulb")
+            Collapsible(id: "explanation") {
+              RichText(text: why, font: .system(size: 15), color: .text2)
+            }
+          }
+          .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("explanation")
+        }
+        if snap?.followUp == nil {
+          OtherWays(
+            model: model, snap: snap, focused: $asking, tutor: !failed, opened: $tutorOpen)
+        }
+        if let line = footnote {
+          Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
+            .contentTransition(.identity)  // swaps at once, like the verdict
+            .accessibilityIdentifier("footnote")
+        }
+        if let error = model.error, model.retryReason == nil { ErrorNote(text: error) }
+      }
+      .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
+    }
+    .fadesAtBottom()
+    .scrollDismissesKeyboard(.interactively)
+    .scrollIndicatorsFlash(onAppear: true)
+    .sensoryFeedback(trigger: shown) { Feedback.haptic(from: $0, to: $1) }
+  }
+
+  /// The follow-up, asked in place of the result.
+  @ViewBuilder var question: some View {
+    let reply = snap?.reply ?? ""
+    VStack(alignment: .leading, spacing: 0) {
+      Kicker(text: "Follow-up", symbol: "questionmark.bubble")
+      Text(RichText.inline(feedback?.probe?.question ?? ""))
+        .font(.system(size: 20, weight: .semibold)).lineSpacing(3).foregroundStyle(Color.text1)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 10)
+        .accessibilityIdentifier("followUpQuestion")
+      TypedAnswer(
+        model: model, text: Binding(get: { reply }, set: { model.setReply($0) }),
+        placeholder: "A few words", lines: 1...6, minHeight: 60, id: "followUpField",
+        focused: $replyFocused, height: $replyHeight
+      )
+      .padding(.top, 16)
+    }
+    .padding(EdgeInsets(top: 20, leading: 18, bottom: 20, trailing: 18))
+    .card()
+    if let note = model.micNote {
+      Text(note).font(.system(size: 13)).foregroundStyle(Color.text2).padding(.horizontal, 4)
+        .accessibilityIdentifier("micNote")
+    }
+    Button("Answer follow-up") { Task { await model.sendReply() } }
+      .keyboardShortcut(.return, modifiers: .command)
+      .buttonStyle(PrimaryButtonStyle())
+      .disabled(
+        reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
+          || model.mic != .idle
+      )
+      .accessibilityIdentifier("sendReply")
+    Button {
+      Task { await model.skipFollowUp() }
+    } label: {
+      Tall(text: "Skip and see the result").frame(maxWidth: .infinity)
+    }
+    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text2)
+    .accessibilityIdentifier("skipFollowUp")
+    .id("skipFollowUp")
+  }
+
+  /// The follow-up and his reply, being checked or beside the result.
+  @ViewBuilder var followUp: some View {
+    if let probe = feedback?.probe {
+      AnswerBox(
+        label: "Follow-up", text: probe.answer ?? (checking ? snap?.reply : nil) ?? "Skipped",
+        fill: .s1, stroke: .line, labelColor: .text2, question: probe.question
+      )
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("followUp")
+      if probe.status == "failed" {
+        Text("Couldn't check your follow-up. Your first answer's grade stands.")
+          .font(.system(size: 13)).foregroundStyle(Color.text2).padding(.horizontal, 4)
+      }
+    }
+  }
+
   var footnote: String? {
-    if model.feedbackUnavailable { return "You can still move on. Your answer was saved." }
+    if unavailable { return "You can still move on. Your answer was saved." }
     if failed { return "The grader didn't finish. Continue to see this card again." }
+    if asked { return "Your answer was close. This checks one more part of it." }
+    if checking { return "You can move on now. Your reply still counts." }
     if final == "again" {
       return step.lessonBar != nil
         ? "You'll see this one again before the lesson ends."
@@ -1263,43 +1390,47 @@ private struct FeedbackView: View {
   @ViewBuilder var verdict: some View {
     HStack(spacing: 10) {
       ZStack {
-        if failed || model.feedbackUnavailable {
+        if asked {
+          Image(systemName: "questionmark").font(.system(size: 14, weight: .bold))
+            .frame(width: 32, height: 32).background(Color.s2, in: Circle())
+        } else if failed || unavailable {
           Image(systemName: "arrow.clockwise").frame(width: 32, height: 32)
             .background(Color.s2, in: Circle())
-        } else if pending {
+        } else if pending || checking {
           ProgressView().tint(.text2).frame(width: 32, height: 32)
             .background(Color.s2, in: Circle())
         } else {
           // The grade arriving: its mark pops in where the spinner was.
-          Image(systemName: wrong ? "xmark" : "checkmark").font(.system(size: 14, weight: .bold))
+          Image(systemName: wrong ? "xmark" : almost ? "minus" : "checkmark")
+            .font(.system(size: 14, weight: .bold))
             .frame(width: 32, height: 32)
-            .background(wrong ? Color.coralBg : .sageBg, in: Circle())
+            .background(fill, in: Circle())
             .transition(.scale(scale: 0.4).combined(with: .opacity))
         }
       }
       .frame(width: 32, height: 32)
       // One label that swaps at once: two words fading over each other read as garble.
       Text(
-        model.feedbackUnavailable
-          ? "Couldn't load your grade"
-          : failed
-            ? "Couldn't check this answer"
-            : feedback?.verdict ?? "Checking your answer"
+        asked
+          ? "One quick follow-up"
+          : unavailable
+            ? "Couldn't load your grade"
+            : failed
+              ? "Couldn't check this answer"
+              : shown ?? (checking ? "Checking your follow-up" : "Checking your answer")
       )
       .contentTransition(.identity)
     }
     .font(.system(size: 20, weight: .bold))
-    .foregroundStyle(pending || failed ? Color.text2 : wrong ? .coral : .sage)
+    .foregroundStyle(asked ? Color.text1 : color)
     .accessibilityIdentifier("verdict")
   }
 
   var mine: some View {
     AnswerBox(
       label: "Your answer", text: snap?.answer ?? "",
-      fill: final == nil ? .s1 : wrong ? .coralBg : .sageBg,
-      stroke: final == nil ? .line : wrong ? .coralLine : .sageLine,
-      labelColor: final == nil ? .text2 : wrong ? .coral : .sage,
-      units: wrong ? feedback?.marks ?? [] : [])
+      fill: fill, stroke: stroke, labelColor: color,
+      units: wrong || almost ? feedback?.marks ?? [] : [], almost: almost)
   }
 
   /// Wrong pick coral, right answer sage, the rest faded.
@@ -1331,10 +1462,17 @@ private struct AnswerBox: View {
   var stroke: Color
   var labelColor: Color
   var units: [IdeaUnit] = []
+  /// What the answer missed is amber, not coral.
+  var almost = false
+  var question: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       Text(label).font(.system(size: 13, weight: .semibold)).foregroundStyle(labelColor)
+      if let question {
+        Text(RichText.inline(question)).font(.system(size: 15)).foregroundStyle(Color.text2)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       Text(RichText.inline(text)).font(.system(size: 15)).lineSpacing(2).foregroundStyle(
         Color.text1
       )
@@ -1343,12 +1481,12 @@ private struct AnswerBox: View {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(Array(units.enumerated()), id: \.offset) { _, u in
             HStack(alignment: .top, spacing: 8) {
-              Image(systemName: u.present ? "checkmark" : "xmark").font(
+              Image(systemName: u.present ? "checkmark" : almost ? "minus" : "xmark").font(
                 .system(size: 9, weight: .heavy)
               )
-              .foregroundStyle(u.present ? Color.sage : .coral)
+              .foregroundStyle(u.present ? Color.sage : almost ? .amber : .coral)
               .frame(width: 18, height: 18)
-              .background(u.present ? Color.sageBg : .coralBg, in: Circle())
+              .background(u.present ? Color.sageBg : almost ? .amberBg : .coralBg, in: Circle())
               Text(RichText.inline(u.unit)).font(.system(size: 13)).foregroundStyle(Color.text2)
             }
           }

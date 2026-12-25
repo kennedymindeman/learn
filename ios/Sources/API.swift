@@ -173,6 +173,14 @@ extension IdeaUnit {
   }
 }
 
+/// One question on a close answer, asked before its result shows.
+struct FollowUp: Codable, Equatable {
+  var question: String
+  /// His reply, as recorded.
+  var answer: String?
+  var status: String  // open | checking | right | wrong | failed | skipped
+}
+
 struct Feedback: Codable, Equatable {
   var attemptId: Int
   var gradeStatus: String  // pending | done | failed
@@ -187,6 +195,14 @@ struct Feedback: Codable, Equatable {
   var reference: String?
   var explanation: String
   var incomplete: Bool?
+  /// correct | almost | incorrect. nil from a server that doesn't say.
+  var result: String?
+  /// Ideas he left out that the question didn't ask for: an addition, not a correction.
+  var details: [String]?
+  var probe: FollowUp?
+
+  /// The server is still working on it: ask again.
+  var settling: Bool { gradeStatus == "pending" || probe?.status == "checking" }
 
   /// The grader's well-formed marks.
   var marks: [IdeaUnit] { (ideaUnits ?? []).filter { !$0.unit.isEmpty } }
@@ -299,10 +315,14 @@ protocol SessionAPI {
   /// Whether the server still has the session: a 404 from a session call may be about
   /// something else, such as a card.
   func sessionExists(_ id: Int) async throws -> Bool
-  func next(_ session: Int) async throws -> Step
+  /// `leaving`: the step on screen, nil before the first. A server that already served a later
+  /// one, whose reply was lost, gives that one again.
+  func next(_ session: Int, leaving: Int?) async throws -> Step
   func submit(_ session: Int, step: Int, answer: String, client: [String: Any]) async throws
     -> Submitted
   func feedback(_ attempt: Int) async throws -> Feedback
+  /// His reply to the attempt's follow-up question. The server takes one, and refuses any other.
+  func answerFollowUp(_ attempt: Int, _ answer: String) async throws -> Feedback
   func grade(_ attempt: Int, _ grade: String, client: [String: Any]) async throws -> Feedback
   func editCard(_ id: Int, _ fields: [String: String]) async throws
   func confusing(_ step: Int, _ body: [String: String]) async throws -> Confused
@@ -435,8 +455,9 @@ struct APIClient {
 
   static let noSession = "no such session"
 
-  func next(_ session: Int) async throws -> Step {
-    try await call("POST", "sessions/\(session)/next")
+  func next(_ session: Int, leaving: Int?) async throws -> Step {
+    try await call(
+      "POST", "sessions/\(session)/next", ["leaving": leaving.map { $0 as Any } ?? NSNull()])
   }
 
   func submit(_ session: Int, step: Int, answer: String, client: [String: Any]) async throws
@@ -449,6 +470,11 @@ struct APIClient {
 
   func feedback(_ attempt: Int) async throws -> Feedback {
     try await call("GET", "attempts/\(attempt)")
+  }
+
+  /// Answers at once, with the reply still to be checked. Continue waits for it, so not long.
+  func answerFollowUp(_ attempt: Int, _ answer: String) async throws -> Feedback {
+    try await call("POST", "attempts/\(attempt)/probe", ["answer": answer], timeout: 10)
   }
 
   func grade(_ attempt: Int, _ grade: String, client: [String: Any]) async throws -> Feedback {

@@ -6,9 +6,17 @@ import XCTest
 /// Answers every request with `reply`, so APIClient can be tested without a server.
 final class StubProtocol: URLProtocol {
   static var reply: (Int, String) = (200, "{}")
+  static var last: URLRequest?
+  static var body: [String: Any]?
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
+    Self.last = request
+    Self.body = request.httpBodyStream.flatMap { stream in
+      stream.open()
+      defer { stream.close() }
+      return try? JSONSerialization.jsonObject(with: stream) as? [String: Any]
+    }
     let resp = HTTPURLResponse(
       url: request.url!, statusCode: Self.reply.0, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
