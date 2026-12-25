@@ -1437,7 +1437,7 @@ def _tutor_grade(conn, card, att):
     if att["final"] == Rating.Again:
         return "failed"
     if att["final"] == Rating.Hard:
-        _, incomplete = session._feedback_marks(conn, card, att)
+        _, incomplete, _ = session._feedback_marks(conn, card, att)
         if incomplete:
             return "failed"
     return "passed"

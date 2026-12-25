@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     idea_units TEXT,                        -- JSON: grader's present/absent marks
     proposed INTEGER, final INTEGER, reason TEXT,
     other_reading TEXT,                     -- the reading it was right under (grading.grade)
+    result TEXT,                            -- almost | incorrect for a close answer, else null
     clarity TEXT,                           -- optional JSON {rewrite, tip} for this answer
     tutor_question TEXT,                    -- optional practice after grading, never scored
     repair TEXT,                            -- JSON diagnosis, practice and decision for this attempt
@@ -308,6 +309,7 @@ ADDED_COLUMNS = [
     ("items", "diagram"),
     ("steps", "diagram"),
     ("attempts", "other_reading"),
+    ("attempts", "result"),
     ("attempts", "probe"),
     ("attempts", "probe_answer"),
     ("attempts", "probe_result"),

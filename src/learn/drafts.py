@@ -61,10 +61,10 @@ def _feedback(data, given):
     result = grading.grade(
         dict(data, kind="free", idea_units=json.dumps(data["idea_units"])), given
     )
-    return practice_feedback(result)
+    return practice_feedback(result, data["idea_units"])
 
 
-def practice_feedback(result):
+def practice_feedback(result, units):
     """Show one unscored attempt, including any other defensible reading."""
     other = result["other_reading"] or ""
     if other:
@@ -83,6 +83,10 @@ def practice_feedback(result):
         Rating.Again: "Check the answer below.",
     }[result["proposed"]]
     feedback = f"{label} {result['reason']}".strip()
+    if label == "Correct." and (
+        details := grading.missing_details(units, result.get("idea_units") or [])
+    ):
+        feedback += f" Also worth knowing: {'; '.join(details)}"
     return feedback or "Compare your answer with the card.", "", result.get("clarity")
 
 

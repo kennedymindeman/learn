@@ -171,10 +171,8 @@ def _decide(choice, confidence, scores, marks):
             and scores["contradiction"] >= 0.98
         ):
             return Rating.Again, "Correction: " + "; ".join(missing)
-    elif choice == "partial" and stated and missing and scores["alternate"] >= 0.60:
-        if scores["contradiction"] <= 0.10:
-            right = "; ".join(stated).rstrip(". ")
-            return Rating.Hard, "Right: " + right + ". Missing: " + "; ".join(missing)
+    # Jev can't tell a missing part of the question from a detail it doesn't ask for, so a
+    # partial answer goes to the usual grader.
     return None
 
 

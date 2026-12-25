@@ -22,6 +22,7 @@ def test_feedback_identifies_omitted_and_renamed_ideas(
     if second:
         marks.append({"unit": second, "present": True})
     reply = {"idea_units": marks, "verdict": "pass", "grade": "hard"}
+    reply["doubt"] = "something"
     monkeypatch.setattr(llm, "ask", lambda prompt: (reply, "fake"))
     sid = session.start(conn)
     step = session.next_step(conn, sid)
