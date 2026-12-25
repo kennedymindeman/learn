@@ -49,6 +49,7 @@ During review, open the command palette with Ctrl+K or Command+K, or tap **Comma
 
 - Type your answer and press Enter to submit it. Shift+Enter adds a line. You can also choose **Dictate** or select a multiple-choice answer.
 - Read the correction on the card. Choose **Grading notes** for more detail when available, or **Ask tutor** to ask a question. Press Enter to advance. Missed cards come back later.
+- If you mix up two ideas or miss the same card twice in a row, you may see a practice question below the correction. Choose **Reply to tutor** or press Enter for **Next card**. Your reply leaves the grade and review schedule alone.
 - Choose **Back** to reread an earlier card and **Next card** to return. **End review** asks for confirmation. Unsent text can be lost.
 
 You can also end a terminal session with Ctrl+C. The command serves the page from a server of its own on 127.0.0.1 and a free port, stopped when the session ends; it never uses a running `learn serve`. That server answers only requests carrying a random token made for the session, and the page sends it with every request, so other web pages and other local programs can't use the server. The URL the command opens in the browser doesn't hold the token: it is a one-time address that redirects to the page with the token, then answers 403, so a program that reads the browser's command line finds nothing it can use unless it fetches that address before the browser does. The page's own URL, token included, is printed in the terminal.
@@ -99,6 +100,12 @@ claude mcp add --scope user learn -- uv run --project ~/learn learn mcp
 ```
 
 ## Auditing and repairing cards
+
+In a scheduled browser review, Learn checks a missed or ambiguous answer against the question, any follow-up and your latest tutor exchange. You can press **Next card** while it checks. If you mistyped or misread the question, tap **I slipped**. Your grade and normal retry stay in place. Learn leaves the cause open when the evidence is weak.
+
+An unclear question can get a rewrite. Two independent free-recall questions can become separate cards. Try each proposed question once, then compare your answers with the references. Practice is unscored. You can save the change only after the grader checks each answer for another valid reading. **Skip** keeps the original.
+
+After you approve a change, the revised card takes priority over due reviews after three other answers. The second half of a split waits for three more. If you run out of cards, Learn carries the question to the next session and uses the available cards there first.
 
 `learn audit-cards` checks every card, book cards included, against nine criteria: one concept, every required idea asked for, one clear answer, a non-trivial why, answerable without the source's wording (no "guess" prompts, no notes about the chat or lesson a card came from), correct, not trivial for an experienced software engineer, no duplicate in the deck, and no card that gives another's answer away (pairs the app already orders are fine: a book line's cards linked in the reveals graph, and a book preview, which is always asked before its section's other cards). "Not trivial" applies to software topics only; cards on physics, units, history, words or a book probe what the learner didn't know. A model judges each card, a second pass reads the whole deck for duplicates and giveaways, and deterministic checks back both up. The atomicity patterns (a possible two-part question or unasked idea unit) are hints the model weighs; they show under the table but never fail a card on their own. Correctness is a model judgment; the audit runs no code. It also has a model with no lesson or source answer each question cold; a miss is flagged for review, not failed, and is ignored for cards about the learner's own setup. It prints a table of the failed and flagged cards (`--json FILE` saves every result, `--ids 1,2` audits a few, `--no-cold` skips the cold screen) and exits 1 if any card failed.
 

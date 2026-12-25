@@ -379,6 +379,49 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(m.step?.stepId, 9)
     XCTAssertEqual(m.snap?.draft, "half typed")
     XCTAssertNil(m.snap?.submitted)
+    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't graded") == true)
+
+    let restored = SessionModel(client: api)
+    await restored.begin()
+    XCTAssertEqual(restored.snap?.draft, "half typed")
+    XCTAssertTrue(restored.snap?.draftNotice?.contains("Check answer") == true)
+    XCTAssertNil(restored.snap?.feedback)
+    XCTAssertEqual(api.calls, ["submit", "next", "needsGrade"])
+
+    // A lost response to the retry: the server's recorded answer wins.
+    api.submits = [.failure(URLError(.timedOut)), .failure(APIError.answered(7))]
+    var saved = feedback(7)
+    saved.answer = "half typed"
+    api.feedbacks[7] = saved
+    await restored.submit("half typed")
+    XCTAssertNotNil(restored.error)
+    XCTAssertNil(restored.snap?.draftNotice)
+    XCTAssertEqual(restored.snap?.draft, "half typed")
+    restored.setDraft("edited")
+    await restored.submit("edited")
+    XCTAssertEqual(restored.snap?.answer, "half typed")
+    XCTAssertEqual(restored.final, "good")
+    XCTAssertNil(restored.snap?.draftNotice)
+    XCTAssertNil(restored.snap?.drafts[5])
+  }
+
+  func testRefreshAfterRejectionResumesWithoutSubmittingAgain() async {
+    let api = FakeAPI()
+    api.submits = [.failure(APIError.status(409, "question expired"))]
+    api.nexts = [.failure(URLError(.notConnectedToInternet)), .success(question(step: 9, card: 5))]
+    let m = model(api, on: question(step: 3, card: 5), draft: "my answer")
+    await m.submit("my answer")
+    XCTAssertNotNil(m.error)
+    XCTAssertNil(m.step)
+    XCTAssertEqual(m.snap?.drafts[5], "my answer")
+    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't graded") == true)
+
+    let restored = SessionModel(client: api)
+    await restored.begin()
+    XCTAssertEqual(restored.step?.stepId, 9)
+    XCTAssertEqual(restored.snap?.draft, "my answer")
+    XCTAssertTrue(restored.snap?.draftNotice?.contains("Check answer") == true)
+    XCTAssertEqual(api.calls, ["submit", "next", "next", "needsGrade"])
   }
 
   /// A reclaimed question may come back after other cards; its draft waits for it.
@@ -395,6 +438,49 @@ final class SessionModelTests: XCTestCase {
     await m.next()  // card 6 unanswered is served again by the server; here card 5 returns
     XCTAssertEqual(m.step?.cardId, 5)
     XCTAssertEqual(m.snap?.draft, "half typed")
+  }
+
+  func testRestoringAnotherCardKeepsTheRejectedDraftSeparate() async {
+    let api = FakeAPI()
+    api.submits = [.failure(APIError.status(409, "question expired"))]
+    api.nexts = [.success(question(step: 9, card: 6)), .success(question(step: 10, card: 5))]
+    let m = model(api, on: question(step: 3, card: 5), draft: "half typed")
+    await m.submit("half typed")
+    XCTAssertTrue(m.snap?.draftNotice?.contains("previous") == true)
+    XCTAssertFalse(m.snap?.draftNotice?.contains("Check answer") == true)
+    m.setDraft("import requests")
+    let restored = SessionModel(client: api)
+    await restored.begin()
+    XCTAssertEqual(restored.snap?.draft, "import requests")
+    XCTAssertEqual(restored.snap?.draftNotice, m.snap?.draftNotice)
+    XCTAssertEqual(api.calls, ["submit", "next", "needsGrade"])
+    api.submits = [.failure(APIError.answered(8))]
+    api.feedbacks[8] = feedback(8)
+    await restored.submit("import requests")
+    XCTAssertNil(restored.snap?.draftNotice)
+    await restored.next()
+    XCTAssertEqual(restored.step?.cardId, 5)
+    XCTAssertEqual(restored.snap?.draft, "half typed")
+    XCTAssertTrue(restored.snap?.draftNotice?.contains("Check answer") == true)
+    XCTAssertNil(restored.snap?.submitted)
+    XCTAssertNil(restored.snap?.feedback)
+    restored.setDraft("")
+    XCTAssertNil(restored.snap?.draftNotice)
+    XCTAssertNil(SessionModel.saved()?.drafts[5])
+  }
+
+  func testRejectedAnswerWithNoNextCardStaysUngraded() async {
+    let api = FakeAPI()
+    api.submits = [.failure(APIError.status(409, "question expired"))]
+    api.nexts = [.success(Step(done: true, reviewMinutes: 0, lessonMinutes: 0))]
+    let m = model(api, on: question(step: 3, card: 5), draft: "my answer")
+    await m.submit("my answer")
+    XCTAssertTrue(m.done)
+    XCTAssertEqual(SessionModel.saved()?.drafts[5], "my answer")
+    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't graded") == true)
+    XCTAssertFalse(m.snap?.draftNotice?.contains("Check answer") == true)
+    XCTAssertEqual(m.snap?.gradesPending, [])
+    XCTAssertEqual(api.calls, ["submit", "next"])
   }
 
   /// Grades that failed after he moved on keep their cards out of the queue until he

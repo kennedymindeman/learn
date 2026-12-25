@@ -155,6 +155,9 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
         page.reload()
         expect(page.get_by_role("heading")).to_have_text("1 review due")
+        expect(page.locator(".detail")).to_have_text(
+            "About 1 min. Your lesson follows."
+        )
         expect(page.locator("#commands")).to_be_hidden()
         assert not conn.execute("SELECT * FROM sessions").fetchall()
         page.get_by_role("button", name="Start review").click()
@@ -170,8 +173,95 @@ def test_home_waits_for_start_before_reviewing(lesson, one_review, conn):
         ] == [1]
         page.get_by_role("link", name="Return to Learn").click()
         expect(page.get_by_role("heading")).to_have_text("No reviews due")
+        expect(page.locator(".detail")).to_have_text("Your lesson is ready.")
         page.get_by_role("button", name="Start review").click()
         expect(page.locator("#q")).to_be_visible()  # unfinished lesson
+        browser.close()
+
+
+@pytest.mark.parametrize("size", [(1280, 800), (320, 600)])
+def test_review_actions_on_a_long_card(lesson, conn, size):
+    code = "if True:\n    print(1)\n    print(2)"
+    prompt = (
+        "Read this line before answering. " * 70
+        + f"\n\n```py\n{code}\n```\nWhat happens next?"
+    )
+    cid = store.add_card(conn, prompt, "Reference answer", "src", idea_units=["X", "Y"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": size[0], "height": size[1]}, has_touch=True
+        )
+        page.goto(lesson[0])
+        page.get_by_role("button", name="Start review").tap()
+        check = page.get_by_role("button", name="Check answer")
+        expect(check).to_be_disabled()
+        # A lesson item can have a long title in the sticky header.
+        page.locator("#meta").evaluate(
+            "(el) => el.textContent = 'How Python binds a name imported from a module · About 1 min left'"
+        )
+        assert page.locator(".prompt pre code").inner_text() == code
+        assert page.locator(".prompt").bounding_box()["y"] < size[1] / 2
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.fill("#answer", "close")
+        check.tap()
+        expect(page.locator("#probeans")).to_be_focused()
+        expect(page.locator(".after")).to_have_count(0)
+        page.fill("#probeans", "right")
+        page.get_by_role("button", name="Answer follow-up").tap()
+        verdict = page.locator(".grade strong")
+        expect(verdict).to_have_text("Correct")
+        expect(verdict).to_be_in_viewport()
+        assert (
+            verdict.bounding_box()["y"]
+            >= page.locator("header").bounding_box()["height"]
+        )
+        expect(page.get_by_role("button", name="Next card")).to_be_in_viewport()
+        page.get_by_role("button", name="Ask tutor").tap()
+        expect(page.locator("#askq")).to_be_focused()
+        box = page.locator("#askq").bounding_box()
+        assert box["y"] + box["height"] <= page.locator("#actions").bounding_box()["y"]
+        page.get_by_role("button", name="Back to card").tap()
+        expect(verdict).to_be_in_viewport()
+        page.get_by_role("button", name="Next card").tap()
+        expect(page.locator(".grade")).to_have_count(0)
+        end_review(page)
+        browser.close()
+
+
+def test_check_answer_double_click_submits_once(lesson, one_review):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        submitted = []
+        page.on(
+            "request",
+            lambda r: submitted.append(r) if r.url.endswith("/attempts") else None,
+        )
+        page.goto(lesson[0])
+        page.get_by_role("button", name="Start review").click()
+        page.fill("#answer", "right")
+        page.get_by_role("button", name="Check answer").dblclick()
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        assert len(submitted) == 1
+        next_card = page.get_by_role("button", name="Next card")
+        expect(next_card).to_be_enabled()
+        advances = []
+        page.on(
+            "request", lambda r: advances.append(r.url) if r.method == "POST" else None
+        )
+        # Reproduce click two after the grade arrives, independent of server speed.
+        next_card.dispatch_event("click", {"detail": 2})
+        assert not page.locator("#next").is_disabled()
+        expect(page.locator(".grade strong")).to_have_text("Correct")
+        expect(next_card).to_be_enabled()
+        assert not advances
+        next_card.press("Enter")
+        expect(page.locator(".grade")).to_have_count(0)
+        end_review(page)
         browser.close()
 
 
@@ -886,6 +976,39 @@ def one_review(conn, fake):
     )
 
 
+def test_review_clarity_stays_with_the_answer(one_review, conn, fake, monkeypatch):
+    cid = store.add_card(conn, "Another question?", "B", "src", idea_units=["X"])
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=9), origin="lesson"
+    )
+    given = "I think it's right because X comes before Y."
+    clarity = {"rewrite": "X comes before Y.", "tip": "Lead with <b>the order</b>."}
+
+    def feedback(prompt):
+        result, model = fake(prompt)
+        return dict(result, clarity=clarity), model
+
+    monkeypatch.setattr(llm, "ask", feedback)
+
+    def drive(page):
+        page.fill("#answer", given)
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        expect(page.get_by_text("A clearer way to say it")).to_be_visible()
+        expect(page.locator("#q")).to_contain_text(clarity["rewrite"])
+        expect(page.get_by_text(clarity["tip"], exact=True)).to_be_visible()
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer")
+        expect(page.get_by_text("A clearer way to say it")).not_to_be_visible()
+        command(page, "Back")
+        expect(page.locator(".yours")).to_contain_text(given)
+        expect(page.locator("#q")).to_contain_text(clarity["rewrite"])
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
 @pytest.mark.parametrize("reading", [None, "A refers to the first item."])
 def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
     def omitted(prompt):
@@ -1274,6 +1397,56 @@ def test_offline_help_preserves_answer_retry(one_review, monkeypatch):
         drive,
         expected={"Failed to load resource: net::ERR_FAILED"},
     )
+
+
+@pytest.mark.parametrize(
+    "reply,large_text", [(False, False), (True, False), (True, True)]
+)
+def test_optional_tutor_question(
+    one_review, conn, fake, monkeypatch, reply, large_text
+):
+    question = "You push <A> then <B> onto a stack. Which comes off first?"
+
+    def feedback(prompt):
+        result, model = fake(prompt)
+        if prompt.startswith("You grade one"):
+            result["tutor_question"] = question
+        return result, model
+
+    monkeypatch.setattr(llm, "ask", feedback)
+
+    def drive(page):
+        if large_text:
+            # The action row moves between the two presses of a double-click.
+            page.evaluate("document.documentElement.style.fontSize = '18px'")
+        page.fill("#answer", "The first item in comes off first.")
+        page.keyboard.press("Enter")
+        expect(page.get_by_text(question, exact=True)).to_be_visible()
+        expect(page.locator("#primary")).to_contain_text("Next card")
+        expect(page.locator("#askq")).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if reply:
+            page.get_by_role("button", name="Reply to tutor").dblclick()
+            expect(page.get_by_role("textbox", name="Your reply")).to_be_focused()
+            expect(page.get_by_role("button", name="Next card")).to_be_visible()
+            page.keyboard.type("B, since it went on last.")
+            expect(page.locator("#primary")).to_contain_text("Send reply")
+            page.keyboard.press("Enter")
+            expect(page.locator("#help .told")).to_contain_text("Here is why.")
+            expect(page.locator("#secondary")).to_have_text("Ask tutor")
+            expect(page.locator("#primary")).to_contain_text("Next card")
+        expect(page.locator(".grade strong")).to_have_text("Incorrect")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("#answer:focus")
+        expect(page.get_by_text(question, exact=True)).to_have_count(0)
+        command(page, "Back")
+        expect(page.locator(".grade strong")).to_have_text("Incorrect")
+        expect(page.locator("#tutor, #askq, #tutorQuestion")).to_have_count(0)
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (360, 800), drive)
+    assert conn.execute("SELECT COUNT(*) FROM confusions").fetchone()[0] == int(reply)
 
 
 def test_tutor_retry_keeps_question_and_grade(one_review, monkeypatch):

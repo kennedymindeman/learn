@@ -33,6 +33,10 @@ struct Snapshot: Codable, Equatable {
   var draft = ""
   /// Unsent drafts by card id: a card served again gets its draft back.
   var drafts: [Int: String] = [:]
+  /// Rejected drafts stay with their cards. Also tell the user on the first screen
+  /// after a rejection, even if the server sends a different card or no card at all.
+  var rejectedCards: Set<Int>?
+  var lastRejectedCard: Int?
   /// Earlier grading failures, shown before the next card.
   var ungraded: [Ungraded] = []
   /// Attempts he moved on from before their grade arrived: an Again queues a retry.
@@ -61,6 +65,42 @@ struct Snapshot: Codable, Equatable {
   var guessesOnly: Bool?
   /// That break's book, for looking up the words he marked.
   var bookId: Int?
+
+  var draftNotice: String? {
+    guard submitted == nil, ungraded.isEmpty else { return nil }
+    if let card = step?.cardId, rejectedCards?.contains(card) == true, step?.isGuess != true {
+      return
+        "The question expired. Your answer wasn't graded. Review your draft and tap Check answer."
+    }
+    guard lastRejectedCard != nil else { return nil }
+    if step?.done == true {
+      return
+        "The question expired. Your answer wasn't graded. Ending this session clears the draft."
+    }
+    if step == nil {
+      return
+        "The question expired. Your answer wasn't graded. Your draft is saved for this session."
+    }
+    return
+      "The previous question expired. Your answer wasn't graded. Your draft stays with that card this session."
+  }
+
+  /// Refresh from the same session, even after a relaunch. Never retry the expired step.
+  mutating func rejectAnswer(_ answer: String) {
+    guard let card = step?.cardId, step?.isGuess != true else { return }
+    drafts[card] = draft.isEmpty ? answer : draft
+    rejectedCards = (rejectedCards ?? []).union([card])
+    lastRejectedCard = card
+    step = nil
+    draft = ""
+  }
+
+  mutating func clearDraft(for card: Int) {
+    drafts[card] = nil
+    spoken?[card] = nil
+    rejectedCards?.remove(card)
+    if lastRejectedCard == card { lastRejectedCard = nil }
+  }
 }
 
 /// The book section whose break a session runs.
@@ -167,13 +207,13 @@ final class SessionModel: ObservableObject {
 
   /// Resume the saved session, or start one and serve its first card.
   func begin() async {
+    guard !busy else { return }
     if let s = snap, s.step != nil {
       if let aid = s.submitted?.attemptId { poll(aid) }
       markRendered()
       interrupted = true  // restored card, original reading time unknown
     } else if snap != nil {
-      // Started, but its first card never arrived (offline, a relaunch): ask the same
-      // session again, so a break stays that section's break.
+      // Still waiting for a card, either at the start or after a rejected answer.
       await run { try await self.advance() }
     } else {
       await run {
@@ -279,6 +319,7 @@ final class SessionModel: ObservableObject {
         ? snap?.submitted?.attemptId : nil
       update {
         if let left { $0.gradesPending.append(left) }
+        if $0.step != nil { $0.lastRejectedCard = nil }
         $0.step = step
         let drafts = $0.drafts
         $0.draft = step.cardId.flatMap { drafts[$0] } ?? ""
@@ -345,8 +386,11 @@ final class SessionModel: ObservableObject {
     update {
       $0.draft = text
       if let card = $0.step?.cardId {
-        $0.drafts[card] = text.isEmpty ? nil : text
-        if text.isEmpty { $0.spoken?[card] = nil }
+        if text.isEmpty {
+          $0.clearDraft(for: card)
+        } else {
+          $0.drafts[card] = text
+        }
       }
     }
   }
@@ -378,6 +422,14 @@ final class SessionModel: ObservableObject {
     guard !text.isEmpty else { return }
     let client = answerTiming(s, text: text)
     await run {
+      // A retry may be accepted even if the reply is lost. Keep the draft, but
+      // don't claim this new submission wasn't graded.
+      if let card = s.step?.cardId, s.rejectedCards?.contains(card) == true {
+        self.update {
+          $0.rejectedCards?.remove(card)
+          $0.lastRejectedCard = nil
+        }
+      }
       do {
         let out = try await self.client.submit(
           s.sessionId, step: stepId, answer: text, client: client)
@@ -386,10 +438,7 @@ final class SessionModel: ObservableObject {
           $0.submitted = out
           $0.retellings = nil  // after the grade, it explains the answer instead
           $0.asked = nil
-          if let card = $0.step?.cardId {
-            $0.drafts[card] = nil
-            $0.spoken?[card] = nil
-          }
+          if let card = $0.step?.cardId { $0.clearDraft(for: card) }
         }
         if s.step?.isGuess != true { self.poll(out.attemptId) }
       } catch APIError.answered(let aid) {
@@ -400,13 +449,11 @@ final class SessionModel: ObservableObject {
           $0.submitted = Submitted(
             attemptId: aid, reference: fb.reference, explanation: fb.explanation)
           $0.feedback = fb
-          if let card = $0.step?.cardId { $0.drafts[card] = nil }
+          if let card = $0.step?.cardId { $0.clearDraft(for: card) }
         }
         if fb.gradeStatus == "pending" { self.poll(aid) }
       } catch APIError.status(409, _) {
-        // The question went back to the queue (an idle session after a server
-        // restart, or a late answer to a step the server took back): move on; its
-        // draft returns with it.
+        self.update { $0.rejectAnswer(answer) }
         try await self.advance()
       } catch APIError.status(404, let text) {
         try await self.lost(s.sessionId, APIError.status(404, text))
@@ -618,10 +665,7 @@ final class SessionModel: ObservableObject {
         s.submitted = missed
         s.feedback = got.feedback
         s.asked = nil
-        if let card = s.step?.cardId {
-          s.drafts[card] = nil
-          s.spoken?[card] = nil
-        }
+        if let card = s.step?.cardId { s.clearDraft(for: card) }
         s.draft = ""
       }
       s.reworded = got.sections.first { $0.kind == "rewrite" } ?? s.reworded

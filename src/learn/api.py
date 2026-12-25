@@ -2,17 +2,29 @@
 
 import hmac
 import json
+import math
 import re
 import sqlite3
 import threading
 import traceback
 import urllib.parse
-from datetime import date
+from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from importlib.metadata import version
 
-from learn import lessons, llm, lookups, reading, session, speech, store, streak
+from learn import (
+    drafts,
+    lessons,
+    llm,
+    lookups,
+    reading,
+    repairs,
+    session,
+    speech,
+    store,
+    streak,
+)
 
 ROUTES = []
 HOME_ROUTES = []
@@ -151,12 +163,18 @@ def lesson_page(conn, lesson_id):
 
 @route("GET", "/", table=HOME_ROUTES)
 def home(conn, body):
+    due = session.reviews_due(conn)
+    lesson = session.lesson_bar(conn)
+    # The running-session estimate excludes questions reclaimed on the next start.
+    minutes = math.ceil(due * session.question_seconds(conn) / 60) if due else 0
     return _page(
         {
             "title": "Learn",
             "items": [],
             "steps": [],
-            "reviews_due": session.reviews_due(conn),
+            "reviews_due": due,
+            "review_minutes": minutes,
+            "lesson_opens": lesson["opens"] if lesson else None,
         }
     )
 
@@ -201,10 +219,7 @@ def _page(data):
     return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
-@route("POST", "/cards")
-def post_card(conn, body):
-    """An agent posts a card the learner approved; it enters reviews like an import. A two-part
-    question or an unasked idea unit is refused; missing idea units are derived."""
+def _checked_card(body):
     for f in ("prompt", "answer", "source"):
         if not isinstance(body.get(f), str) or not body[f].strip():
             raise ValueError("prompt, answer and source are required strings")
@@ -212,14 +227,49 @@ def post_card(conn, body):
     if not isinstance(units, list) or not all(isinstance(u, str) for u in units):
         raise ValueError("idea_units must be a list of strings")
     units = lessons.approved_units(body["prompt"], body["answer"], units)
-    cid = store.add_approved_card(
-        conn,
-        body["prompt"],
-        body["answer"],
-        body["source"],
-        units,
-        str(body.get("notes", "")),
+    return {
+        "prompt": body["prompt"],
+        "answer": body["answer"],
+        "source": body["source"],
+        "idea_units": units,
+        "notes": str(body.get("notes", "")),
+    }
+
+
+@route("POST", "/drafts", table=HOME_ROUTES)
+def post_draft(conn, body):
+    return 201, drafts.create(conn, _checked_card(body))
+
+
+DRAFT = r"/drafts/([a-f0-9]{32})"
+
+
+@route("GET", DRAFT + "/page", table=HOME_ROUTES)
+def draft_page(conn, body, token):
+    return 200, resources.files("learn").joinpath("draft_page.html").read_text(
+        encoding="utf8"
     )
+
+
+@route("GET", DRAFT, table=HOME_ROUTES)
+def get_draft(conn, body, token):
+    return 200, drafts.view(conn, token)
+
+
+@route("POST", DRAFT + "/attempt", table=HOME_ROUTES)
+def practice_draft(conn, body, token):
+    return 200, drafts.attempt(conn, token, body.get("given"))
+
+
+@route("POST", DRAFT + "/(save|skip|edit)", table=HOME_ROUTES)
+def decide_draft(conn, body, token, action):
+    return 200, drafts.decide(conn, token, action)
+
+
+@route("POST", "/cards")
+def post_card(conn, body):
+    """An agent posts a card the learner approved; it enters reviews like an import."""
+    cid = store.add_approved_card(conn, **_checked_card(body))
     if cid is None:
         raise LookupError("a card with this source and prompt already exists")
     return 201, {"card_id": cid}
@@ -382,6 +432,21 @@ def post_confusing(conn, body, step_id):
         raise ValueError("send one of reason, deeper and question")
     if reason is not None and reason not in lessons.REASONS:
         raise ValueError(f"reason must be one of {', '.join(lessons.REASONS)}")
+    if question and body.get("practice") is True:
+        # Recover a completed reply if the connection dropped before it arrived.
+        # An edited draft or a later Ask tutor message is a new request.
+        saved = conn.execute(
+            "SELECT c.id, c.asked, c.reply FROM confusions c"
+            " JOIN attempts a ON a.id = c.attempt_id"
+            " WHERE c.step_id = ? AND c.mode = 'ask' AND a.tutor_question IS NOT NULL"
+            " ORDER BY c.id DESC LIMIT 1",
+            (int(step_id),),
+        ).fetchone()
+        if saved and saved["asked"] == question.strip() and saved["reply"]:
+            return 200, {
+                "confusion_id": saved["id"],
+                "sections": json.loads(saved["reply"]),
+            }
     missed = reason == "unknown" and session.dont_know(conn, int(step_id))
     try:
         cid, sections = lessons.confused(
@@ -501,9 +566,27 @@ def post_accept_lookup(conn, body, lookup_id):
     }
 
 
+@route("GET", "/reviews/upcoming")
+def get_upcoming(conn, body):
+    """?until=<ISO 8601 with offset>&limit=<1 to 30>: the reviews a new session could
+    serve by then, questions only, for the app's notifications. Serves nothing."""
+    try:
+        until = datetime.fromisoformat(body.get("until", ""))
+    except ValueError:
+        until = None
+    if until is None or until.utcoffset() is None:
+        raise ValueError("until must be an ISO 8601 time with an offset")
+    limit = body.get("limit", "")
+    if not re.fullmatch("[0-9]{1,2}", limit) or not 1 <= int(limit) <= 30:
+        raise ValueError("limit must be a whole number from 1 to 30")
+    return 200, {"cards": session.upcoming(conn, until, int(limit))}
+
+
 @route("POST", "/sessions")
 def post_session(conn, body):
-    """{"section": id} starts that book section's break instead of a normal session."""
+    """{"section": id} starts that book section's break instead of a normal session.
+    {"single": true} starts one that serves a single due review, then done: "card_id" if
+    it can be served now, else the next due."""
     replaces, section = body.get("replaces"), body.get("section")
     if replaces is not None and not isinstance(replaces, int):
         raise ValueError("replaces must be a session id")
@@ -511,8 +594,18 @@ def post_session(conn, body):
         not isinstance(section, int) or isinstance(section, bool)
     ):
         raise ValueError("section must be a book section id")
+    single, card_id = body.get("single"), body.get("card_id")
+    if single is not None and not isinstance(single, bool):
+        raise ValueError("single must be true or false")
+    # In SQLite's range: refused here, before `replaces` ends a session.
+    if card_id is not None and (
+        not isinstance(card_id, int)
+        or isinstance(card_id, bool)
+        or not 0 < card_id < 2**63
+    ):
+        raise ValueError("card_id must be a card id")
     return 201, {
-        "session_id": session.start(conn, replaces, section)
+        "session_id": session.start(conn, replaces, section, bool(single), card_id)
     } | session.estimate(conn)
 
 
@@ -577,6 +670,11 @@ def post_probe(conn, body, aid):
     status is no longer "checking". 409 once it is answered or closed: GET it to see where
     it stands. A probe left unanswered closes when he moves on, and the grade stands."""
     return 202, session.answer_probe(conn, int(aid), body.get("answer"))
+
+
+@route("POST", r"/attempts/(\d+)/repair")
+def post_repair(conn, body, aid):
+    return 200, repairs.act(conn, int(aid), body)
 
 
 @route("POST", r"/attempts/(\d+)/grade")
@@ -742,7 +840,8 @@ def make_handler(path, allowed_hosts, token=None):
                 "text/html; charset=utf-8" if html else "application/json",
             )
             self.send_header("Content-Length", str(len(data)))
-            if html and urllib.parse.urlsplit(self.path).path == "/":
+            path = urllib.parse.urlsplit(self.path).path
+            if (html and path == "/") or path.startswith("/drafts/"):
                 self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()

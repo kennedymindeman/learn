@@ -7,8 +7,7 @@ from fsrs import Rating
 from learn import llm
 from learn.writing import PLAIN
 
-# Only the wording changed. An identical, fully credited Good can still be reused.
-PROMPT_VERSION = "grade-v8"
+PROMPT_VERSION = "grade-v10"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
@@ -46,7 +45,16 @@ RULES = (
     + PLAIN
 )
 
-RECALL = """You grade one free-recall answer.
+TUTOR = """
+After grading, only if a wrong answer reveals a specific conceptual mix-up, add
+"tutor_question" for optional practice after the correction. Ask one short question
+that applies the distinction to a fresh, concrete example. For a stack confused with
+a queue, try "You push A and then B onto a stack. Which comes off first, and why?"
+Don't give away the answer or repeat the card or a grading follow-up. Omit this
+field for a simple fact, spelling slip, nonanswer or another valid reading."""
+
+RECALL = (
+    """You grade one free-recall answer.
 {rules}
 
 Question: {prompt}
@@ -95,7 +103,21 @@ Reply with only a JSON object:
   "has_other_reading": true or false, "other_reading": null or "..."}}
 For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
 For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
-  "expects": "what a reply that knows the unit says"}}. Omit unused fields."""
+  "expects": "what a reply that knows the unit says"}}. Omit unused fields.
+
+After grading the original answer, consider its clarity separately. If a correct or
+partly correct explanation is hard to follow, add "clarity": {{"rewrite": "...", "tip": "..."}}.
+Rewrite the learner's own point in one direct sentence. Keep their meaning, examples
+and uncertainty. Don't fill in missing ideas, copy the reference or correct facts here.
+In one short tip, name a specific edit and how it helps the reader. For example, for
+"It checks the file and then if it changed it reads it again, the app does", try
+"The app checks the file and rereads it only if it changed." and "Naming the app first makes it
+clear who checks the file." Use the learner's language and plain text.
+Omit clarity for already clear answers, names or values alone, nonanswers, false claims,
+another valid reading, or when you can't improve the wording without changing the idea.
+Wording alone must never lower the recall verdict."""
+    + TUTOR
+)
 
 SAME_VALUE = (
     """Does this answer mean the same value as the reference, for this question?
@@ -128,6 +150,7 @@ that reading. A pick wrong under every reading has none: has_other_reading false
 other_reading null.
 Reply with only a JSON object: {{"has_other_reading": true or false,
   "other_reading": null or "..."}}"""
+    + TUTOR
     + PLAIN
 )
 
@@ -174,6 +197,29 @@ def _text(value) -> str:
     return value if isinstance(value, str) else ""
 
 
+def clarity_feedback(value, given, reference=""):
+    """Keep only a short, distinct rewrite and an actionable tip."""
+    if not isinstance(value, dict) or len(given.split()) < 3:
+        return None
+    rewrite = " ".join(_text(value.get("rewrite")).split())
+    tip = " ".join(_text(value.get("tip")).split())
+    if len(rewrite) > 240 or len(tip) > 140:
+        return None
+    if not any(map(str.isalnum, rewrite)) or not any(map(str.isalnum, tip)):
+        return None
+    seen = {_norm(given), _norm(reference), "", "null", "none", "n/a"}
+    if _norm(rewrite) in seen or _norm(tip) in seen | {_norm(rewrite)}:
+        return None
+    return {"rewrite": rewrite, "tip": tip}
+
+
+def _wording_advice(reply, verdict, other_reading, given, reference):
+    if verdict == "fail" or other_reading:
+        return {}
+    advice = clarity_feedback(reply.get("clarity"), given, reference)
+    return {"clarity": advice} if advice else {}
+
+
 def _marks(r1, units) -> list:
     """Stage one's idea-unit marks. A malformed mark means the grader can't be trusted
     here: he grades it himself."""
@@ -203,10 +249,24 @@ def _reading(r) -> str:
     return "" if _norm(other).strip("()-") in NO_READING else other
 
 
+def _reading_checked(reply, matched=False, other=None) -> bool:
+    """A miss needs an explicit answer about ambiguity before a repair can be saved."""
+    return (
+        matched
+        or bool(other)
+        or (
+            reply.get("has_other_reading") is False
+            and "other_reading" in reply
+            and reply["other_reading"] is None
+        )
+    )
+
+
 def _another(other, reason) -> dict:
     """A miss that is right under `other`, another reading of the question: Hard."""
     return {
         "proposed": Rating.Hard,
+        "reading_checked": True,
         "other_reading": other,
         "reason": f"Right under another reading: {other} {reason}".strip(),
     }
@@ -214,7 +274,11 @@ def _another(other, reason) -> dict:
 
 def _exact(card, given) -> dict:
     if _norm(given) == _norm(card["answer"]):
-        return {"proposed": Rating.Good, "reason": "Exact match."}
+        return {
+            "proposed": Rating.Good,
+            "reason": "Exact match.",
+            "reading_checked": True,
+        }
     try:
         r, model = llm.ask(
             SAME_VALUE.format(prompt=card["prompt"], answer=card["answer"], given=given)
@@ -229,8 +293,26 @@ def _exact(card, given) -> dict:
     return {
         "model": model,
         "proposed": Rating.Good if r["same"] else Rating.Again,
+        "reading_checked": _reading_checked(r, r["same"]),
         "reason": reason,
     }
+
+
+def _tutor_question(reply, card, given):
+    question = " ".join(_text(reply.get("tutor_question")).split())
+    if (
+        0 < len(question) <= 180
+        and question.endswith("?")
+        and question.count("?") == 1
+        and question.isprintable()
+        and any(c.isalpha() for c in question)
+        and _norm(question.rstrip("?"))
+        not in {
+            _norm(text.rstrip("?")) for text in (card["prompt"], card["answer"], given)
+        }
+    ):
+        return {"tutor_question": question}
+    return {}
 
 
 def _mc(card, given) -> dict:
@@ -238,7 +320,11 @@ def _mc(card, given) -> dict:
     wrong pick asks the model, for a second reading; without one, or if the model fails,
     it stays Again."""
     if given == card["answer"]:
-        return {"proposed": Rating.Hard, "reason": "Correct choice."}
+        return {
+            "proposed": Rating.Hard,
+            "reason": "Correct choice.",
+            "reading_checked": True,
+        }
     out = {"proposed": Rating.Again, "reason": "Not the right option."}
     try:
         r, model = llm.ask(
@@ -251,16 +337,22 @@ def _mc(card, given) -> dict:
         )
     except Exception:  # noqa: BLE001 -- the rule grade stands without the model
         return out
+    if not isinstance(r, dict):
+        return out
     other = _reading(r)
-    return {"model": model} | _another(other, out["reason"]) if other else out
+    if other:
+        return {"model": model} | _another(other, out["reason"])
+    out["reading_checked"] = _reading_checked(r)
+    return out | _tutor_question(r, card, given)
 
 
 def grade(card, given: str) -> dict:
     """Propose a grade for an answer to `card` (a cards row).
 
     Returns {proposed: Rating|None, reason, idea_units, model, prompt_version,
-    other_reading} and an optional follow-up candidate for `probe` to check.
+    other_reading}, optional clarity feedback and a possible follow-up for `probe` to check.
     `proposed` is None when the grader failed, so a person must grade.
+    `reading_checked` is true for a match or a conclusive check of another reading.
     `other_reading` is set when the answer misses but is right under another reasonable
     reading of the question: the question's fault, so Hard, not Again.
     """
@@ -269,6 +361,7 @@ def grade(card, given: str) -> dict:
         "model": "rule",
         "prompt_version": PROMPT_VERSION,
         "other_reading": None,
+        "reading_checked": False,
     }
     given = given.strip()
     if not given:
@@ -309,9 +402,15 @@ def grade(card, given: str) -> dict:
             reason = _another(other, reason)["reason"]
         elif missed == Rating.Hard and isinstance(r1.get("probe"), dict):
             out["probe"] = r1["probe"]
+        out["reading_checked"] = _reading_checked(
+            r1, missed is None, out["other_reading"]
+        )
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
+    out |= _wording_advice(r1, verdict, out["other_reading"], given, card["answer"])
     if missed:
+        if not out["other_reading"] and (missed == Rating.Again or unmarked):
+            out |= _tutor_question(r1, card, given)
         got, of = _credit(units, marks)
         # A lowered pass: his note says why it passed, so it gives way to the units unmarked.
         # Otherwise partial credit: the ideas he did state count, though the card misses.

@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS steps (
     diagram TEXT,                           -- SVG for this card, over its item's
     retry INTEGER NOT NULL DEFAULT 0,
     queued_at_serial INTEGER,               -- retries wait until RETRY_GAP more steps served
+    repair_after INTEGER,                   -- step whose answer starts a repair's practice gap
     served_at TEXT,
     done_at TEXT
 );
@@ -146,6 +147,9 @@ CREATE TABLE IF NOT EXISTS attempts (
     idea_units TEXT,                        -- JSON: grader's present/absent marks
     proposed INTEGER, final INTEGER, reason TEXT,
     other_reading TEXT,                     -- the reading it was right under (grading.grade)
+    clarity TEXT,                           -- optional JSON {rewrite, tip} for this answer
+    tutor_question TEXT,                    -- optional practice after grading, never scored
+    repair TEXT,                            -- JSON diagnosis, practice and decision for this attempt
     grader_model TEXT, prompt_version TEXT, overridden_at TEXT,
     moved_on_at TEXT,                       -- the grade applies once he has moved on
     -- Effects of applying the grade, so an override can undo them.
@@ -267,6 +271,11 @@ CREATE TABLE IF NOT EXISTS book_sessions (  -- a section's break, run as its own
     session_id INTEGER PRIMARY KEY REFERENCES sessions (id),
     section_id INTEGER NOT NULL REFERENCES book_sections (id)
 );
+CREATE TABLE IF NOT EXISTS single_sessions (  -- a session of one review, then done
+    session_id INTEGER PRIMARY KEY REFERENCES sessions (id),
+    card_id INTEGER                         -- the card to serve if it can be: the one asked
+                                            -- for (NULL for any), then the one served
+);
 CREATE TABLE IF NOT EXISTS lookups (        -- a word he looked up while reading a book
     id INTEGER PRIMARY KEY,
     book_id INTEGER NOT NULL REFERENCES books (id),
@@ -294,13 +303,25 @@ INSERT OR IGNORE INTO settings VALUES ('budget_start', date('now'));
 
 
 # Columns added after their table, as (table, column): connect() adds them to older databases.
-ADDED_COLUMNS = [("rewrite_flags", "reason"), ("items", "diagram"), ("steps", "diagram"),
-                 ("attempts", "other_reading"), ("attempts", "probe"), ("attempts", "probe_answer"),
-                 ("attempts", "probe_result")]
+ADDED_COLUMNS = [
+    ("rewrite_flags", "reason"),
+    ("items", "diagram"),
+    ("steps", "diagram"),
+    ("attempts", "other_reading"),
+    ("attempts", "probe"),
+    ("attempts", "probe_answer"),
+    ("attempts", "probe_result"),
+    ("attempts", "clarity"),
+    ("attempts", "tutor_question"),
+    ("attempts", "repair"),
+    ("steps", "repair_after"),
+]
 
 
 def db_path() -> Path:
-    return Path(os.environ.get("LEARN_DB", "~/.local/share/learn/learn.db")).expanduser()
+    return Path(
+        os.environ.get("LEARN_DB", "~/.local/share/learn/learn.db")
+    ).expanduser()
 
 
 def _tx(conn, commit):
@@ -318,14 +339,23 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
     try:  # the open takes no lock; these can time out on one ("database is locked")
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")  # Litestream backs the DB up from its WAL
+        conn.execute(
+            "PRAGMA journal_mode=WAL"
+        )  # Litestream backs the DB up from its WAL
         conn.executescript(SCHEMA)
         for table, column in ADDED_COLUMNS:
-            if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            if column not in {
+                r[1] for r in conn.execute(f"PRAGMA table_info({table})")
+            }:
                 try:  # a database from before the column
-                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
-                except sqlite3.OperationalError:  # fine if another connection added it first
-                    if column not in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                    kind = "INTEGER" if column == "repair_after" else "TEXT"
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+                except (
+                    sqlite3.OperationalError
+                ):  # fine if another connection added it first
+                    if column not in {
+                        r[1] for r in conn.execute(f"PRAGMA table_info({table})")
+                    }:
                         raise  # "database is locked": no connection without the column
     except BaseException:
         conn.close()
@@ -345,12 +375,17 @@ def set_diagram(conn, table: str, row_id: int, svg: str) -> None:
         root = ElementTree.fromstring(svg)
     except ElementTree.ParseError as e:
         raise ValueError(f"not an SVG file: {e}") from None
-    if root.tag != "{http://www.w3.org/2000/svg}svg":  # browsers show nothing for any other
-        raise ValueError(f'not an SVG file: its root is <{root.tag}>, not <svg'
-                         f' xmlns="http://www.w3.org/2000/svg">')
+    if (
+        root.tag != "{http://www.w3.org/2000/svg}svg"
+    ):  # browsers show nothing for any other
+        raise ValueError(
+            f"not an SVG file: its root is <{root.tag}>, not <svg"
+            f' xmlns="http://www.w3.org/2000/svg">'
+        )
     with conn:
-        if not conn.execute(f"UPDATE {table} SET diagram = ? WHERE id = ?",
-                            (svg, row_id)).rowcount:
+        if not conn.execute(
+            f"UPDATE {table} SET diagram = ? WHERE id = ?", (svg, row_id)
+        ).rowcount:
             raise KeyError(f"no {table[:-1]} {row_id}")
 
 
@@ -365,7 +400,10 @@ def set_timezone(conn, name: str) -> None:
 
 
 def _zone(conn):
-    row = conn and conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()
+    row = (
+        conn
+        and conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()
+    )
     return ZoneInfo(row[0]) if row else None  # None: the server's own zone
 
 
@@ -377,9 +415,23 @@ def today(conn) -> date:
     return local_day(now(), conn)
 
 
-def add_card(conn, prompt: str, answer: str, source: str, at: datetime | None = None, *,
-             kind="free", options=None, explanation="", idea_units=(), source_span="",
-             source_url="", grounded=None, item_id=None, commit: bool = True) -> int | None:
+def add_card(
+    conn,
+    prompt: str,
+    answer: str,
+    source: str,
+    at: datetime | None = None,
+    *,
+    kind="free",
+    options=None,
+    explanation="",
+    idea_units=(),
+    source_span="",
+    source_url="",
+    grounded=None,
+    item_id=None,
+    commit: bool = True,
+) -> int | None:
     """Store a card outside the review queue. Returns its id, or None if a card
     with the same source and prompt already exists."""
     at = at or now()
@@ -388,18 +440,32 @@ def add_card(conn, prompt: str, answer: str, source: str, at: datetime | None = 
             "INSERT OR IGNORE INTO cards (prompt, answer, source, kind, options, explanation,"
             " idea_units, source_span, source_url, grounded, item_id, created_at)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (prompt, answer, source, kind, json.dumps(options) if options else None, explanation,
-             json.dumps(list(idea_units)), source_span, source_url,
-             None if grounded is None else int(grounded), item_id, at.isoformat()),
+            (
+                prompt,
+                answer,
+                source,
+                kind,
+                json.dumps(options) if options else None,
+                explanation,
+                json.dumps(list(idea_units)),
+                source_span,
+                source_url,
+                None if grounded is None else int(grounded),
+                item_id,
+                at.isoformat(),
+            ),
         )
     return cur.lastrowid if cur.rowcount == 1 else None
 
 
-def add_approved_card(conn, prompt: str, answer: str, source: str, idea_units=(),
-                      notes: str = "") -> int | None:
+def add_approved_card(
+    conn, prompt: str, answer: str, source: str, idea_units=(), notes: str = ""
+) -> int | None:
     """A finished card the learner approved after seeing it taught (an agent's draft): it
     enters reviews now, with an FSRS-set first interval. None if it already exists."""
-    cid = add_card(conn, prompt, answer, source, idea_units=idea_units, explanation=notes)
+    cid = add_card(
+        conn, prompt, answer, source, idea_units=idea_units, explanation=notes
+    )
     if cid:
         record_review(conn, cid, Rating.Good, "", origin="import")
     return cid
@@ -409,10 +475,18 @@ def get_card(conn, card_id: int) -> sqlite3.Row:
     return conn.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
 
 
-def record_review(conn, card_id: int, rating: Rating, answer: str,
-                  proposed: Rating | None = None, reason: str | None = None,
-                  at: datetime | None = None, origin: str = "review",
-                  attempt_id: int | None = None, commit: bool = True) -> tuple[Card, int]:
+def record_review(
+    conn,
+    card_id: int,
+    rating: Rating,
+    answer: str,
+    proposed: Rating | None = None,
+    reason: str | None = None,
+    at: datetime | None = None,
+    origin: str = "review",
+    attempt_id: int | None = None,
+    commit: bool = True,
+) -> tuple[Card, int]:
     """Apply one FSRS review. A card not yet in the queue starts as a new FSRS card,
     so its first review (a graduation, an import) lets FSRS set the first interval."""
     at = at or now()
@@ -421,14 +495,27 @@ def record_review(conn, card_id: int, rating: Rating, answer: str,
     card = Card.from_json(prev) if prev else Card(due=at)
     card, log = scheduler.review_card(card, rating, at)
     with _tx(conn, commit):
-        conn.execute("UPDATE cards SET fsrs_card = ?, due = ? WHERE id = ?",
-                     (card.to_json(), card.due.isoformat(), card_id))
+        conn.execute(
+            "UPDATE cards SET fsrs_card = ?, due = ? WHERE id = ?",
+            (card.to_json(), card.due.isoformat(), card_id),
+        )
         cur = conn.execute(
             "INSERT INTO review_logs (card_id, card_version, origin, attempt_id, reviewed_at,"
             " answer, proposed_rating, proposed_reason, rating, prev_card, fsrs_log)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (card_id, row["version"], origin, attempt_id, at.isoformat(), answer,
-             proposed and int(proposed), reason, int(rating), prev, log.to_json()),
+            (
+                card_id,
+                row["version"],
+                origin,
+                attempt_id,
+                at.isoformat(),
+                answer,
+                proposed and int(proposed),
+                reason,
+                int(rating),
+                prev,
+                log.to_json(),
+            ),
         )
     return card, cur.lastrowid
 
@@ -437,17 +524,22 @@ def undo_review(conn, log_id: int, commit: bool = True) -> bool:
     """Restore the FSRS state from before a review, if it is still the card's latest
     and no content edit has reset the card since."""
     log = conn.execute("SELECT * FROM review_logs WHERE id = ?", (log_id,)).fetchone()
-    latest = conn.execute("SELECT max(id) FROM review_logs WHERE card_id = ?",
-                          (log["card_id"],)).fetchone()[0]
-    reset = conn.execute("SELECT 1 FROM card_versions WHERE card_id = ? AND reset = 1"
-                         " AND version > ?", (log["card_id"], log["card_version"])).fetchone()
+    latest = conn.execute(
+        "SELECT max(id) FROM review_logs WHERE card_id = ?", (log["card_id"],)
+    ).fetchone()[0]
+    reset = conn.execute(
+        "SELECT 1 FROM card_versions WHERE card_id = ? AND reset = 1 AND version > ?",
+        (log["card_id"], log["card_version"]),
+    ).fetchone()
     if latest != log_id or reset:
         return False
     prev = log["prev_card"]
     due = prev and Card.from_json(prev).due.isoformat()
     with _tx(conn, commit):
-        conn.execute("UPDATE cards SET fsrs_card = ?, due = ? WHERE id = ?",
-                     (prev, due, log["card_id"]))
+        conn.execute(
+            "UPDATE cards SET fsrs_card = ?, due = ? WHERE id = ?",
+            (prev, due, log["card_id"]),
+        )
         conn.execute("DELETE FROM review_logs WHERE id = ?", (log_id,))
     return True
 
@@ -457,12 +549,26 @@ def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-EDITABLE = ("prompt", "answer", "kind", "options", "explanation", "idea_units", "source_span",
-            "source_url")
+EDITABLE = (
+    "prompt",
+    "answer",
+    "kind",
+    "options",
+    "explanation",
+    "idea_units",
+    "source_span",
+    "source_url",
+)
 
 
-def edit_card(conn, card_id: int, at: datetime | None = None, keep_state: bool = False,
-              commit: bool = True, **changes) -> bool:
+def edit_card(
+    conn,
+    card_id: int,
+    at: datetime | None = None,
+    keep_state: bool = False,
+    commit: bool = True,
+    **changes,
+) -> bool:
     """Save a new content version. Returns True if FSRS state was reset.
 
     Changing the question, the reference answer (beyond case and spacing), the card kind
@@ -474,30 +580,56 @@ def edit_card(conn, card_id: int, at: datetime | None = None, keep_state: bool =
     row = get_card(conn, card_id)
     old_options = [_norm(o) for o in json.loads(row["options"] or "[]")]
     reset = not keep_state and (
-        any(f in changes and _norm(changes[f]) != _norm(row[f]) for f in ("prompt", "answer"))
-        or "kind" in changes and changes["kind"] != row["kind"]
-        or "options" in changes and [_norm(o) for o in changes["options"] or []] != old_options)
+        any(
+            f in changes and _norm(changes[f]) != _norm(row[f])
+            for f in ("prompt", "answer")
+        )
+        or "kind" in changes
+        and changes["kind"] != row["kind"]
+        or "options" in changes
+        and [_norm(o) for o in changes["options"] or []] != old_options
+    )
     # Cleared options are NULL, as add_card stores them, not the JSON string "null".
-    values = {f: json.dumps(v) if f in ("options", "idea_units") and v is not None else v
-              for f, v in changes.items() if f in EDITABLE}
+    values = {
+        f: json.dumps(v) if f in ("options", "idea_units") and v is not None else v
+        for f, v in changes.items()
+        if f in EDITABLE
+    }
     version = row["version"] + 1
     sets = ", ".join(f"{f} = ?" for f in values)
     fsrs_card, due = row["fsrs_card"], row["due"]
     if reset and fsrs_card:
         fresh = Card(due=at)
         fsrs_card, due = fresh.to_json(), fresh.due.isoformat()
-    was = {f: json.loads(row[f] or "null") if f == "options" else row[f]
-           for f in ASKED if f in changes}
+    was = {
+        f: json.loads(row[f] or "null") if f == "options" else row[f]
+        for f in ASKED
+        if f in changes
+    }
     with _tx(conn, commit):
-        conn.execute(f"UPDATE cards SET {sets}{', ' if sets else ''}version = ?, fsrs_card = ?,"
-                     " due = ? WHERE id = ?", (*values.values(), version, fsrs_card, due, card_id))
-        conn.execute("INSERT INTO card_versions VALUES (?,?,?,?,?)",
-                     (card_id, version, json.dumps(changes | ({"was": was} if was else {})),
-                      int(reset), at.isoformat()))
+        conn.execute(
+            f"UPDATE cards SET {sets}{', ' if sets else ''}version = ?, fsrs_card = ?,"
+            " due = ? WHERE id = ?",
+            (*values.values(), version, fsrs_card, due, card_id),
+        )
+        conn.execute(
+            "INSERT INTO card_versions VALUES (?,?,?,?,?)",
+            (
+                card_id,
+                version,
+                json.dumps(changes | ({"was": was} if was else {})),
+                int(reset),
+                at.isoformat(),
+            ),
+        )
     return reset
 
 
-ASKED = ("prompt", "answer", "options")  # what makes an answer one to a different question
+ASKED = (
+    "prompt",
+    "answer",
+    "options",
+)  # what makes an answer one to a different question
 
 
 def _same(field, a, b) -> bool:
@@ -513,8 +645,11 @@ def asked_changed(conn, card_id: int, since_version: int) -> bool:
     question still stands. Each asked field is compared as it was then (the first later
     edit's "was") with how it reads now; an edit that recorded no "was" counts."""
     row, then = get_card(conn, card_id), {}
-    for (c,) in conn.execute("SELECT content FROM card_versions WHERE card_id = ? AND"
-                             " version > ? ORDER BY version", (card_id, since_version)):
+    for (c,) in conn.execute(
+        "SELECT content FROM card_versions WHERE card_id = ? AND"
+        " version > ? ORDER BY version",
+        (card_id, since_version),
+    ):
         content = json.loads(c)
         for f in set(content) & set(ASKED):
             if f not in content.get("was", {}):
@@ -524,12 +659,19 @@ def asked_changed(conn, card_id: int, since_version: int) -> bool:
     return any(not _same(f, then[f], now[f]) for f in then)
 
 
-def due_cards(conn, at: datetime | None = None, limit: int | None = None) -> list[sqlite3.Row]:
+def due_cards(
+    conn, at: datetime | None = None, limit: int | None = None
+) -> list[sqlite3.Row]:
     """Cards due now, lowest retrievability first."""
     at = at or now()
-    rows = conn.execute("SELECT * FROM cards WHERE due IS NOT NULL AND due <= ?",
-                        (at.isoformat(),)).fetchall()
-    rows.sort(key=lambda r: scheduler.get_card_retrievability(Card.from_json(r["fsrs_card"]), at))
+    rows = conn.execute(
+        "SELECT * FROM cards WHERE due IS NOT NULL AND due <= ?", (at.isoformat(),)
+    ).fetchall()
+    rows.sort(
+        key=lambda r: scheduler.get_card_retrievability(
+            Card.from_json(r["fsrs_card"]), at
+        )
+    )
     return rows[:limit] if limit is not None else rows
 
 
@@ -537,21 +679,29 @@ def midnight(conn, at: datetime | None = None) -> str:
     """Local midnight of `at`'s day, as a UTC ISO string comparable with stored times."""
     zone = _zone(conn)
     day = local_day(at or now(), conn)
-    start = datetime.combine(day, datetime.min.time(), zone) if zone else \
-        datetime.combine(day, datetime.min.time()).astimezone()
+    start = (
+        datetime.combine(day, datetime.min.time(), zone)
+        if zone
+        else datetime.combine(day, datetime.min.time()).astimezone()
+    )
     return start.astimezone(UTC).isoformat()
 
 
 def import_concepts(conn, srs_db: Path) -> int:
     """Copy concept names and states from the SRS database, read-only. Returns rows copied."""
     src = sqlite3.connect(f"file:{srs_db}?mode=ro", uri=True)
-    rows = src.execute("SELECT name, state FROM concepts WHERE dismissed_at IS NULL").fetchall()
+    rows = src.execute(
+        "SELECT name, state FROM concepts WHERE dismissed_at IS NULL"
+    ).fetchall()
     src.close()
     at = now().isoformat()
     with conn:
-        conn.executemany("INSERT INTO concepts (name, state, imported_at) VALUES (?,?,?)"
-                         " ON CONFLICT (name) DO UPDATE SET state = excluded.state,"
-                         " imported_at = excluded.imported_at", [(n, st, at) for n, st in rows])
+        conn.executemany(
+            "INSERT INTO concepts (name, state, imported_at) VALUES (?,?,?)"
+            " ON CONFLICT (name) DO UPDATE SET state = excluded.state,"
+            " imported_at = excluded.imported_at",
+            [(n, st, at) for n, st in rows],
+        )
     return len(rows)
 
 
@@ -559,8 +709,9 @@ OLD_APP = "old app: "  # the source prefix of cards ported from the old app's da
 SPREAD_DAYS = 21  # the most review days a port spreads its overdue cards over
 
 
-def port_old_cards(conn, srs_db: Path, dry_run: bool = False,
-                   at: datetime | None = None) -> tuple[list[dict], int]:
+def port_old_cards(
+    conn, srs_db: Path, dry_run: bool = False, at: datetime | None = None
+) -> tuple[list[dict], int]:
     """Copy the old app's active cards from its database, read-only. A card with recall
     history there (a reviews row, or a last_review in its FSRS state) keeps its FSRS state
     and gets one `port` review log holding the old app's last review as the evidence of
@@ -579,7 +730,8 @@ def port_old_cards(conn, srs_db: Path, dry_run: bool = False,
     rows = src.execute(
         "SELECT c.*, r.ts, r.rating, r.answer_text, r.latency_ms FROM cards c LEFT JOIN reviews r"
         " ON r.id = (SELECT id FROM reviews WHERE card_id = c.id ORDER BY ts DESC, id DESC"
-        " LIMIT 1) WHERE c.retired_at IS NULL ORDER BY c.due, c.id").fetchall()
+        " LIMIT 1) WHERE c.retired_at IS NULL ORDER BY c.due, c.id"
+    ).fetchall()
     src.close()
     seen = {_norm(r[0]) for r in conn.execute("SELECT prompt FROM cards")}
     cards, skipped = [], 0
@@ -589,24 +741,40 @@ def port_old_cards(conn, srs_db: Path, dry_run: bool = False,
             continue
         seen.add(_norm(r["prompt"]))
         last = r["ts"] or json.loads(r["fsrs_state"])["last_review"]
-        cards.append({"prompt": r["prompt"], "answer": r["reference"],
-                      "source": OLD_APP + r["source"], "explanation": r["clarification"],
-                      "fsrs_card": last and r["fsrs_state"], "due": last and r["due"],
-                      "created_at": r["created_at"], "reviewed_at": last,
-                      "rating": r["rating"], "old_answer": r["answer_text"] or "",
-                      "duration": r["latency_ms"], "original_due": None})
+        cards.append(
+            {
+                "prompt": r["prompt"],
+                "answer": r["reference"],
+                "source": OLD_APP + r["source"],
+                "explanation": r["clarification"],
+                "fsrs_card": last and r["fsrs_state"],
+                "due": last and r["due"],
+                "created_at": r["created_at"],
+                "reviewed_at": last,
+                "rating": r["rating"],
+                "old_answer": r["answer_text"] or "",
+                "duration": r["latency_ms"],
+                "original_due": None,
+            }
+        )
     from learn import streak  # streak imports store
+
     at = at or now()
     late = [c for c in cards if c["due"] and datetime.fromisoformat(c["due"]) <= at]
     today, zone = streak.review_day(at, conn), _zone(conn)
     window = [today + timedelta(days=k) for k in range(min(len(late), SPREAD_DAYS))]
-    load = Counter(streak.review_day(datetime.fromisoformat(c["due"]), conn) for c in cards
-                   if c["due"] and datetime.fromisoformat(c["due"]) > at)  # due anyway that day
+    load = Counter(
+        streak.review_day(datetime.fromisoformat(c["due"]), conn)
+        for c in cards
+        if c["due"] and datetime.fromisoformat(c["due"]) > at
+    )  # due anyway that day
     taken = Counter()
     for _ in late:  # each to the least loaded day, the earliest on a tie
         taken[min(window, key=lambda d: load[d] + taken[d])] += 1
     slots = [d for d in window for _ in range(taken[d])]
-    for d, c in zip(slots, late):  # late is in due order, so the oldest get the earliest days
+    for d, c in zip(
+        slots, late
+    ):  # late is in due order, so the oldest get the earliest days
         day = datetime.combine(d, time(streak.DAY_STARTS))
         day = day.replace(tzinfo=zone) if zone else day.astimezone()
         c["original_due"], c["due"] = c["due"], day.astimezone(UTC).isoformat()
@@ -617,24 +785,46 @@ def port_old_cards(conn, srs_db: Path, dry_run: bool = False,
                 cid = conn.execute(
                     "INSERT INTO cards (prompt, answer, source, explanation, fsrs_card, due,"
                     " created_at) VALUES (:prompt, :answer, :source, :explanation, :fsrs_card,"
-                    " :due, :created_at)", c).lastrowid
-                if c["reviewed_at"]:  # rating 0: the old app kept only the review's time
+                    " :due, :created_at)",
+                    c,
+                ).lastrowid
+                if c[
+                    "reviewed_at"
+                ]:  # rating 0: the old app kept only the review's time
                     conn.execute(
                         "INSERT INTO review_logs (card_id, card_version, origin, reviewed_at,"
                         " answer, rating, fsrs_log) VALUES (?, 1, 'port', ?, ?, ?, ?)",
-                        (cid, c["reviewed_at"], c["old_answer"], c["rating"] or 0,
-                         json.dumps({"card_id": cid, "rating": c["rating"],
-                                     "review_datetime": c["reviewed_at"],
-                                     "review_duration": c["duration"]}
-                                    | ({"original_due": c["original_due"]}
-                                       if c["original_due"] else {}))))
+                        (
+                            cid,
+                            c["reviewed_at"],
+                            c["old_answer"],
+                            c["rating"] or 0,
+                            json.dumps(
+                                {
+                                    "card_id": cid,
+                                    "rating": c["rating"],
+                                    "review_datetime": c["reviewed_at"],
+                                    "review_duration": c["duration"],
+                                }
+                                | (
+                                    {"original_due": c["original_due"]}
+                                    if c["original_due"]
+                                    else {}
+                                )
+                            ),
+                        ),
+                    )
     return cards, skipped
 
 
 def known_concepts(conn, state: str = "known") -> list[str]:
     """The names of his concepts in `state` (known, learnable or unprobed)."""
-    return [r[0] for r in conn.execute("SELECT name FROM concepts WHERE state = ?"
-                                       " ORDER BY name", (state,))]
+    return [
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM concepts WHERE state = ? ORDER BY name", (state,)
+        )
+    ]
 
 
 GLOSSARY_FIELDS = ("term", "aliases", "definition", "example")
@@ -643,10 +833,17 @@ GLOSSARY_FIELDS = ("term", "aliases", "definition", "example")
 def glossary(conn) -> list[dict]:
     """The shared glossary in the lesson page's entry shape, {key, term, aliases,
     definition, example}, keyed "g<id>" so keys never clash with an item's own."""
-    return [{"key": f"g{r['id']}", "id": r["id"], "term": r["term"],
-             "aliases": json.loads(r["aliases"]), "definition": r["definition"],
-             "example": r["example"]}
-            for r in conn.execute("SELECT * FROM glossary ORDER BY term")]
+    return [
+        {
+            "key": f"g{r['id']}",
+            "id": r["id"],
+            "term": r["term"],
+            "aliases": json.loads(r["aliases"]),
+            "definition": r["definition"],
+            "example": r["example"],
+        }
+        for r in conn.execute("SELECT * FROM glossary ORDER BY term")
+    ]
 
 
 def save_term(conn, term_id: int | None = None, **fields) -> int:
@@ -655,14 +852,22 @@ def save_term(conn, term_id: int | None = None, **fields) -> int:
         fields["aliases"] = json.dumps(fields["aliases"])
     with conn:
         if term_id is None:
-            return conn.execute("INSERT INTO glossary (term, aliases, definition, example,"
-                                " updated_at) VALUES (?, ?, ?, ?, ?)",
-                                (fields["term"], fields.get("aliases", "[]"),
-                                 fields["definition"], fields.get("example", ""),
-                                 now().isoformat())).lastrowid
+            return conn.execute(
+                "INSERT INTO glossary (term, aliases, definition, example,"
+                " updated_at) VALUES (?, ?, ?, ?, ?)",
+                (
+                    fields["term"],
+                    fields.get("aliases", "[]"),
+                    fields["definition"],
+                    fields.get("example", ""),
+                    now().isoformat(),
+                ),
+            ).lastrowid
         sets = "".join(f"{k} = ?, " for k in fields)
-        cur = conn.execute(f"UPDATE glossary SET {sets}updated_at = ? WHERE id = ?",
-                           (*fields.values(), now().isoformat(), term_id))
+        cur = conn.execute(
+            f"UPDATE glossary SET {sets}updated_at = ? WHERE id = ?",
+            (*fields.values(), now().isoformat(), term_id),
+        )
         if not cur.rowcount:
             raise KeyError(term_id)
         return term_id
@@ -670,12 +875,69 @@ def save_term(conn, term_id: int | None = None, **fields) -> int:
 
 # Words that say nothing about an answer, left out when comparing an answer's words.
 FILLER = {
-    "about", "after", "also", "been", "before", "being", "because", "both", "cannot", "could",
-    "does", "doing", "done", "each", "even", "every", "from", "have", "having", "here", "into",
-    "just", "like", "made", "make", "many", "more", "most", "much", "must", "need", "only",
-    "other", "over", "same", "should", "some", "such", "than", "that", "their", "them", "then",
-    "there", "these", "they", "this", "those", "through", "under", "until", "upon", "very",
-    "what", "when", "where", "which", "while", "will", "with", "within", "without", "would",
+    "about",
+    "after",
+    "also",
+    "been",
+    "before",
+    "being",
+    "because",
+    "both",
+    "cannot",
+    "could",
+    "does",
+    "doing",
+    "done",
+    "each",
+    "even",
+    "every",
+    "from",
+    "have",
+    "having",
+    "here",
+    "into",
+    "just",
+    "like",
+    "made",
+    "make",
+    "many",
+    "more",
+    "most",
+    "much",
+    "must",
+    "need",
+    "only",
+    "other",
+    "over",
+    "same",
+    "should",
+    "some",
+    "such",
+    "than",
+    "that",
+    "their",
+    "them",
+    "then",
+    "there",
+    "these",
+    "they",
+    "this",
+    "those",
+    "through",
+    "under",
+    "until",
+    "upon",
+    "very",
+    "what",
+    "when",
+    "where",
+    "which",
+    "while",
+    "will",
+    "with",
+    "within",
+    "without",
+    "would",
     "your",
 }
 
@@ -704,17 +966,27 @@ def spoilers(conn, answer: str, terms: list[dict] | None = None) -> list[str]:
     for g in terms:
         told = f"{g['definition']} {g['example']}".lower()
         # A [[key]] link shows its term's name, a [[key|words]] link its words.
-        told = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]",
-                      lambda m: (m[2] or names.get(m[1], m[1])).lower(), told)
+        told = re.sub(
+            r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]",
+            lambda m: (m[2] or names.get(m[1], m[1])).lower(),
+            told,
+        )
         seq = _seq(told)
         shared = len(words & set(seq))
         # Two shared words scattered through the definition, like "function" and "called",
         # are generic; a paraphrase of the answer has them all, three, or two side by side.
         near = any(a != b and {a, b} <= words for a, b in pairwise(seq))
         # The unstripped answer: a term ending in punctuation, like "U.S.", may end it.
-        if (any(_has(answer.lower(), n.lower()) for n in [g["term"], *g["aliases"]] if n.strip())
-                or any(_has(told, s) for s in whole)
-                or shared >= 2 and 2 * shared > len(words)
-                and (shared == len(words) or shared >= 3 or near)):
+        if (
+            any(
+                _has(answer.lower(), n.lower())
+                for n in [g["term"], *g["aliases"]]
+                if n.strip()
+            )
+            or any(_has(told, s) for s in whole)
+            or shared >= 2
+            and 2 * shared > len(words)
+            and (shared == len(words) or shared >= 3 or near)
+        ):
             out.append(g["key"])
     return out

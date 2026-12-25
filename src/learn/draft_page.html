@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'"
+    />
+    <title>Practice a draft | Learn</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5f6f6;
+        --surface: #fff;
+        --ink: #202322;
+        --muted: #525c57;
+        --accent: #14724a;
+        --line: #798681;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b0b0c;
+          --surface: #151517;
+          --ink: #ebebe8;
+          --muted: #a0a09c;
+          --accent: #6cc795;
+          --line: #757579;
+        }
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          18px/1.55 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 660px;
+        margin: clamp(1rem, 10vh, 6rem) auto;
+        padding: 0 1rem;
+        overflow-wrap: anywhere;
+      }
+      article {
+        background: var(--surface);
+        border-radius: 16px;
+        padding: clamp(1rem, 4vw, 1.75rem);
+      }
+      header,
+      dt,
+      label,
+      button,
+      footer {
+        font-size: 1rem;
+      }
+      header,
+      dt,
+      #tip,
+      label,
+      footer {
+        color: var(--muted);
+      }
+      header {
+        margin-bottom: 0.65rem;
+      }
+      h1 {
+        font-size: 1.35rem;
+        line-height: 1.4;
+        margin: 0 0 1rem;
+        font-weight: 600;
+      }
+      p,
+      dd {
+        margin: 0;
+      }
+      #prompt,
+      dd,
+      footer {
+        white-space: pre-wrap;
+      }
+      #prompt {
+        text-wrap: balance;
+      }
+      dt,
+      footer,
+      #ambiguity,
+      #error {
+        margin-top: 1rem;
+      }
+      #feedback,
+      #tip {
+        margin-top: 0.4rem;
+      }
+      #feedback:empty,
+      #notes:empty {
+        display: none;
+      }
+      #notes {
+        margin-top: 0.5rem;
+      }
+      textarea {
+        display: block;
+        width: 100%;
+        box-sizing: border-box;
+        margin-top: 0.35rem;
+        padding: 0.65rem;
+        font: inherit;
+        resize: vertical;
+      }
+      textarea,
+      button {
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        color: inherit;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-top: 1.35rem;
+      }
+      button {
+        font-family: inherit;
+        min-height: 46px;
+        padding: 0 0.8rem;
+        cursor: pointer;
+      }
+      #skip {
+        margin-right: auto;
+        border-color: transparent;
+      }
+      .primary:enabled {
+        background: var(--accent);
+        color: var(--surface);
+        border-color: transparent;
+        font-weight: 600;
+      }
+      button:disabled {
+        cursor: default;
+        color: var(--muted);
+      }
+      :is(textarea, button):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      @media (max-width: 400px) {
+        nav {
+          gap: 0.25rem;
+        }
+        button {
+          padding: 0 0.45rem;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>Learn · Practice draft</header>
+      <article id="draft" hidden>
+        <h1 id="prompt" tabindex="-1"></h1>
+        <form id="attempt" hidden>
+          <label for="given">Your answer</label>
+          <textarea
+            id="given"
+            rows="3"
+            required
+            autocomplete="off"
+            spellcheck="false"
+            autocorrect="off"
+          ></textarea>
+        </form>
+        <section id="result" hidden>
+          <dl>
+            <dt>Your answer</dt>
+            <dd id="response"></dd>
+            <dd id="feedback"></dd>
+            <dd id="other_reading"></dd>
+          </dl>
+          <dl id="clarity" hidden>
+            <dt>A clearer way to say it</dt>
+            <dd id="rewrite"></dd>
+            <dd id="tip"></dd>
+          </dl>
+          <dl>
+            <dt>Card answer</dt>
+            <dd id="answer"></dd>
+            <dd id="notes"></dd>
+          </dl>
+          <footer>Source · <span id="source"></span></footer>
+          <p id="ambiguity" hidden>
+            Edit this question in chat and try the revision before saving.
+          </p>
+        </section>
+        <nav aria-label="Draft actions">
+          <button id="skip">Skip</button>
+          <button id="unsure">I don't know</button>
+          <button class="primary" id="check" form="attempt">Check</button>
+          <button id="edit" hidden>Edit in chat</button>
+          <button class="primary" id="save" hidden>Save</button>
+        </nav>
+      </article>
+      <p id="status" role="status">Opening draft…</p>
+      <p id="error" role="alert"></p>
+      <button id="retry" hidden>Reload draft</button>
+    </main>
+    <script>
+      const byId = (id) => document.getElementById(id);
+      const endpoint = location.pathname.slice(0, -"/page".length);
+      const input = byId("given");
+      let busy = false;
+
+      function show(data) {
+        const question = data.state === "question";
+        const result = data.state === "feedback";
+        byId("draft").hidden = !question && !result;
+        byId("status").textContent =
+          {
+            saved: "Card added to your deck.",
+            skipped: "Draft skipped. Your deck is unchanged.",
+            edit: "Return to chat and describe your changes. You’ll get a new practice link for the revision.",
+          }[data.state] || "";
+        if (byId("draft").hidden) return;
+        byId("prompt").textContent = data.prompt;
+        for (const id of ["attempt", "unsure", "check"])
+          byId(id).hidden = !question;
+        for (const id of ["result", "edit", "save"]) byId(id).hidden = !result;
+        if (question) {
+          input.focus();
+          return;
+        }
+        byId("response").textContent = data.given || "I don't know";
+        byId("clarity").hidden = !data.clarity?.rewrite || !data.clarity.tip;
+        byId("rewrite").textContent = data.clarity?.rewrite;
+        byId("tip").textContent = data.clarity?.tip;
+        for (const id of [
+          "feedback",
+          "other_reading",
+          "answer",
+          "notes",
+          "source",
+        ])
+          byId(id).textContent = data[id];
+        byId("ambiguity").hidden = !data.other_reading;
+        byId("save").disabled = !!data.other_reading;
+        byId("prompt").focus();
+      }
+
+      async function request(action, body) {
+        const response = await fetch(
+          endpoint + action,
+          action
+            ? {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              }
+            : { cache: "no-store" },
+        );
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error);
+        return data;
+      }
+
+      async function update(action = "", body = {}) {
+        if (busy) return;
+        busy = true;
+        byId("draft").inert = true;
+        byId("retry").hidden = true;
+        byId("error").textContent = "";
+        byId("status").textContent =
+          action === "/attempt"
+            ? "Checking your answer…"
+            : action
+              ? "Updating draft…"
+              : "Opening draft…";
+        let data;
+        try {
+          data = await request(action, body);
+        } catch (error) {
+          // A missing reply can mean the action succeeded. Read before offering another try.
+          if (action) {
+            try {
+              data = await request("");
+              if (
+                data.state ===
+                (byId("attempt").hidden ? "feedback" : "question")
+              )
+                byId("error").textContent = error.message;
+            } catch {
+              /* The reload button below retries only the read. */
+            }
+          }
+        }
+        busy = false;
+        byId("draft").inert = false;
+        if (data) show(data);
+        else {
+          byId("draft").hidden = true;
+          byId("status").textContent = "";
+          byId("error").textContent =
+            "Couldn’t open this draft. Try reloading or ask in chat for a fresh link if it expired.";
+          byId("retry").hidden = false;
+        }
+      }
+      byId("attempt").onsubmit = (event) => {
+        event.preventDefault();
+        const given = input.value.trim();
+        if (given) update("/attempt", { given });
+        else {
+          input.value = "";
+          input.reportValidity();
+        }
+      };
+      byId("unsure").onclick = () => update("/attempt", { given: "" });
+      for (const action of ["save", "skip", "edit"])
+        byId(action).onclick = () => update("/" + action);
+      byId("retry").onclick = () => update();
+      update();
+    </script>
+  </body>
+</html>
