@@ -1217,15 +1217,15 @@ private struct FeedbackView: View {
         scroll
           .onChange(of: replyFocused) { _, on in
             guard on else { return }
-            // The keyboard covers the reply's button: bring it up, as QuestionView does.
+            // The keyboard covers the reply's button: bring it up, clear of the fade.
             Task {
               try? await Task.sleep(for: .milliseconds(350))
-              withAnimation(Motion.change(reduce)) { proxy.scrollTo("sendReply", anchor: .bottom) }
+              withAnimation(Motion.change(reduce)) { proxy.scrollTo("skipFollowUp", anchor: .bottom) }
             }
           }
           .onChange(of: replyHeight) {
             guard replyFocused else { return }
-            withAnimation(Motion.change(reduce)) { proxy.scrollTo("sendReply", anchor: .bottom) }
+            withAnimation(Motion.change(reduce)) { proxy.scrollTo("skipFollowUp", anchor: .bottom) }
           }
       }
       if snap?.followUp == nil {
@@ -1343,7 +1343,6 @@ private struct FeedbackView: View {
           || model.mic != .idle
       )
       .accessibilityIdentifier("sendReply")
-      .id("sendReply")
     Button {
       Task { await model.skipFollowUp() }
     } label: {
@@ -1351,6 +1350,7 @@ private struct FeedbackView: View {
     }
     .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.text2)
     .accessibilityIdentifier("skipFollowUp")
+    .id("skipFollowUp")
   }
 
   /// The follow-up and his reply, being checked or beside the result.
