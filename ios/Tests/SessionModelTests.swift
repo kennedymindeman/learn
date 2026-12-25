@@ -65,8 +65,10 @@ final class FakeAPI: SessionAPI {
     return !unknownSessions.contains(id)
   }
   var beforeNextReply: (() async -> Void)?
-  func next(_ session: Int) async throws -> Step {
+  var leaving: [Int?] = []
+  func next(_ session: Int, leaving: Int?) async throws -> Step {
     calls.append("next")
+    self.leaving.append(leaving)
     await beforeNextReply?()
     return try nexts.removeFirst().get()
   }
@@ -85,6 +87,13 @@ final class FakeAPI: SessionAPI {
     guard let fb = feedbacks[attempt] else { throw APIError.status(404, "not found") }
     await beforeFeedbackReply?()
     return fb
+  }
+  var replies: [Result<Feedback, Error>] = []
+  var beforeReplyReply: (() async -> Void)?
+  func answerFollowUp(_ attempt: Int, _ answer: String) async throws -> Feedback {
+    calls.append("reply \(attempt) \(answer)")
+    await beforeReplyReply?()
+    return try replies.removeFirst().get()
   }
   func grade(_ attempt: Int, _ grade: String, client: [String: Any]) async throws -> Feedback {
     calls.append("grade \(attempt)")

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Mockup A, "warm and friendly": warm near-blacks, soft 20–22 pt corners, sage green for
-/// progress and correct, coral only for wrong, amber only on the streak flame.
+/// progress and correct, coral only for wrong, amber on the streak flame, guesses and Almost.
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
         self.init(.sRGB, red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255,
@@ -27,6 +27,7 @@ extension Color {
     static let coralLine = Color(hex: 0xee8f80, opacity: 0.30)
     static let amber = Color(hex: 0xe9bb72)
     static let amberBg = Color(hex: 0xe9bb72, opacity: 0.12)
+    static let amberLine = Color(hex: 0xe9bb72, opacity: 0.30)
     static let onSage = Color(hex: 0x10200f)
 }
 
@@ -154,16 +155,18 @@ private struct Pressed: ViewModifier {
     }
 }
 
-/// The 50 pt full-width button: sage when it can act, dim when it can't.
+/// The 50 pt full-width button: sage when it can act, dim when it can't. `quiet`: plain, beside
+/// another that is the main thing to do.
 struct PrimaryButtonStyle: ButtonStyle {
+    var quiet = false
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 17, weight: .semibold))
             .frame(maxWidth: .infinity, minHeight: 50)
-            .foregroundStyle(enabled ? Color.onSage : .text3)
-            .background(enabled ? Color.sage : .s2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .foregroundStyle(!enabled ? Color.text3 : quiet ? .text1 : .onSage)
+            .background(enabled && !quiet ? Color.sage : .s2, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .modifier(Pressed(pressed: configuration.isPressed))
             .animation(Motion.change(Motion.reduced), value: enabled)
     }

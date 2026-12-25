@@ -18,6 +18,9 @@ POST /test/budget sets the review budget; POST /test/lesson-ahead adds or remove
 POST /test/review-cards adds two due review cards whose Why is long.
 POST /test/long-card adds a due review card whose question is 60 words long.
 POST /test/two-part-card adds a due review card that asks two things.
+POST /test/follow-up-card adds a due review card. An answer that says "own name" leaves out one
+of its two ideas and gets a follow-up question; a reply that says "billing.now" is right. Checking
+the reply waits PROBE_DELAY seconds (default 4).
 POST /test/ping sends the simulator SIM_UDID a one-card notification for the newest of those cards.
 POST /test/upcoming-down makes GET /reviews/upcoming fail, or work again.
 POST /test/quit stops the server.
@@ -293,6 +296,21 @@ def fake_ask(prompt, search=False):
         if "honestly" in given.lower():
             raise RuntimeError("synthetic grader outage")
         ref = re.search(r"^Reference answer: (.*)$", prompt, re.M)[1]
+        if ref == FOLLOW_UP_CARD["answer"] and "own name" in given:
+            has, lacks = FOLLOW_UP_CARD["idea_units"]
+            return {
+                "idea_units": [
+                    {"unit": has, "present": True},
+                    {"unit": lacks, "present": False},
+                ],
+                "verdict": "close",
+                "note": "Missing: the test should patch billing.now.",
+                "probe": {
+                    "unit": lacks,
+                    "question": "So which name should the test patch?",
+                    "expects": "billing.now",
+                },
+            }, "fake"
         units = re.findall(
             r"^- (.*)$",
             prompt.split("Required idea units:")[1].split("Answer given:")[0],
@@ -306,6 +324,10 @@ def fake_ask(prompt, search=False):
             if ok
             else "Misses that the module holds its own name.",
         }, "fake"
+    if prompt.startswith("A learner was asked a follow-up question"):
+        time.sleep(float(os.environ.get("PROBE_DELAY", "4")))
+        reply = re.search(r"^His reply: (.*)$", prompt, re.M)[1]
+        return {"knows": "billing.now" in reply, "reason": "checked"}, "fake"
     if prompt.startswith("This answer already passed"):
         return {"grade": "good", "reason": "fine"}, "fake"
     if prompt.startswith("Check one review card"):  # the model atomicity check
@@ -404,6 +426,18 @@ def fake_whisper(samples, prompt):
                 "end": len(samples) / speech.RATE,
             }
         ]
+    if "Follow-up card" in prompt:  # the reply to its follow-up, outside the count too
+        time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
+        return [
+            {
+                "text": " billing.now",
+                "no_speech_prob": 0.01,
+                "compression_ratio": 1.3,
+                "avg_logprob": -0.2,
+                "start": 0.0,
+                "end": len(samples) / speech.RATE,
+            }
+        ]
     transcriptions.append(prompt)
     time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
     if len(transcriptions) == 1:
@@ -424,6 +458,28 @@ def fake_whisper(samples, prompt):
 
 llm.ask = fake_ask
 speech.whisper = fake_whisper
+FOLLOW_UP_CARD = {
+    "answer": "billing has its own name for the function, so the test should patch billing.now.",
+    "idea_units": [
+        "billing has its own name for the function",
+        "the test should patch billing.now",
+    ],
+}
+server_view = session._view
+
+
+def view_with_result(conn, att):
+    """Feedback with the grading ticket's `result` (#148), until the server sends its own."""
+    out = server_view(conn, att)
+    missed = any(not u.get("present") for u in out["idea_units"] or [])
+    result = {None: None, "again": "incorrect"}.get(
+        out["final"],
+        "almost" if out["final"] == "hard" and missed else "correct",
+    )
+    return {"result": result} | out
+
+
+session._view = view_with_result
 lessons.fetch_text = lambda url: PAGE if url == DOCS else ""
 
 
@@ -640,6 +696,28 @@ def two_part_card(conn, body):
     return 200, {"batch": n}
 
 
+def follow_up_card(conn, body):
+    with adding:
+        n = (
+            conn.execute(
+                "SELECT COUNT(*) FROM cards WHERE prompt LIKE 'Follow-up card %'"
+            ).fetchone()[0]
+            + 1
+        )
+        cid = store.add_card(
+            conn,
+            f"Follow-up card {n}: billing ran `from clock import now`. Why does patching"
+            " clock.now miss it, and what should the test do?",
+            source="lesson:seed",
+            explanation="Patch the name the code under test looks up.",
+            **FOLLOW_UP_CARD,
+        )
+        store.record_review(
+            conn, cid, Rating.Good, "", at=noon(conn, 12), origin="lesson"
+        )
+    return 200, {"batch": n}
+
+
 def reasons(conn, body):
     """What the reason picker left on the server: each tap's reason, the cards flagged unclear
     and the cards added from a reply."""
@@ -676,6 +754,15 @@ api.ROUTES.insert(
 )
 api.ROUTES.insert(
     0, ("POST", re.compile(r"^/test/long-card$"), long_card, "application/json")
+)
+api.ROUTES.insert(
+    0,
+    (
+        "POST",
+        re.compile(r"^/test/follow-up-card$"),
+        follow_up_card,
+        "application/json",
+    ),
 )
 api.ROUTES.insert(
     0, ("POST", re.compile(r"^/test/two-part-card$"), two_part_card, "application/json")

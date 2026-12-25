@@ -18,9 +18,24 @@ extension Feedback {
     return !note.hasPrefix("Right under another reading:") && marks.contains { !$0.present }
   }
 
+  /// The server's result. One that doesn't send it, or sends one this app doesn't know, leaves
+  /// it to the grade.
   var verdict: String? {
     guard let final else { return nil }
+    switch result {
+    case "correct": return "Correct"
+    case "almost": return "Almost"
+    case "incorrect": return "Incorrect"
+    default: break
+    }
     return final == "again" || isIncomplete ? "Incorrect" : "Correct"
+  }
+
+  /// The tap felt as the verdict on screen changes. Almost isn't an error.
+  static func haptic(from old: String?, to new: String?) -> SensoryFeedback? {
+    guard let new else { return nil }
+    if old != nil { return .selection }
+    return new == "Incorrect" ? .error : new == "Almost" ? .warning : .success
   }
 }
 
@@ -53,6 +68,13 @@ struct Snapshot: Codable, Equatable {
   var answer: String?
   var submitted: Submitted?
   var feedback: Feedback?
+  /// His reply to the follow-up question, as typed.
+  var reply: String?
+  /// He skipped the follow-up, so its answer's grade shows as it stands. The server closes it
+  /// once he moves on.
+  var skipped: Bool?
+  /// The last step served, which stays the one he is leaving on the done screen.
+  var lastStep: Int?
   /// After "I don't get this": the card on screen told other ways, and his own questions
   /// about it with their answers.
   var retellings: [Retelling]?
@@ -83,6 +105,27 @@ struct Snapshot: Codable, Equatable {
     "This card was still open, so it comes before the one you tapped."
   static let tapNotDue =
     "The card you tapped can't be reviewed right now. Here's the next one due."
+
+  enum Asking { case open, checking }
+  /// The follow-up question that stands before the result, if any: waiting for his reply, or
+  /// for the server to check it.
+  var followUp: Asking? {
+    switch feedback?.probe?.status {
+    case "open": return skipped == true ? nil : .open
+    case "checking": return .checking
+    default: return nil
+    }
+  }
+
+  /// The verdict to show, once no follow-up stands before it.
+  var verdict: String? { followUp == nil ? feedback?.verdict : nil }
+
+  /// A free answer's reference waits for its grade and any follow-up, which may ask about an
+  /// idea it states.
+  var hidesReference: Bool {
+    guard submitted != nil, step?.type == "free", step?.isGuess != true else { return false }
+    return followUp != nil || (feedback?.final == nil && feedback?.needsGrade != true)
+  }
 
   /// A tapped ping came back to the card already open.
   mutating func stillOpen(_ card: Int?) {
@@ -222,6 +265,13 @@ final class SessionModel: ObservableObject {
   private var polling: Int?
   private var reading = Set<Int>()
   private var saving: Int?
+  /// The attempt whose follow-up reply is on its way, until the app knows whether it landed.
+  @Published private(set) var replying: Int?
+  /// The reply's request is out: moving on waits for it, or the server would refuse the reply.
+  private var posting = false
+  private var afterPost: (() async -> Void)?
+  /// Counts reply requests begun and ended: a read that overlaps one may be out of date.
+  private var replies = 0
   private var afterRead: [Int: () async -> Void] = [:]
   @Published private(set) var feedbackUnavailable = false
 
@@ -401,7 +451,7 @@ final class SessionModel: ObservableObject {
     guard let waiting = snap?.gradesPending, !waiting.isEmpty else { return }
     var settled: [Int] = []
     for aid in waiting {
-      if let fb = await refresh(aid), fb.gradeStatus != "pending" {
+      if let fb = await refresh(aid), !fb.settling {
         settled.append(aid)
       }
     }
@@ -415,6 +465,11 @@ final class SessionModel: ObservableObject {
   func next() async {
     guard !busy else { return }  // a second tap while one is in flight
     guard explaining != "ask" || snap?.submitted == nil else { return }
+    if posting {
+      busy = true
+      afterPost = { await self.next() }
+      return
+    }
     if let fb = snap?.feedback, fb.needsGrade,
       deferUntilRead(fb.attemptId, { await self.next() })
     {
@@ -437,7 +492,7 @@ final class SessionModel: ObservableObject {
       update { $0.feedback = saved }
     }
     do {
-      let step = try await client.next(sid)
+      let step = try await client.next(sid, leaving: step?.stepId ?? snap?.lastStep)
       polling = nil
       feedbackUnavailable = false
       // The recording belongs to the last card.
@@ -446,12 +501,13 @@ final class SessionModel: ObservableObject {
       micNote = nil
       // A guess has no grade to wait for.
       let left =
-        snap?.feedback?.final == nil && snap?.step?.isGuess != true
+        (snap?.feedback?.final == nil || snap?.followUp != nil) && snap?.step?.isGuess != true
         ? snap?.submitted?.attemptId : nil
       update {
         if let left { $0.gradesPending.append(left) }
         if $0.step != nil { $0.lastRejectedCard = nil }
         $0.step = step
+        $0.lastStep = step.stepId ?? $0.lastStep
         if $0.single == true, step.done != true { $0.served = true }
         let other = $0.tapped != nil && step.done != true && step.cardId != $0.tapped
         $0.tapNotice = other ? Snapshot.tapNotDue : nil
@@ -460,6 +516,8 @@ final class SessionModel: ObservableObject {
         $0.answer = nil
         $0.submitted = nil
         $0.feedback = nil
+        $0.reply = nil
+        $0.skipped = nil
         $0.retellings = nil
         $0.asked = nil
         $0.reworded = nil
@@ -603,7 +661,7 @@ final class SessionModel: ObservableObject {
           $0.feedback = fb
           if let card = $0.step?.cardId { $0.clearDraft(for: card) }
         }
-        if fb.gradeStatus == "pending" { self.poll(aid) }
+        if fb.settling { self.poll(aid) }
       } catch APIError.status(409, _) {
         self.update { $0.rejectAnswer(answer) }
         try await self.advance()
@@ -613,10 +671,68 @@ final class SessionModel: ObservableObject {
     }
   }
 
+  // MARK: - The follow-up question
+
+  func setReply(_ text: String) {
+    micNote = nil
+    update { $0.reply = text }
+  }
+
+  /// Send his reply. Whether it was taken, refused (answered or closed elsewhere) or the
+  /// response was lost, the attempt on the server says where the follow-up stands.
+  func sendReply() async {
+    guard !busy, mic == .idle, snap?.followUp == .open, let aid = snap?.submitted?.attemptId,
+      replying != aid
+    else { return }
+    let text = (snap?.reply ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    error = nil
+    replying = aid
+    posting = true
+    replies += 1
+    var fb = try? await client.answerFollowUp(aid, text)
+    replies += 1
+    posting = false
+    if let action = afterPost {  // he moved on meanwhile
+      afterPost = nil
+      replying = nil
+      busy = false
+      if snap != nil { await action() }
+      return
+    }
+    if fb == nil { fb = try? await client.feedback(aid) }
+    if replying == aid { replying = nil }
+    guard snap?.submitted?.attemptId == aid else { return }
+    if fb == nil || fb?.probe?.status == "open" {
+      error = "Couldn't send your reply. Try again."
+    }
+    if let fb { show(fb, for: aid) }
+  }
+
+  /// Show the grade as it stands.
+  func skipFollowUp() async {
+    guard snap?.followUp == .open, let aid = snap?.submitted?.attemptId, replying != aid else {
+      return
+    }
+    if mic == .starting || mic == .recording { _ = recorder.stop() }
+    mic = .idle
+    micNote = nil
+    error = nil
+    feedbackUnavailable = false
+    update(animated: true) { $0.skipped = true }
+    await refresh(aid)  // unless a reply did reach the server
+  }
+
+  /// The attempt on screen as the server has it, followed until it settles.
+  private func show(_ fb: Feedback, for aid: Int) {
+    if fb.probe?.status == "checking" { poll(aid) }
+    update(animated: true) { $0.feedback = fb }
+  }
+
   /// Count a long poll toward the interval. Back off fully after a bad reply.
   static func pollDelay(_ reply: Feedback?, for aid: Int, elapsed: Duration) -> Duration {
-    guard let reply, reply.attemptId == aid, reply.gradeStatus == "pending",
-      reply.final == nil, !reply.needsGrade, !reply.applied
+    guard let reply, reply.attemptId == aid, reply.settling, !reply.needsGrade,
+      reply.probe?.status == "checking" || (reply.final == nil && !reply.applied)
     else { return .seconds(1) }
     return max(.zero, .seconds(1) - elapsed)
   }
@@ -632,7 +748,7 @@ final class SessionModel: ObservableObject {
         let started = ContinuousClock.now
         let feedback = await refresh(aid)
         guard polling == aid else { return }
-        if let feedback, feedback.gradeStatus != "pending" { break }
+        if let feedback, !feedback.settling { break }
         failures = feedback == nil ? failures + 1 : 0
         if failures >= 3 {
           feedbackUnavailable = true
@@ -661,11 +777,11 @@ final class SessionModel: ObservableObject {
   @discardableResult
   func refresh(_ aid: Int) async -> Feedback? {
     guard saving != aid, reading.insert(aid).inserted else { return nil }
-    let fb = try? await client.feedback(aid)
+    let before = replies
+    var fb = try? await client.feedback(aid)
+    if before != replies { fb = nil }
     reading.remove(aid)
-    if let fb, snap?.submitted?.attemptId == aid {
-      update(animated: true) { $0.feedback = fb }
-    }
+    if let fb, snap?.submitted?.attemptId == aid { show(fb, for: aid) }
     let landed = fb?.final != nil && snap?.submitted?.attemptId == aid
     if let action = afterRead.removeValue(forKey: aid) {
       busy = false
@@ -718,7 +834,9 @@ final class SessionModel: ObservableObject {
 
   /// Tap to start recording, tap again to stop and send it to Whisper.
   func toggleMic() async {
-    guard !busy, snap?.submitted == nil else { return }
+    guard !busy, snap?.submitted == nil || (snap?.followUp == .open && replying == nil) else {
+      return
+    }
     micNote = nil
     switch mic {
     case .idle:
@@ -758,26 +876,30 @@ final class SessionModel: ObservableObject {
   }
 
   /// What Whisper heard goes after the text already in the box, where it stays editable.
-  /// On a failure the box keeps what it had.
+  /// On a failure the box keeps what it had. Once the answer is in, the box is the follow-up's.
   func transcribe(_ wav: Data?) async {
     guard let stepId = step?.stepId, let wav else {
       mic = .idle
       return
     }
+    let reply = snap?.submitted != nil
     mic = .transcribing
     error = nil
     do {
       let text = try await client.transcribe(stepId, wav: wav)
       guard step?.stepId == stepId else { return }  // moved on meanwhile
       mic = .idle
+      guard !reply || snap?.followUp == .open else { return }  // skipped meanwhile
       guard !text.isEmpty else {
         micNote = "Didn't catch anything. Try again."
         return
       }
-      let draft = snap?.draft ?? ""
-      setDraft(
+      let draft = (reply ? snap?.reply : snap?.draft) ?? ""
+      let all =
         draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n")
-          ? draft + text : draft + " " + text)
+        ? draft + text : draft + " " + text
+      if reply { return setReply(all) }
+      setDraft(all)
       update {
         guard let card = $0.step?.cardId else { return }
         $0.spoken = ($0.spoken ?? [:]).merging([card: text]) { "\($0) \($1)" }
@@ -785,6 +907,7 @@ final class SessionModel: ObservableObject {
     } catch {
       guard step?.stepId == stepId else { return }
       mic = .idle
+      guard !reply || snap?.followUp == .open else { return }
       Logger(subsystem: "dev.kennedymindeman.learn", category: "mic")
         .error("transcription failed: \(error.localizedDescription, privacy: .public)")
       self.error = "Couldn't write that out. Try again, or type it."
@@ -944,6 +1067,10 @@ final class SessionModel: ObservableObject {
 
   func scene(_ phase: ScenePhase) {
     events.append(["at": monotonic(), "phase": phase == .active ? "foreground" : "background"])
+    // It may have been answered on another device meanwhile.
+    if phase == .active, snap?.followUp == .open, let aid = snap?.submitted?.attemptId {
+      Task { await refresh(aid) }
+    }
   }
 
   private func markRendered() {
