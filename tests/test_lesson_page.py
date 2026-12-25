@@ -1061,7 +1061,7 @@ def test_review_note_keeps_one_short_correction(
 ):
     def grade(prompt):
         reply, model = fake(prompt)
-        reply.update(note=note, verdict="close", probe=None)
+        reply.update(note=note, verdict="close", answers_some=True, probe=None)
         reply["idea_units"][0]["present"] = True
         return reply, model
 
@@ -1086,6 +1086,7 @@ MARKS = {
     "wire": [True, False],
     "metal": [False, True],
     "rubber": [False, False],
+    "shiny": [False, False],
 }
 
 
@@ -1099,6 +1100,20 @@ MARKS = {
             "close",
             "Say that it carries current.",
             "Almost Say that it carries current.",
+            ["carries current"],
+        ),
+        (
+            "wire",
+            "close",
+            "It carries charge, not water.",
+            "Almost It carries charge, not water.",
+            None,
+        ),
+        (
+            "shiny",
+            "close",
+            "Say that it carries current.",
+            "Incorrect Say that it carries current.",
             ["carries current"],
         ),
         (
@@ -1126,6 +1141,7 @@ def test_each_result_and_a_detail_as_an_addition(
         for u, p in zip(units, MARKS[given])
     ]
     reply = {"idea_units": marks, "verdict": verdict, "note": note}
+    reply["answers_some"] = given in ("wires", "wire", "metal")
     monkeypatch.setattr(llm, "ask", lambda prompt: (dict(reply), "fake"))
 
     def drive(page):
@@ -1139,7 +1155,7 @@ def test_each_result_and_a_detail_as_an_addition(
             also = page.locator(
                 "#notesBody", has_text="Also worth knowing: e.g. copper"
             )
-            assert also.count() == (given == "rubber")
+            assert also.count() == (given in ("rubber", "shiny"))
             page.keyboard.press("Escape")
         end_review(page)
         page.wait_for_selector("text=Session ended.")

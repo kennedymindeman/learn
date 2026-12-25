@@ -1478,7 +1478,7 @@ def _grade_job(path, aid):
             # stands if it goes unanswered (answer_probe).
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
-                " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
+                " final = coalesce(final, ?), reason = ?, other_reading = ?, result = ?, grader_model = ?,"
                 " prompt_version = ?, clarity = ?, tutor_question = ?,"
                 " probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
@@ -1489,6 +1489,7 @@ def _grade_job(path, aid):
                     proposed,
                     note,
                     g.get("other_reading"),
+                    g.get("result"),
                     g["model"],
                     g["prompt_version"],
                     json.dumps(g["clarity"]) if g.get("clarity") else None,
@@ -1627,6 +1628,8 @@ def _record_probe(conn, aid, result, grade=None):
                 "idea_units": json.dumps(marks),
                 "proposed": int(proposed),
                 "reason": reason,
+                # A right follow-up gives some of what the question asks for.
+                "result": "almost" if proposed == Rating.Hard else None,
             }
             if att["overridden_at"] is None:
                 updates["final"] = int(proposed)
@@ -1996,14 +1999,23 @@ def _feedback_marks(conn, card, att):
     return marks, incomplete, details
 
 
-def _result(att, incomplete):
+def _result(conn, card, att):
     """The one result every client shows. Hard alone can be a hesitant pass, a right pick or
-    a near miss; only a missing required idea makes it Almost."""
+    a near miss, so the grader's result for a close answer decides. Grades recorded without
+    one are Almost when they state some of the required ideas, but not all."""
     if att["final"] is None:
         return None
     if att["final"] == Rating.Again:
         return "incorrect"
-    return "almost" if att["final"] == Rating.Hard and incomplete else "correct"
+    if att["final"] != Rating.Hard:
+        return "correct"
+    if att["result"]:
+        return att["result"]
+    marks, required, incomplete, _ = _attempt_ideas(conn, card, att)
+    if not incomplete:
+        return "correct"
+    stated = len(grading._unmarked(required, marks)) < len(required)
+    return "almost" if stated else "incorrect"
 
 
 def _attempt_ideas(conn, card, att):
@@ -2076,7 +2088,7 @@ def _view(conn, att) -> dict:
         "proposed": name(att["proposed"]),
         "final": name(att["final"]),
         # correct, almost or incorrect; null until there is a grade.
-        "result": _result(att, incomplete),
+        "result": _result(conn, card, att),
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
         "note": att["reason"],

@@ -124,7 +124,7 @@ def _practice(data, card, body):
     result = grading.grade(question, given.strip())
     if not result["reading_checked"]:
         result["proposed"] = None
-    feedback, other, clarity = drafts.practice_feedback(result)
+    feedback, other, clarity = drafts.practice_feedback(result, part["idea_units"])
     part.update(
         given=given,
         feedback=feedback,

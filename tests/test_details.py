@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from fsrs import Rating
 
-from learn import grading, llm, session, store
+from learn import drafts, grading, llm, session, store
 
 CMD, WHY = "run the command", "it needs admin rights"
 
@@ -52,12 +52,12 @@ def rating(conn, cid):
     ).fetchone()[0]
 
 
-@pytest.mark.parametrize("verdict", ["pass", "close"])
-def test_a_missing_detail_passes_and_is_shown(conn, monkeypatch, verdict):
+@pytest.mark.parametrize("verdict, note", [("pass", "n"), ("close", " ")])
+def test_a_missing_detail_passes_and_is_shown(conn, monkeypatch, verdict, note):
     cid = due(conn)
     probe = {"unit": WHY, "question": "What rights?", "expects": "admin"}
     marks = [mark(CMD, True, asked=True), mark(WHY, False, asked=False)]
-    grader(monkeypatch, marks, verdict, probe=probe)
+    grader(monkeypatch, marks, verdict, probe=probe, note=note)
     sid, aid = review(conn)
     fb = session.feedback(conn, aid)
     assert (fb["result"], fb["final"], fb["incomplete"]) == ("correct", "good", False)
@@ -68,6 +68,92 @@ def test_a_missing_detail_passes_and_is_shown(conn, monkeypatch, verdict):
         CMD
     ]  # older clients: nothing missing
     assert session.next_step(conn, sid) is None and rating(conn, cid) == Rating.Good
+
+
+@pytest.mark.parametrize(
+    "doubt, expected",
+    [
+        (None, "good"),
+        ("", "good"),
+        (["prob"], "good"),
+        ("sudo", "good"),  # what it left out isn't in the answer
+        ("Prob", "hard"),
+    ],
+)
+def test_only_the_answers_own_doubt_makes_a_pass_hard(
+    conn, monkeypatch, doubt, expected
+):
+    cid = due(conn)
+    marks = [mark(CMD, True, asked=True), mark(WHY, False, asked=False)]
+    grader(monkeypatch, marks, grade="hard", reason="It lacks sudo.", doubt=doubt)
+    sid, aid = review(conn, "prob xcodebuild")
+    fb = session.feedback(conn, aid)
+    assert (fb["result"], fb["final"], fb["details"]) == ("correct", expected, [WHY])
+    assert session.next_step(conn, sid) is None
+    assert rating(conn, cid) == grading.PASS_GRADES[expected]
+
+
+@pytest.mark.parametrize("detail_present", [True, False])
+def test_a_close_answer_with_a_correction_keeps_it(conn, monkeypatch, detail_present):
+    cid = due(conn, ("X floats while Y sinks", "e.g. cork"))
+    marks = [
+        mark("X floats while Y sinks", True, asked=True),
+        mark("e.g. cork", detail_present, asked=False),
+    ]
+    note = "You left out that Y sinks."
+    grader(monkeypatch, marks, "close", note=note, answers_some=True)
+    sid, aid = review(conn)
+    fb = session.feedback(conn, aid)
+    assert (fb["result"], fb["final"]) == ("almost", "hard")
+    assert fb["note"].endswith(note)
+    assert session.next_step(conn, sid) is None and rating(conn, cid) == Rating.Hard
+
+
+@pytest.mark.parametrize(
+    "answers_some, stated, result",
+    [
+        (True, False, "almost"),  # a near miss on a card with one asked idea
+        (False, False, "incorrect"),  # true, but it doesn't answer the question
+        (False, True, "incorrect"),  # the idea only repeats the question
+        (None, False, "incorrect"),
+        ("true", False, "incorrect"),
+        (1, False, "incorrect"),
+        (None, True, "almost"),  # without a value, a stated idea still counts
+        ("false", True, "almost"),
+    ],
+)
+def test_a_close_answer_is_almost_only_if_it_gives_some_of_the_answer(
+    conn, monkeypatch, answers_some, stated, result
+):
+    cid = due(conn, ("X floats", "Y sinks"), "How do X and Y differ?")
+    marks = [mark("X floats", stated, asked=True), mark("Y sinks", False, asked=True)]
+    grader(monkeypatch, marks, "close", answers_some=answers_some)
+    sid, aid = review(conn)
+    fb = session.feedback(conn, aid)
+    assert (fb["result"], fb["final"], fb["incomplete"]) == (result, "hard", True)
+    assert session.next_step(conn, sid) is None and rating(conn, cid) == Rating.Hard
+
+
+def test_a_right_follow_up_makes_a_partial_answer_almost(conn, monkeypatch):
+    due(conn, ("X floats", "Y sinks"), "How do X and Y differ?")
+    marks = [mark("X floats", False, asked=True), mark("Y sinks", False, asked=True)]
+    probe = {"unit": "Y sinks", "question": "And Y?", "expects": "sinks"}
+    grader(monkeypatch, marks, "close", probe=probe, answers_some=False)
+    _, aid = review(conn)
+    assert session.feedback(conn, aid)["result"] == "incorrect"
+    session.answer_probe(conn, aid, "right")
+    session.drain()
+    fb = session.feedback(conn, aid)
+    assert (fb["result"], fb["final"]) == ("almost", "hard")
+
+
+def test_a_practice_pass_mentions_a_left_out_detail(conn, monkeypatch):
+    marks = [mark(CMD, True, asked=True), mark(WHY, False, asked=False)]
+    grader(monkeypatch, marks, note="", grade="good")
+    data = {"prompt": "Q", "answer": "A", "idea_units": [CMD, WHY]}
+    assert drafts._feedback(data, "an answer")[0] == (
+        f"Correct. Also worth knowing: {WHY}"
+    )
 
 
 def test_a_missing_part_the_question_asks_for_is_almost_and_hard(conn, monkeypatch):
@@ -204,6 +290,18 @@ def test_a_grade_recorded_before_details_keeps_its_meaning(conn, monkeypatch):
     assert fb["idea_units"] == marks and rating(conn, cid) == Rating.Hard
 
 
+@pytest.mark.parametrize("stated, result", [(True, "almost"), (False, "incorrect")])
+def test_a_grade_recorded_without_a_result_reads_its_marks(
+    conn, monkeypatch, stated, result
+):
+    due(conn)
+    grader(monkeypatch, [mark(CMD, stated), mark(WHY, False)], "close")
+    _, aid = review(conn)
+    with conn:
+        conn.execute("UPDATE attempts SET result = NULL WHERE id = ?", (aid,))
+    assert session.feedback(conn, aid)["result"] == result
+
+
 def test_only_the_current_prompt_version_is_reused(conn, monkeypatch):
     """A repeat of a pass that left out a detail is reused; one under v10 is graded again."""
     due(conn)
@@ -241,3 +339,6 @@ def test_the_grader_is_asked_what_the_question_asks_for(conn, monkeypatch):
     grading.grade(c, "an answer")
     assert '"asked": true, "present": true' in prompts[0]
     assert '"How do X and Y differ?"\n  asks for both sides' in prompts[0]
+    assert "one complete reason is enough unless the\n  wording asks" in prompts[0]
+    assert "Nothing the answer leaves out makes it Hard" in prompts[0]
+    assert '"answers_some": true or false' in prompts[0]

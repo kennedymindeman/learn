@@ -31,7 +31,8 @@ def test_the_shared_module_answer_gets_credit_for_what_was_asked(conn, monkeypat
         units = re.findall(r"^- (.*)$", p.split("Required idea units:")[1], re.M)
         return {"idea_units": [{"unit": u, "present": u == SQRT_UNITS[0]} for u in units],
                 "verdict": "pass" if units == SQRT_UNITS[:1] else "close",
-                "grade": "hard", "reason": "plain but right",
+                "grade": "hard", "doubt": "The code and math",
+                "reason": "plain but right",
                 "note": "Names the shared module."}, "m"
     monkeypatch.setattr(llm, "ask", ask)
     # As it was stored: units 2 and 3 aren't asked for, and the checks now say so.
@@ -546,7 +547,7 @@ def test_a_note_or_reason_that_is_not_text_is_left_out(conn, monkeypatch):
     for note in (None, 0, False, ["a"], {"k": "v"}):
         def ask(p, note=note):
             return {"idea_units": marks, "verdict": "pass", "note": note,
-                    "grade": "hard", "reason": "why"}, "m"
+                    "grade": "hard", "doubt": "X", "reason": "why"}, "m"
         monkeypatch.setattr(llm, "ask", ask)
         assert grading.grade(card_q(conn, note), "X and Y")["reason"] == (
             "Hard, not Good: why"), note
@@ -556,7 +557,7 @@ def test_a_note_or_reason_that_is_not_text_is_left_out(conn, monkeypatch):
     for why in ({"a": 1}, True, 3, ["x"]):
         def ask(p, why=why):
             return {"idea_units": marks, "verdict": "pass", "note": "n",
-                    "grade": "hard", "reason": why}, "m"
+                    "grade": "hard", "doubt": "X", "reason": why}, "m"
         monkeypatch.setattr(llm, "ask", ask)
         g = grading.grade(card_q(conn, f"why {why}"), "X and Y")
         assert (g["proposed"], g["reason"]) == (Rating.Hard, "n"), why

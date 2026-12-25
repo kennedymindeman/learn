@@ -72,14 +72,29 @@ answer without this idea hasn't answered the question?
 asked true: the main point, and every part the wording calls for. "How do X and Y differ?"
   asks for both sides, "which two cases?" for both, "what and why?" for the reason too. A
   "why" asks for the direct reason: when units are steps of one explanation, only the step
-  that answers the question is asked, and the steps behind it are details.
+  that answers the question is asked, and the steps behind it are details. When units are
+  separate reasons that each answer a "why" alone, one complete reason is enough unless the
+  wording asks for more ("which two reasons", "what are the reasons"): only the reason the
+  answer comes closest to giving, or else the first, is asked, and the others are details.
 asked false: a detail that only adds to a complete answer, such as a name, an example, a
   flag or prefix, how a stated cause works underneath, what lies behind it or follows from it,
   or a contrast case the wording never mentions.
-At least one unit is always asked. Don't let the answer given change what is asked.
+At least one unit is always asked. Except for separate reasons, don't let the answer given
+change what is asked.
 Then decide whether the answer states each unit (present) or not (absent). In each mark,
-copy the unit's text exactly as it is listed above. Then give one verdict, where a missing
-detail never counts against the answer:
+copy the unit's text exactly as it is listed above.
+Then decide whether the answer gives some of what the question asks for (answers_some). Set
+aside what the question itself already says, and look at what is left.
+answers_some true: it goes some way to answering, even if loose, vague, incomplete or
+  hedged: one part of several, a rough version of the right idea, or the right idea with a
+  piece wrong.
+answers_some false: nothing left is a correct step toward the answer. It restates the
+  question, names only the general kind of thing asked about, says something true about the
+  subject that the question didn't ask, or is a blank or "I don't know". Example: Q "What does
+  a thermostat do?" A "it's a device on the wall" is false, and "something to do with keeping
+  the heat right" is true.
+This doesn't change the verdict: a true remark on the topic is still close.
+Then give one verdict, where a missing detail never counts against the answer:
 pass: every asked idea unit is present and there is no wrong claim about them.
 close: the answer addresses what the question asks and says something true and relevant
   about it, but omits an asked idea or only gestures at it.
@@ -88,6 +103,8 @@ fail: a wrong claim about the idea, an answer about a different concept, a blank
 Unsure between pass and close: close. Unsure between close and fail: close.
 For close or fail, give just the missing asked idea or correction in one short sentence.
 Aim for 12 words. Skip grading commentary. The learner sees the reference answer.
+Never give a missing detail as the correction: with every asked unit present and nothing
+wrong, the verdict is pass.
 For a pass or another valid reading, set "note" to "".
 Second reading: when the answer doesn't pass but is right under another reasonable reading
 of the question's wording, give that reading in other_reading: name the words that can be
@@ -96,10 +113,16 @@ mean. The wording must really allow that reading. An answer wrong under every re
 about a different concept, has none: has_other_reading false, other_reading null.
 
 Only after deciding pass, rate it Hard, Good, or Easy.
-Good is the default and should be most answers. Hard: correct but hesitant, partly
-garbled, or barely enough. Easy: complete, precise, and confident with nothing to fix.
-It already states every asked idea, so a short answer is not "barely enough": a terse
+Good is the default and should be most answers. Hard: correct, but the answer's own words
+show real doubt or are partly garbled. Easy: complete, precise, and confident with nothing
+to fix. It already states every asked idea, so a short answer is not "barely enough": a terse
 answer that states every idea, even in a few words, is Good.
+Nothing the answer leaves out makes it Hard, whether a detail unit, or a name, flag or prefix
+inside a unit or the reference. Rate it as if that part were there.
+A passing hedge such as "prob", "I think" or a question mark is how people talk, not real
+doubt. Saying it's a guess, "no idea, maybe X?" or wavering between two answers is real doubt.
+For Hard, copy the doubtful or garbled words from the answer exactly into "doubt". If you
+can't, it is Good. Its "reason" is about those words only.
 
 For a close answer without a second reading, including a pass lowered to close for an
 absent idea, check whether the answer implies an asked idea you marked absent.
@@ -112,10 +135,12 @@ or hard in that tree?" expects "easy: the tree already groups by type". A unit t
 says nothing toward is not implied.
 
 Reply with only a JSON object:
-{{"idea_units": [{{"unit": "...", "asked": true, "present": true}}], "verdict": "pass|close|fail",
+{{"idea_units": [{{"unit": "...", "asked": true, "present": true}}],
+  "answers_some": true or false, "verdict": "pass|close|fail",
   "note": "a short correction or an empty string",
   "has_other_reading": true or false, "other_reading": null or "..."}}
 For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
+For Hard, also add "doubt": "the words copied from the answer".
 For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
   "expects": "what a reply that knows the unit says"}}. Omit unused fields.
 
@@ -224,6 +249,23 @@ def _credit(units, marks) -> tuple[int, int]:
     `_unmarked` does."""
     units = _required(units, marks)
     return len(units) - len(_unmarked(units, marks)), len(units)
+
+
+def _near(r1, units, marks) -> str:
+    """What a close answer shows: almost when it gives some of what the question asks for,
+    else incorrect. Only the grader's true or false counts. Without one, an asked idea the
+    marks show as stated is the only evidence of a near miss."""
+    some = r1.get("answers_some")
+    if not isinstance(some, bool):
+        some = _credit(units, marks)[0] > 0
+    return "almost" if some else "incorrect"
+
+
+def _doubted(r1, given) -> bool:
+    """Hard needs the answer's own hesitant or garbled words, so that nothing it left out can
+    lower the rating."""
+    words = " ".join(_text(r1.get("doubt")).casefold().split())
+    return bool(words) and words in " ".join(given.casefold().split())
 
 
 def _text(value) -> str:
@@ -386,6 +428,7 @@ def grade(card, given: str) -> dict:
     Returns {proposed: Rating|None, reason, idea_units, model, prompt_version,
     other_reading}, optional clarity feedback and a possible follow-up for `probe` to check.
     `proposed` is None when the grader failed, so a person must grade.
+    `result` is set for a close answer: almost, or incorrect when it gives nothing asked for.
     `reading_checked` is true for a match or a conclusive check of another reading.
     `other_reading` is set when the answer misses but is right under another reasonable
     reading of the question: the question's fault, so Hard, not Again.
@@ -425,9 +468,15 @@ def grade(card, given: str) -> dict:
         unmarked = _unmarked(_required(units, marks), marks)
         verdict = str(r1["verdict"]).strip().lower()
         reason = _text(r1.get("note"))
-        # A close answer that lacks only details has every idea the question asks for.
-        if verdict == "close" and not unmarked and missing_details(units, marks):
-            verdict, reason = "pass", ""
+        # A close answer that lacks only details has every idea the question asks for. A note
+        # is a correction the marks don't show, so then it stays close.
+        if (
+            verdict == "close"
+            and not unmarked
+            and not reason.strip()
+            and missing_details(units, marks)
+        ):
+            verdict = "pass"
         missed = {
             "pass": Rating.Hard if unmarked else None,
             "close": Rating.Hard,
@@ -437,8 +486,13 @@ def grade(card, given: str) -> dict:
         if other := verdict != "pass" and _reading(r1):
             out["other_reading"], missed = other, Rating.Hard
             reason = _another(other, reason)["reason"]
-        elif missed == Rating.Hard and isinstance(r1.get("probe"), dict):
-            out["probe"] = r1["probe"]
+        elif missed == Rating.Hard:
+            if unmarked:
+                out["result"] = _near(r1, units, marks)
+            elif reason.strip():
+                out["result"] = "almost"
+            if isinstance(r1.get("probe"), dict):
+                out["probe"] = r1["probe"]
         out["reading_checked"] = _reading_checked(
             r1, missed is None, out["other_reading"]
         )
@@ -460,6 +514,8 @@ def grade(card, given: str) -> dict:
         )
         return out | {"proposed": missed, "reason": reason}
     proposed = PASS_GRADES.get(_text(r1.get("grade")).strip().lower(), Rating.Good)
+    if proposed == Rating.Hard and not _doubted(r1, given):
+        proposed = Rating.Good
     why = " ".join(_text(r1.get("reason")).split())
     if proposed != Rating.Good and why:  # Good is the default; any other pick says why
         reason = f"{reason} {proposed.name}, not Good: {why}".strip()

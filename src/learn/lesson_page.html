@@ -2181,7 +2181,12 @@
           Boolean(fb.probe?.answer),
         );
         const missing = marks.filter((m) => !m.present).map((m) => m.unit);
-        const gap = note || `Missing: ${missing.join("; ")}`;
+        // Every idea can be there with something else to correct: then the note says what.
+        const gap =
+          note ||
+          (missing.length
+            ? `Missing: ${missing.join("; ")}`
+            : full.replace(/^\d+ of \d+ ideas[.;]\s*/, ""));
         return fb.probe?.status === "failed"
           ? { note: `Couldn't check your follow-up. ${gap}`, extra: full }
           : { note: gap, extra };
