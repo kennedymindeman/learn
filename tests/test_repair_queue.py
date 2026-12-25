@@ -14,7 +14,7 @@ def scheduled(conn, prompt, days=10):
         cid,
         Rating.Good,
         "",
-        origin="import",
+        origin="lesson",
         at=store.now() - timedelta(days=days),
     )
     return cid

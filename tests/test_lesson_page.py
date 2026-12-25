@@ -1189,6 +1189,8 @@ def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch
         page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert "Missing: Y" in page.inner_text(".grade")
         assert fake.probe not in page.inner_text(".grade")
+        assert page.inner_text("#q").count(fake.probe) == 1
+        assert "right" in page.inner_text("#q")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -1233,6 +1235,54 @@ def test_lost_timing_reply_never_changes_a_grade(one_review, conn, monkeypatch, 
         expected={"Failed to load resource: net::ERR_FAILED"},
     )
     assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
+
+
+def test_lost_next_replies_skip_no_card(conn, fake, monkeypatch):
+    """Next again after a lost reply shows the card that was missed, and Back what was seen."""
+    for n in range(4):  # only imported: each is shown before it is asked
+        cid = store.add_card(conn, f"new {n}?", "A", "src", idea_units=["X"])
+        at = store.now() - timedelta(days=60 - n)
+        store.record_review(conn, cid, Rating.Good, "", at=at, origin="import")
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(0))  # as after a long stall
+    sent = []
+
+    def lose_every_other(route):
+        sent.append(route.request.post_data_json["leaving"])
+        if len(sent) % 2:
+            route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+
+    def drive(page):
+        card = page.locator("#card")
+        page.route("**/next", lose_every_other)
+        page.reload()  # the first call's reply is lost too
+        for n in range(4):
+            expect(page.locator("#note.error")).to_be_visible()
+            page.locator("#next").dispatch_event("click")
+            expect(card).to_contain_text(f"new {n}?")
+            if n == 1:  # looking back sends nothing, and Next returns to this card
+                command(page, "Back")
+                expect(card).to_contain_text("new 0?")
+                command(page, "Next card")
+                expect(card).to_contain_text("new 1?")
+                assert len(sent) == 4
+            if n < 3:
+                command(page, "Next card")
+        assert sent[:2] == [None, None] and sent[2::2] == sent[3::2]
+        assert len(set(sent)) == 4
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+    assert conn.execute("SELECT count(*) FROM steps").fetchone()[0] == 4
 
 
 def test_lost_submission_recovers_saved_answer(one_review, monkeypatch):
@@ -1785,7 +1835,10 @@ def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
         page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert page.inner_text("#q").count(unit) == 1
         assert reference in page.inner_text("#q")
-        assert fake.probe not in page.inner_text("#q")
+        text = page.inner_text("#q")
+        assert text.count(fake.probe) == 1
+        assert text.index("close: wait") < text.index(fake.probe)
+        assert text.index(fake.probe) < text.index("a minute") < text.index(reference)
         assert "Right idea" not in page.inner_text("#q")
         page.keyboard.press("Control+k")
         page.keyboard.type("notes")
@@ -1831,6 +1884,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
     # Named in the first card's answer: its tooltip waits for the reference, follow-up included.
     store.save_term(conn, term="Folder tree", definition="Directories nested by key.")
     seen = []
+    reply = f"right: easy, it already groups by type {HOSTILE}"
 
     def lose_the_reply(
         route,
@@ -1842,6 +1896,11 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         if state != "free":
             return False
         seen.append(card["id"])
+        if len(seen) == 2:
+            page.keyboard.press("Alt+b")
+            assert page.inner_text("#q").count(fake.probe) == 1
+            assert reply in page.inner_text("#q")
+            page.keyboard.press("Enter")
         page.fill("#answer", "close: walk each directory and regroup it")
         command(page, "Check answer")
         page.wait_for_selector("text=One quick follow-up first")
@@ -1857,9 +1916,12 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         )
         if len(seen) == 1:
             assert page.locator("#q .term").count() == 0
-            page.fill("#probeans", "right: easy, it already groups by type")
+            page.fill("#probeans", reply)
             page.keyboard.press("Enter")
             page.wait_for_selector(".grade strong:text-is('Correct')")
+            assert page.inner_text("#q").count(fake.probe) == 1
+            assert reply in page.inner_text("#q")
+            assert page.locator("#q img").count() == 0
             command(page, "Grading notes")
             assert page.locator("#q .term").first.inner_text() == "folder tree"
             assert page.locator(".units li.miss").count() == 0
@@ -1868,6 +1930,8 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.fill("#probeans", "hard")
             command(page, "Answer follow-up")
             page.wait_for_selector(".grade strong:text-is('Incorrect')")
+            assert page.inner_text("#q").count(fake.probe) == 1
+            assert page.inner_text("#q").splitlines().count("hard") == 1
             command(page, "Grading notes")
             assert (
                 page.locator(".units li.miss").inner_text()

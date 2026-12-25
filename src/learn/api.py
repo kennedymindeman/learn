@@ -636,7 +636,20 @@ def get_attempts(conn, body):
 
 @route("POST", r"/sessions/(\d+)/next")
 def post_next(conn, body, sid):
-    step = session.next_step(conn, int(sid))
+    """{"leaving": id} names the step the client has on screen, null before its first. If a
+    later one was already served (a lost reply, a duplicate call), that one comes again and
+    nothing moves on. Without the field, every call moves on (session.next_step)."""
+    leaving = body.get("leaving")
+    # In SQLite's range.
+    if leaving is not None and (
+        not isinstance(leaving, int)
+        or isinstance(leaving, bool)
+        or not 0 < leaving < 2**63
+    ):
+        raise ValueError("leaving must be a step id or null")
+    if "leaving" in body:
+        leaving = leaving or 0
+    step = session.next_step(conn, int(sid), leaving)
     if (
         step is None
     ):  # a break_waiting break serves more once a grade or another break lets it
