@@ -1276,12 +1276,12 @@ private struct FeedbackView: View {
         {
           Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
         }
-          if shown == "Correct", let details = feedback?.details, !details.isEmpty {
-            Text("Also worth knowing: \(details.joined(separator: "; "))")
-              .font(.system(size: 15)).foregroundStyle(Color.text2)
-              .fixedSize(horizontal: false, vertical: true)
-              .accessibilityIdentifier("details")
-          }
+        if shown == "Correct", let details = feedback?.details, !details.isEmpty {
+          Text("Also worth knowing: \(details.joined(separator: "; "))")
+            .font(.system(size: 15)).foregroundStyle(Color.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("details")
+        }
         if snap?.hidesReference != true, let why = snap?.submitted?.explanation, !why.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             Kicker(text: "Why", symbol: "lightbulb")
