@@ -1026,9 +1026,7 @@ def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
         page.fill("#answer", "right")
         page.keyboard.press("Enter")
         page.wait_for_selector(".grade strong")
-        assert page.inner_text(".grade strong") == (
-            "Correct" if reading else "Incorrect"
-        )
+        assert page.inner_text(".grade strong") == ("Correct" if reading else "Almost")
         if not reading:
             assert page.inner_text(".grade").count("Missing: Y") == 1
             assert "not marked as stated" not in page.inner_text(".grade")
@@ -1053,9 +1051,9 @@ def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
     "note, visible",
     [
         ("Right: X. Missing: Y", "Missing: Y"),
-        ("Correction: A.", ""),
-        ("A.", ""),
-        ("An explanation with details. " * 6, ""),
+        ("Correction: A.", "Missing: Y"),
+        ("A.", "Missing: Y"),
+        ("An explanation with details. " * 6, "Missing: Y"),
     ],
 )
 def test_review_note_keeps_one_short_correction(
@@ -1063,7 +1061,7 @@ def test_review_note_keeps_one_short_correction(
 ):
     def grade(prompt):
         reply, model = fake(prompt)
-        reply.update(note=note, verdict="close", probe=None)
+        reply.update(note=note, verdict="close", answers_some=True, probe=None)
         reply["idea_units"][0]["present"] = True
         return reply, model
 
@@ -1072,13 +1070,95 @@ def test_review_note_keeps_one_short_correction(
     def drive(page):
         page.fill("#answer", "wrong")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Incorrect')")
-        assert page.inner_text(".grade > p").strip() == f"Incorrect {visible}".strip()
+        page.wait_for_selector(".grade strong:text-is('Almost')")
+        assert page.inner_text(".grade > p").strip() == f"Almost {visible}"
         command(page, "Grading notes")
         assert note.strip() in page.inner_text("#notesBody")
         page.click("#closeNotes")
         command(page, "Next card")
         page.wait_for_selector("text=Nothing more to do")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+
+
+MARKS = {
+    "wires": [True, True],
+    "wire": [True, False],
+    "metal": [False, True],
+    "rubber": [False, False],
+    "shiny": [False, False],
+}
+
+
+@pytest.mark.parametrize(
+    "given, verdict, note, line, listed",
+    [
+        ("wires", "pass", "", "Correct", None),
+        ("wire", "pass", "", "Correct Also worth knowing: e.g. copper", None),
+        (
+            "metal",
+            "close",
+            "Say that it carries current.",
+            "Almost Say that it carries current.",
+            ["carries current"],
+        ),
+        (
+            "wire",
+            "close",
+            "It carries charge, not water.",
+            "Almost It carries charge, not water.",
+            None,
+        ),
+        (
+            "shiny",
+            "close",
+            "Say that it carries current.",
+            "Incorrect Say that it carries current.",
+            ["carries current"],
+        ),
+        (
+            "rubber",
+            "fail",
+            "Rubber blocks current.",
+            "Incorrect Rubber blocks current.",
+            ["carries current"],
+        ),
+    ],
+)
+def test_each_result_and_a_detail_as_an_addition(
+    conn, monkeypatch, given, verdict, note, line, listed
+):
+    """#148: a detail left out is never shown as missing."""
+    units = ["carries current", "e.g. copper"]
+    cid = store.add_card(
+        conn, "What does a conductor do?", "Carries current.", "s", idea_units=units
+    )
+    store.record_review(
+        conn, cid, Rating.Good, "", at=store.now() - timedelta(days=10), origin="lesson"
+    )
+    marks = [
+        {"unit": u, "asked": u == units[0], "present": p}
+        for u, p in zip(units, MARKS[given])
+    ]
+    reply = {"idea_units": marks, "verdict": verdict, "note": note}
+    reply["answers_some"] = given in ("wires", "wire", "metal")
+    monkeypatch.setattr(llm, "ask", lambda prompt: (dict(reply), "fake"))
+
+    def drive(page):
+        page.fill("#answer", given)
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong")
+        assert page.inner_text(".grade > p").strip() == line
+        if listed:
+            command(page, "Grading notes")
+            assert page.locator(".units .miss").all_inner_texts() == listed
+            also = page.locator(
+                "#notesBody", has_text="Also worth knowing: e.g. copper"
+            )
+            assert also.count() == (given in ("rubber", "shiny"))
+            page.keyboard.press("Escape")
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
 
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
@@ -1186,7 +1266,7 @@ def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch
         page.keyboard.press("Enter")
         page.fill("#probeans", "right")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        page.wait_for_selector(".grade strong:text-is('Almost')")
         assert "Missing: Y" in page.inner_text(".grade")
         assert fake.probe not in page.inner_text(".grade")
         assert page.inner_text("#q").count(fake.probe) == 1
@@ -1818,7 +1898,9 @@ def test_a_whole_review_runs_in_the_browser(conn, fake, monkeypatch):
     )
 
 
-def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
+def test_missed_follow_up_shows_the_missing_idea_and_the_reference(
+    conn, fake, monkeypatch
+):
     fake.probe = "How long would you stay?"
     unit = "stay longer than expected"
     reference = f"To {unit}."
@@ -1832,8 +1914,11 @@ def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
         page.keyboard.press("Enter")
         page.fill("#probeans", "a minute")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Incorrect')")
-        assert page.inner_text("#q").count(unit) == 1
+        page.wait_for_selector(".grade strong:text-is('Almost')")
+        assert page.inner_text(".grade > p").strip() == f"Almost Missing: {unit}"
+        assert (
+            page.inner_text("#q").count(unit) == 2
+        )  # the result line and the reference
         assert reference in page.inner_text("#q")
         text = page.inner_text("#q")
         assert text.count(fake.probe) == 1
@@ -1851,7 +1936,7 @@ def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
         page.keyboard.press("Space")
         expect(page.locator("#gradeNotes")).not_to_be_visible()
         page.keyboard.press("Alt+c")
-        assert page.inner_text(".grade strong") == "Incorrect"
+        assert page.inner_text(".grade strong") == "Almost"
         command(page, "Ask tutor")
         page.wait_for_selector("#askq:focus")
         page.keyboard.press("Escape")
@@ -1929,7 +2014,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.route("**/probe", lose_the_reply)
             page.fill("#probeans", "hard")
             command(page, "Answer follow-up")
-            page.wait_for_selector(".grade strong:text-is('Incorrect')")
+            page.wait_for_selector(".grade strong:text-is('Almost')")
             assert page.inner_text("#q").count(fake.probe) == 1
             assert page.inner_text("#q").splitlines().count("hard") == 1
             command(page, "Grading notes")

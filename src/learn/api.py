@@ -24,6 +24,7 @@ from learn import (
     speech,
     store,
     streak,
+    taps,
 )
 
 ROUTES = []
@@ -278,13 +279,18 @@ def post_card(conn, body):
 @route("POST", r"/cards/(\d+)")
 def post_card_edit(conn, body, card_id):
     """The learner edits a card, say from the review screen. A changed question or answer
-    resets its schedule (see store.edit_card)."""
+    resets its schedule (see store.edit_card). After a tap (taps.py) the app's form holds
+    the short option, so an edit of the answer is refused unless `"full_answer": true` says
+    the client had the card's own answer."""
     card = store.get_card(conn, int(card_id))
     if card is None:
         raise KeyError(card_id)
     body = {
         k: v for k, v in body.items() if k != "timezone"
     }  # every endpoint takes one
+    full = body.pop("full_answer", False)
+    if not isinstance(full, bool):
+        raise ValueError("full_answer must be true or false")
     if not body or set(body) - set(store.EDITABLE):
         raise ValueError(f"send one or more of {', '.join(store.EDITABLE)}")
     # A field sent back unchanged isn't an edit. He edits a book card as he sees it, in his
@@ -320,6 +326,12 @@ def post_card_edit(conn, body, card_id):
             raise ValueError(
                 "a multiple-choice card's answer must be one of its options"
             )
+    if "answer" in body and not full and taps.option_shown_as_answer(conn, card):
+        raise LookupError(
+            "Not saved. You tapped a short option, not this card's full answer. You can"
+            " edit the answer after you next answer the card in your own words. To save a"
+            " change to the question, cancel and edit only that."
+        )
     reset = store.edit_card(conn, int(card_id), **body)
     return 200, {"card_id": card["id"], "version": card["version"] + 1, "reset": reset}
 

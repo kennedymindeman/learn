@@ -15,7 +15,7 @@ from itertools import pairwise
 
 from fsrs import Card, Rating, Scheduler
 
-from learn import corrections, grading, jev, lessons, reading, store, streak
+from learn import corrections, grading, jev, lessons, reading, store, streak, taps
 
 DAILY_REVIEW_CAP = 100  # reviews served per local day
 BUDGET_START = 15  # minutes a day of forecast reviews a new lesson or break must fit
@@ -48,6 +48,7 @@ SIGNALS = (
 )
 
 _jobs: list[threading.Thread] = []
+_writers: list[threading.Thread] = []  # writing options for a tap (taps.write)
 # A review step shown and taken back unanswered, or a retry an override dropped: in no
 # session, never served again, its id kept so it is never handed to another card while a
 # client may still hold it. Takes the time as its parameter.
@@ -77,10 +78,13 @@ _lock = threading.RLock()
 _feedback_changed = threading.Condition()
 
 
-def drain():
-    """Wait for background grading to finish (CLI and tests)."""
+def drain(options=False):
+    """Wait for background grading to finish (CLI and tests). With `options`, also for the
+    options still being written (tests only): a card can do without them."""
     while _jobs:
         _jobs.pop().join()
+    while options and _writers:
+        _writers.pop().join()
 
 
 _inflight: set[int] = set()  # attempts this process is grading right now
@@ -227,10 +231,10 @@ def needs_grade(conn) -> list[dict]:
     """Attempts grading gave up on, waiting for him to grade them."""
     out = []
     for r in conn.execute(
-        "SELECT id, card_id, answer, reason FROM attempts WHERE grade_status"
+        "SELECT id, card_id, step_id, answer, reason FROM attempts WHERE grade_status"
         " = 'failed' AND final IS NULL ORDER BY id"
     ).fetchall():
-        c = reading.shown(conn, store.get_card(conn, r["card_id"]))
+        c = taps.asked(conn, r["card_id"], _step(conn, r["step_id"]))
         out.append(
             {
                 "attempt_id": r["id"],
@@ -244,14 +248,21 @@ def needs_grade(conn) -> list[dict]:
     return out
 
 
+def _step(conn, step_id):
+    return conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
+
+
 def question_seconds(conn) -> float:
-    """Median client-timed question duration (render to grade, else to submit)."""
+    """Median client-timed question duration (render to grade, else to submit). Not of a
+    free-recall card's tap: its later reviews take longer."""
     times = [
         r[0]
         for r in conn.execute(
             "SELECT coalesce(graded_at, submitted_at) - rendered_at FROM attempts"
             " WHERE typeof(rendered_at) IN ('integer', 'real')"
             " AND typeof(coalesce(graded_at, submitted_at)) IN ('integer', 'real')"
+            " AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.id = step_id"
+            " AND s.tap IS NOT NULL)"
         )
         if r[0] is not None and r[0] > 0
     ]
@@ -291,6 +302,16 @@ def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     }
     busy |= reading.held_back(conn)
     return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
+
+
+def _due_in(conn, sid) -> list:
+    """Due cards session `sid` may ask: none by recall that it left as a tap."""
+    unsent = taps.unsent(conn, sid)
+    return [
+        c
+        for c in _due(conn)
+        if c["id"] not in unsent or taps.first_question(conn, sid, c["id"])
+    ]
 
 
 def _in_turn(conn, due) -> tuple[list, list, list]:
@@ -728,7 +749,7 @@ def _repair_turn(conn, sid):
         f" AND retry = 1 AND served_at IS NULL AND {_OPEN_RETRY} ORDER BY id",
         (_cutoff(),),
     ).fetchall()
-    held = reading.held_back(conn) if pending else set()
+    held = reading.held_back(conn) | taps.unsent(conn, sid) if pending else set()
     fallback = None
     for step in pending:
         if step["card_id"] in held:
@@ -795,7 +816,7 @@ def _pick(conn, sid):
         if r["missed_at"] and r["missed_at"] >= back and r["id"] in ready:
             return r["id"]
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
-    ask, new, waiting = _in_turn(conn, _due(conn))
+    ask, new, waiting = _in_turn(conn, _due_in(conn, sid))
     due = ask + new
     if due and room:
         return _add_review(conn, sid, due[0]["id"], show=not ask)
@@ -829,14 +850,17 @@ def _pick(conn, sid):
 
 def _add_review(conn, sid, card_id, show=False) -> int:
     """Part of the caller's transaction: a step asking a due card or, with `show`, giving
-    its question and answer to read. That one is an explanation, which every client draws."""
-    kind, body = "question", ""
+    its question and answer to read. That one is an explanation, which every client draws.
+    A shown card's first question gives options to tap if they are ready (taps)."""
+    kind, body, tap = "question", "", None
     if show:
         card = reading.shown(conn, store.get_card(conn, card_id))
         kind, body = "explain", f"{card['prompt']}\n\nAnswer: {card['answer']}"
+    else:
+        tap = taps.first_question(conn, sid, card_id)
     return conn.execute(
-        "INSERT INTO steps (session_id, kind, body, card_id) VALUES (?,?,?,?)",
-        (sid, kind, body, card_id),
+        "INSERT INTO steps (session_id, kind, body, card_id, tap) VALUES (?,?,?,?,?)",
+        (sid, kind, body, card_id, tap),
     ).lastrowid
 
 
@@ -852,7 +876,7 @@ def _pick_single(conn, sid, card_id) -> int | None:
             (store.now().isoformat(), sid),
         )
         return None
-    due = [c["id"] for c in _askable(conn, _due(conn))]
+    due = [c["id"] for c in _askable(conn, _due_in(conn, sid))]
     if not due or _reviews_served_today(conn) >= DAILY_REVIEW_CAP:
         return None
     if card_id not in due:
@@ -869,7 +893,7 @@ def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
     ready now. A retry waits RETRY_GAP cards in the session that missed it. Another session
     may take it only once that gap has passed or the owner ended or went idle. None that
     the serving rule holds back (reading.held_back): it waits for the cards it reveals to
-    be answered, then comes back."""
+    be answered, then comes back. Nor one this session left as a tap (taps.unsent)."""
     idle = {
         r[0]
         for r in conn.execute(
@@ -878,7 +902,7 @@ def _open_retries(conn, sid, serial, rows) -> tuple[list, list[int]]:
             (_cutoff(),),
         )
     }
-    held = reading.held_back(conn)
+    held = reading.held_back(conn) | taps.unsent(conn, sid)
     retries = [
         r
         for r in rows
@@ -1042,7 +1066,7 @@ def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
         ).fetchone()
     ):
         recover(conn)  # its card may be left open in a session that has since stopped
-    step_id, held = missed, None
+    step_id, held, new = missed, None, False
     if not current and leaving is None:
         last = _latest(conn, sid)
         if (
@@ -1119,9 +1143,12 @@ def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
                         " WHERE id = ?",
                         (sid, at, at, step_id),
                     )
+                    new = True
             if step_id is None:
                 return None
-    step = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
+    step = _step(conn, step_id)
+    if new and taps.wanted(conn, step):
+        _spawn_options(conn, step_id)
     out = {"session_id": sid, "step_id": step["id"], "kind": step["kind"]} | estimate(
         conn
     )
@@ -1136,6 +1163,15 @@ def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
     return out | _served_question(conn, sid, step)
 
 
+def _spawn_options(conn, step_id):
+    """Write a shown card's options while he reads it and the next cards."""
+    job = threading.Thread(
+        target=taps.write, args=(store.db_path_of(conn), step_id), daemon=True
+    )
+    _writers.append(job)
+    job.start()
+
+
 def _scheduled_recall(card, step):
     return (
         card["kind"] == "free"
@@ -1147,7 +1183,7 @@ def _scheduled_recall(card, step):
 
 def _served_question(conn, sid, step) -> dict:
     """A served question step's fields beyond the step's own."""
-    card = reading.shown(conn, store.get_card(conn, step["card_id"]))
+    card = taps.asked(conn, step["card_id"], step)
     q = _question(card)
     if title := reading.book_title(
         conn, step["card_id"]
@@ -1222,7 +1258,6 @@ def submit(
     if guess:
         return {"attempt_id": aid, "reference": guess["answer"], "explanation": ""}
     _spawn_grade(conn, aid)
-    card = reading.shown(conn, card)
     return {
         "attempt_id": aid,
         "reference": card["answer"],
@@ -1256,7 +1291,6 @@ def dont_know(conn, step_id: int) -> dict | None:
                 " WHERE id = ?",
                 (int(Rating.Again), int(Rating.Again), practice, aid),
             )
-    card = reading.shown(conn, card)
     return {
         "attempt_id": aid,
         "reference": card["answer"],
@@ -1265,8 +1299,8 @@ def dont_know(conn, step_id: int) -> dict | None:
 
 
 def _record(conn, sid, step_id, answer, client):
-    """Part of the caller's transaction: (attempt id, card, the step's guess or None, or
-    "held" for a section break's guess)."""
+    """Part of the caller's transaction: (attempt id, the card as asked, the step's guess or
+    None, or "held" for a section break's guess)."""
     step = conn.execute(
         "SELECT * FROM steps WHERE id = ? AND session_id = ?", (step_id, sid)
     ).fetchone()
@@ -1284,7 +1318,7 @@ def _record(conn, sid, step_id, answer, client):
         or not step["served_at"]
     ):
         raise LookupError("no open question with that id in this session")
-    card = store.get_card(conn, step["card_id"])
+    card, tap = store.get_card(conn, step["card_id"]), taps.of(step)
     aid = conn.execute(
         "INSERT INTO attempts (session_id, step_id, card_id, card_version, answer,"
         f" prompt_len, answer_len, events, client, received_at, {', '.join(SIGNALS)})"
@@ -1293,7 +1327,7 @@ def _record(conn, sid, step_id, answer, client):
             sid,
             step_id,
             card["id"],
-            card["version"],
+            tap["version"] if tap else card["version"],  # the wording he answered
             answer,
             len(card["prompt"]),
             len(answer),
@@ -1322,7 +1356,7 @@ def _record(conn, sid, step_id, answer, client):
             (aid,),
         )
         guess = "held"
-    return aid, card, guess
+    return aid, taps.asked(conn, card["id"], step), guess
 
 
 def _spawn_grade(conn, aid) -> bool:
@@ -1350,16 +1384,20 @@ def _spawn_grade(conn, aid) -> bool:
 
 
 def _complete_marks(units, marks):
-    """Every listed idea exactly once per occurrence, in any order."""
+    """Every listed idea exactly once per occurrence, in any order, and present unless it's
+    a detail the question doesn't ask for."""
     if not units or not isinstance(marks, list) or len(marks) != len(units):
         return False
-    return sorted(
-        m["unit"]
-        for m in marks
-        if isinstance(m, dict)
+    if not all(
+        isinstance(m, dict)
         and isinstance(m.get("unit"), str)
-        and m.get("present") is True
-    ) == sorted(units)
+        and isinstance(m.get("present"), bool)
+        for m in marks
+    ):
+        return False
+    return sorted(m["unit"] for m in marks) == sorted(units) and not grading._unmarked(
+        grading._required(units, marks), marks
+    )
 
 
 def _repeat_grade(conn, card, att):
@@ -1581,7 +1619,7 @@ def _grade_job(path, aid):
             # No edit or override between checking eligibility and saving a repeat.
             conn.execute("BEGIN IMMEDIATE")
             att = _attempt(conn, aid)
-            card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+            card = taps.asked(conn, att["card_id"], _step(conn, att["step_id"]))
             g = _repeat_grade(conn, card, att)
             if g is None:
                 trial = _trial_review(conn, card, att)
@@ -1604,7 +1642,7 @@ def _grade_job(path, aid):
             # stands if it goes unanswered (answer_probe).
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
-                " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
+                " final = coalesce(final, ?), reason = ?, other_reading = ?, result = ?, grader_model = ?,"
                 " prompt_version = ?, clarity = ?, tutor_question = ?,"
                 " probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
@@ -1615,6 +1653,7 @@ def _grade_job(path, aid):
                     proposed,
                     note,
                     g.get("other_reading"),
+                    g.get("result"),
                     g["model"],
                     g["prompt_version"],
                     json.dumps(g["clarity"]) if g.get("clarity") else None,
@@ -1726,7 +1765,7 @@ def _check_probe(conn, aid):
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     p = json.loads(att["probe"])
     p["given"] = att["answer"]
-    p["marks"], p["required"], _ = _attempt_ideas(conn, card, att)
+    p["marks"], p["required"], *_ = _attempt_ideas(conn, card, att)
     grade = None
     try:
         if shown := grading.check_probe(card, p, att["probe_answer"]):
@@ -1753,6 +1792,8 @@ def _record_probe(conn, aid, result, grade=None):
                 "idea_units": json.dumps(marks),
                 "proposed": int(proposed),
                 "reason": reason,
+                # A right follow-up gives some of what the question asks for.
+                "result": "almost" if proposed == Rating.Hard else None,
             }
             if att["overridden_at"] is None:
                 updates["final"] = int(proposed)
@@ -1831,10 +1872,14 @@ def _apply(conn, aid, overriding=False):
     ).fetchone()
     # An answer to wording the card no longer has (a reset edit since) can't count for the
     # new question: no review or graduation, and the new wording is asked again later.
+    # A tap keeps the wording it was served with, so there an audit's or a repair's edit,
+    # which resets nothing, counts too.
     outdated = conn.execute(
         "SELECT 1 FROM card_versions WHERE card_id = ? AND reset = 1 AND version > ?",
         (card["id"], att["card_version"]),
-    ).fetchone()
+    ).fetchone() or (
+        taps.of(step) and store.asked_changed(conn, card["id"], att["card_version"])
+    )
     # A prequestion's guess, made before the card that teaches it: the same card is asked
     # again, scored, later in the lesson, so the guess neither graduates nor retries.
     guess = (
@@ -2116,20 +2161,40 @@ def _set_grade(conn, aid, grade, client):
 
 
 def _feedback_marks(conn, card, att):
-    marks, _, incomplete = _attempt_ideas(conn, card, att)
-    return marks, incomplete
+    """The marks to show, whether a required idea is missing, and the details left out.
+    A left-out detail isn't among the marks, so no client can show it as missing."""
+    marks, _, incomplete, details = _attempt_ideas(conn, card, att)
+    names = {grading._norm(d) for d in details}
+    if names:
+        marks = [m for m in marks if grading._norm(m["unit"]) not in names]
+    return marks, incomplete, details
+
+
+def _result(conn, card, att):
+    """The one result every client shows. Hard alone can be a hesitant pass, a right pick or
+    a near miss, so the grader's result for a close answer decides. Grades recorded without
+    one are Almost when they state some of the required ideas, but not all."""
+    if att["final"] is None:
+        return None
+    if att["final"] == Rating.Again:
+        return "incorrect"
+    if att["final"] != Rating.Hard:
+        return "correct"
+    if att["result"]:
+        return att["result"]
+    marks, required, incomplete, _ = _attempt_ideas(conn, card, att)
+    if not incomplete:
+        return "correct"
+    stated = len(grading._unmarked(required, marks)) < len(required)
+    return "almost" if stated else "incorrect"
 
 
 def _attempt_ideas(conn, card, att):
-    """Include required ideas the grader skipped, without changing the stored marks."""
+    """Include required ideas the grader skipped, without changing the stored marks.
+    Returns the marks, the required ideas, whether one is missing, and the details left out."""
     marks = json.loads(att["idea_units"] or "null")
-    if (
-        att["proposed"] != Rating.Hard
-        or att["other_reading"]
-        or card["kind"] != "free"
-        or marks is None
-    ):
-        return marks, [], False
+    if att["other_reading"] or card["kind"] != "free" or marks is None:
+        return marks, [], False, []
     # An explanation edit leaves the original requirements intact. If the
     # requirements changed, use only the ideas recorded with this attempt.
     probe = json.loads(att["probe"] or "{}")
@@ -2146,12 +2211,15 @@ def _attempt_ideas(conn, card, att):
     ):
         units = []
     required = grading._required(units, marks)
+    details = grading.missing_details(units, marks)
+    if att["proposed"] != Rating.Hard:
+        return marks, required, False, details
     missing = grading._unmarked(required, marks)
     named = {grading._norm(m["unit"]) for m in marks}
     for unit in missing:
         if grading._norm(unit) not in named:
             marks.append({"unit": unit, "present": False})
-    return marks, required, bool(missing)
+    return marks, required, bool(missing), details
 
 
 def _clarity(att, guess=None):
@@ -2168,10 +2236,8 @@ def _clarity(att, guess=None):
 def _view(conn, att) -> dict:
     from learn import repairs
 
-    card = reading.shown(conn, store.get_card(conn, att["card_id"]))
-    step = conn.execute(
-        "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
-    ).fetchone()
+    step = _step(conn, att["step_id"])
+    card = taps.asked(conn, att["card_id"], step)
     guess = step and _guess(step)
     if step and reading.held(
         conn, step
@@ -2183,13 +2249,15 @@ def _view(conn, att) -> dict:
             "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)
         ).fetchone()
     )
-    marks, incomplete = _feedback_marks(conn, card, att)
+    marks, incomplete, details = _feedback_marks(conn, card, att)
     name = lambda r: r is not None and Rating(r).name.lower() or None
     return {
         "attempt_id": att["id"],
         "grade_status": att["grade_status"],
         "proposed": name(att["proposed"]),
         "final": name(att["final"]),
+        # correct, almost or incorrect; null until there is a grade.
+        "result": _result(conn, card, att),
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
         "note": att["reason"],
@@ -2197,6 +2265,7 @@ def _view(conn, att) -> dict:
         "tutor_question": None if guess else lessons.tutor_question(card, att),
         "repair_available": not guess and repairs.available(conn, card, att, step),
         "idea_units": marks,
+        "details": details,  # left out, but not asked for: an addition, not a correction
         "incomplete": incomplete,
         "other_reading": att["other_reading"],
         "answer": att["answer"],

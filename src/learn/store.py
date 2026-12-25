@@ -123,6 +123,10 @@ CREATE TABLE IF NOT EXISTS steps (
     retry INTEGER NOT NULL DEFAULT 0,
     queued_at_serial INTEGER,               -- retries wait until RETRY_GAP more steps served
     repair_after INTEGER,                   -- step whose answer starts a repair's practice gap
+    tap TEXT,                               -- a free-recall card asked by options (taps.py):
+                                            -- JSON {prompt, answer, options, version}, on the
+                                            -- step that showed it, then on its question,
+                                            -- with the session that asked it
     served_at TEXT,
     done_at TEXT
 );
@@ -147,6 +151,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     idea_units TEXT,                        -- JSON: grader's present/absent marks
     proposed INTEGER, final INTEGER, reason TEXT,
     other_reading TEXT,                     -- the reading it was right under (grading.grade)
+    result TEXT,                            -- almost | incorrect for a close answer, else null
     clarity TEXT,                           -- optional JSON {rewrite, tip} for this answer
     tutor_question TEXT,                    -- optional practice after grading, never scored
     repair TEXT,                            -- JSON diagnosis, practice and decision for this attempt
@@ -308,6 +313,7 @@ ADDED_COLUMNS = [
     ("items", "diagram"),
     ("steps", "diagram"),
     ("attempts", "other_reading"),
+    ("attempts", "result"),
     ("attempts", "probe"),
     ("attempts", "probe_answer"),
     ("attempts", "probe_result"),
@@ -315,6 +321,7 @@ ADDED_COLUMNS = [
     ("attempts", "tutor_question"),
     ("attempts", "repair"),
     ("steps", "repair_after"),
+    ("steps", "tap"),
 ]
 
 

@@ -45,7 +45,7 @@ def isolate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(webbrowser, "open", no_real_browser)
     yield
-    session.drain()
+    session.drain(options=True)
 
 
 @pytest.fixture
@@ -337,6 +337,7 @@ class FakeLLM:
                     "idea_units": [
                         {"unit": u, "present": k > 0} for k, u in enumerate(units)
                     ],
+                    "answers_some": True,
                     "verdict": "close",
                     "note": "Right idea, but it misses one.",
                     "has_other_reading": False,
@@ -345,6 +346,7 @@ class FakeLLM:
                 }
             return {
                 "idea_units": [{"unit": u, "present": ok} for u in units],
+                "answers_some": ok,
                 "verdict": "pass" if ok else "fail",
                 "note": "ok" if ok else "missing the mechanism",
             } | (
@@ -352,6 +354,7 @@ class FakeLLM:
                     "has_other_reading": False,
                     "other_reading": None,
                     "grade": self.stage2,
+                    "doubt": "right",
                     "reason": "fine",
                 }
                 if ok

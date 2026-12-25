@@ -12,4 +12,6 @@ A **split** gives each independent idea on a free-recall card its own question a
 
 A **slip** is a misread or input mistake confirmed by the learner. The grade stays on the attempt, but Learn excludes the slip when looking for repeated misses.
 
+A **detail** is an idea listed on a card that its question doesn't ask for. Learn shows a detail the answer left out as an addition and never lowers the grade for it.
+
 A **recall gap** is a missing or misunderstood idea that the original question clearly asked for. A single wrong answer may leave the cause uncertain.

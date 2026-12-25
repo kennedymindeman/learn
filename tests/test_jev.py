@@ -114,18 +114,12 @@ def test_clean_pass_has_no_generated_note(conn, fake, trial):
             "again",
             "Correction: " + "; ".join(IDEAS),
         ),
-        (
-            "partial",
-            "The interface stays the same.",
-            "hard",
-            f"Right: {IDEAS[0]}. Missing: {IDEAS[1]}",
-        ),
     ],
 )
 def test_correction_on_the_first_open_poll(
     conn, fake, trial, monkeypatch, choice, answer, rating, note
 ):
-    trial.result = reply(choice, int(choice == "partial"), 0)
+    trial.result = reply(choice, 0, 0)
     release = threading.Event()
     trial.getresponse = lambda: release.wait(2) and trial
     aid = submit(conn, answer)
@@ -159,6 +153,7 @@ def test_correction_on_the_first_open_poll(
         "possible hint",
         "duplicate",
         "oversize",
+        "partial",
     ],
 )
 def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
@@ -178,6 +173,8 @@ def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
     elif problem == "alternate":
         trial.result = reply("wrong", 0, 0)
         trial.result["answers"]["alternate"]["noul"] = 0.8
+    elif problem == "partial":  # the missing idea may be a detail
+        trial.result = reply("partial", 1, 0)
     elif problem == "hint":
         trial.result = reply("partial", 0, 1)
         trial.result["answers"]["hint0"]["noul"] = 0.7
