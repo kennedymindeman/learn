@@ -1245,63 +1245,65 @@ private struct FeedbackView: View {
   }
 
   var scroll: some View {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          verdict
-          if unavailable {
-            Button("Try loading the grade again") { model.retryFeedback() }
-              .buttonStyle(QuietButtonStyle(color: .sage))
-              .disabled(model.busy)
-          }
-          Prompt(
-            model: model, original: step.prompt ?? "", reworded: snap?.reworded,
-            font: .system(size: 15), color: .text2
-          )
-          .padding(.top, 2)
-          if step.type == "mc" {
-            options  // the right option is marked there: no Reference box repeating it
-          } else {
-            mine
-            if asked { question } else { followUp }
-            if snap?.hidesReference != true {
-              AnswerBox(
-                label: "Reference", text: snap?.submitted?.reference ?? "", fill: .s1,
-                stroke: .line, labelColor: .text2
-              )
-              .accessibilityIdentifier("reference")
-            }
-          }
-          if almost || (wrong && feedback?.isIncomplete == true), let note = feedback?.note, !note.isEmpty {
-            Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
-          }
-          if snap?.hidesReference != true, let why = snap?.submitted?.explanation, !why.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-              Kicker(text: "Why", symbol: "lightbulb")
-              Collapsible(id: "explanation") {
-                RichText(text: why, font: .system(size: 15), color: .text2)
-              }
-            }
-            .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("explanation")
-          }
-          if snap?.followUp == nil {
-            OtherWays(
-              model: model, snap: snap, focused: $asking, tutor: !failed, opened: $tutorOpen)
-          }
-          if let line = footnote {
-            Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
-              .contentTransition(.identity)  // swaps at once, like the verdict
-              .accessibilityIdentifier("footnote")
-          }
-          if let error = model.error, model.retryReason == nil { ErrorNote(text: error) }
+    ScrollView {
+      VStack(alignment: .leading, spacing: 10) {
+        verdict
+        if unavailable {
+          Button("Try loading the grade again") { model.retryFeedback() }
+            .buttonStyle(QuietButtonStyle(color: .sage))
+            .disabled(model.busy)
         }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
+        Prompt(
+          model: model, original: step.prompt ?? "", reworded: snap?.reworded,
+          font: .system(size: 15), color: .text2
+        )
+        .padding(.top, 2)
+        if step.type == "mc" {
+          options  // the right option is marked there: no Reference box repeating it
+        } else {
+          mine
+          if asked { question } else { followUp }
+          if snap?.hidesReference != true {
+            AnswerBox(
+              label: "Reference", text: snap?.submitted?.reference ?? "", fill: .s1,
+              stroke: .line, labelColor: .text2
+            )
+            .accessibilityIdentifier("reference")
+          }
+        }
+        if almost || (wrong && feedback?.isIncomplete == true), let note = feedback?.note,
+          !note.isEmpty
+        {
+          Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
+        }
+        if snap?.hidesReference != true, let why = snap?.submitted?.explanation, !why.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            Kicker(text: "Why", symbol: "lightbulb")
+            Collapsible(id: "explanation") {
+              RichText(text: why, font: .system(size: 15), color: .text2)
+            }
+          }
+          .padding(14).frame(maxWidth: .infinity, alignment: .leading).card()
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("explanation")
+        }
+        if snap?.followUp == nil {
+          OtherWays(
+            model: model, snap: snap, focused: $asking, tutor: !failed, opened: $tutorOpen)
+        }
+        if let line = footnote {
+          Text(line).font(.system(size: 13)).foregroundStyle(Color.text3).padding(.horizontal, 4)
+            .contentTransition(.identity)  // swaps at once, like the verdict
+            .accessibilityIdentifier("footnote")
+        }
+        if let error = model.error, model.retryReason == nil { ErrorNote(text: error) }
       }
-      .fadesAtBottom()
-      .scrollDismissesKeyboard(.interactively)
-      .scrollIndicatorsFlash(onAppear: true)
-      .sensoryFeedback(trigger: shown) { Feedback.haptic(from: $0, to: $1) }
+      .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
+    }
+    .fadesAtBottom()
+    .scrollDismissesKeyboard(.interactively)
+    .scrollIndicatorsFlash(onAppear: true)
+    .sensoryFeedback(trigger: shown) { Feedback.haptic(from: $0, to: $1) }
   }
 
   /// The follow-up, asked in place of the result.

@@ -454,7 +454,8 @@ struct APIClient {
   static let noSession = "no such session"
 
   func next(_ session: Int, leaving: Int?) async throws -> Step {
-    try await call("POST", "sessions/\(session)/next", ["leaving": leaving.map { $0 as Any } ?? NSNull()])
+    try await call(
+      "POST", "sessions/\(session)/next", ["leaving": leaving.map { $0 as Any } ?? NSNull()])
   }
 
   func submit(_ session: Int, step: Int, answer: String, client: [String: Any]) async throws
