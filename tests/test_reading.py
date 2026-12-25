@@ -553,10 +553,15 @@ def test_dont_get_it_on_a_guess_never_sends_its_held_answer(conn, book, fake, mo
     assert answer in fake.prompts[-1] and "a guess before reading" in fake.prompts[-1]
 
 
-def test_a_taken_back_step_refuses_late_per_step_requests(http, conn, book, fake):
+def test_a_taken_back_step_gives_nothing_away(http, conn, book, fake, monkeypatch):
     """A held guess left open, its session replaced: recovery takes its step back with no
-    session, so it no longer reads as held. A late "I don't get this" or spoken answer on it
-    is refused like a late submit, and sends nothing."""
+    session, so it no longer reads as held. A late "I don't get this" on it is refused like
+    a late submit, and sends nothing. A late spoken answer is written out, since the phone
+    may still show the question, but Whisper gets no prompt that could steer it to the
+    held answer."""
+    heard = []
+    monkeypatch.setattr(speech, "whisper",
+                        lambda samples, prompt: heard.append(prompt) or [segment(" a guess")])
     sid = session.start(conn, section=section(conn, 0))
     step = session.next_step(conn, sid)
     assert step["held"]
@@ -567,7 +572,8 @@ def test_a_taken_back_step_refuses_late_per_step_requests(http, conn, book, fake
     for _ in range(2):
         assert http("POST", f"/steps/{step['step_id']}/confusing", {})[0] == 409
         assert http("POST", f"/steps/{step['step_id']}/transcribe", wav(2.0),
-                    {"Content-Type": "audio/wav"})[0] == 409
+                    {"Content-Type": "audio/wav"}) == (200, {"text": "a guess"})
+    assert heard == ["", ""]
     with pytest.raises(LookupError):
         session.submit(conn, sid, step["step_id"], "a guess")
     assert len(fake.prompts) == sent

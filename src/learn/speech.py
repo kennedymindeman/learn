@@ -128,12 +128,12 @@ def vocabulary(prompt: str, cards: list[str], answer: str) -> str:
 
 
 def _card(conn, step_id: int):
-    """The card a question step asks, as he sees it, for its vocabulary prompt."""
+    """The card a question step asks, as he sees it, for its vocabulary prompt. None for a
+    step taken back (session.TAKEN_BACK) while a client still shows it: what he said is
+    written out so he keeps it, but a held guess no longer reads as held, so no card."""
     step = conn.execute("SELECT * FROM steps WHERE id = ?", (step_id,)).fetchone()
     if step is None:
         raise KeyError(step_id)
-    if step["done_at"] and not step["served_at"]:  # session.TAKEN_BACK: refused like a submit
-        raise LookupError("no open question with that id")
     only = "only a free-recall or exact question takes a spoken answer"
     if step["kind"] != "question" or step["body"]:  # body: a guess
         raise ValueError(only)
@@ -144,12 +144,12 @@ def _card(conn, step_id: int):
     card = dict(reading.shown(conn, card)) | ({"answer": ""} if reading.held(conn, step) else {})
     if card["kind"] == "mc":
         raise ValueError(only)
-    return card
+    return None if step["done_at"] and not step["served_at"] else card
 
 
 def transcribe(conn, step_id: int | None, wav: bytes) -> str:
-    """What he said in answer to a question step, or with no step (a word to look up,
-    with no vocabulary prompt); "" when he said nothing."""
+    """What he said in answer to a question step, or with no step (a word to look up);
+    "" when he said nothing. No step, or one taken back, gets no vocabulary prompt."""
     card = None if step_id is None else _card(conn, step_id)
     samples = pcm(wav)
     loud = loud_frames(samples)
