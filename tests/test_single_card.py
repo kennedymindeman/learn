@@ -51,7 +51,7 @@ def scheduled(conn, prompt, due=None, **fields):
     n = conn.execute("SELECT count(*) FROM cards").fetchone()[0]
     cid = store.add_card(conn, prompt, "A", "test", idea_units=["u"], **fields)
     at = store.now() - timedelta(days=60 - n)
-    store.record_review(conn, cid, Rating.Good, "", at=at, origin="import")
+    store.record_review(conn, cid, Rating.Good, "", at=at, origin="lesson")
     if due is not None:
         with conn:
             conn.execute(

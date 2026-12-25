@@ -1235,6 +1235,54 @@ def test_lost_timing_reply_never_changes_a_grade(one_review, conn, monkeypatch, 
     assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Good
 
 
+def test_lost_next_replies_skip_no_card(conn, fake, monkeypatch):
+    """Next again after a lost reply shows the card that was missed, and Back what was seen."""
+    for n in range(4):  # only imported: each is shown before it is asked
+        cid = store.add_card(conn, f"new {n}?", "A", "src", idea_units=["X"])
+        at = store.now() - timedelta(days=60 - n)
+        store.record_review(conn, cid, Rating.Good, "", at=at, origin="import")
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(0))  # as after a long stall
+    sent = []
+
+    def lose_every_other(route):
+        sent.append(route.request.post_data_json["leaving"])
+        if len(sent) % 2:
+            route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+
+    def drive(page):
+        card = page.locator("#card")
+        page.route("**/next", lose_every_other)
+        page.reload()  # the first call's reply is lost too
+        for n in range(4):
+            expect(page.locator("#note.error")).to_be_visible()
+            page.locator("#next").dispatch_event("click")
+            expect(card).to_contain_text(f"new {n}?")
+            if n == 1:  # looking back sends nothing, and Next returns to this card
+                command(page, "Back")
+                expect(card).to_contain_text("new 0?")
+                command(page, "Next card")
+                expect(card).to_contain_text("new 1?")
+                assert len(sent) == 4
+            if n < 3:
+                command(page, "Next card")
+        assert sent[:2] == [None, None] and sent[2::2] == sent[3::2]
+        assert len(set(sent)) == 4
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(
+        monkeypatch,
+        ["review"],
+        (390, 844),
+        drive,
+        expected={"Failed to load resource: net::ERR_FAILED"},
+    )
+    assert conn.execute("SELECT count(*) FROM steps").fetchone()[0] == 4
+
+
 def test_lost_submission_recovers_saved_answer(one_review, monkeypatch):
     submitted = []
 

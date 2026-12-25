@@ -23,8 +23,9 @@ BUDGET_MIN, BUDGET_MAX = 5, 60
 BUDGET_LOWER = 0.8  # after a day that ends with reviews left undone
 BUDGET_RAISE_AFTER = 7  # days running with due reviews all done, then one minute more
 FORECAST_WEEKS = 4
-RETRY_GAP = 3  # other cards between a miss and its retry
+RETRY_GAP = 3  # other cards between a miss and its retry, or a card shown and asked
 EXPLAIN_SECONDS = 20  # reading time per explanation card
+SHOWN_AGAIN = timedelta(seconds=1)  # a next call this soon repeats a shown card
 QUESTION_SECONDS = 45  # per question until attempts are timed
 STALE_AFTER = timedelta(minutes=30)  # an idle session's open cards can be reclaimed
 MAX_GRADE_TRIES = 3  # then the attempt waits for a manual grade
@@ -260,7 +261,7 @@ def question_seconds(conn) -> float:
 def _reviews_served_today(conn) -> int:
     return conn.execute(
         "SELECT count(*) FROM steps WHERE lesson_id IS NULL AND retry = 0"
-        f" AND served_at >= ? AND {reading.NOT_BOOK}",
+        f" AND kind = 'question' AND served_at >= ? AND {reading.NOT_BOOK}",
         (store.midnight(conn),),
     ).fetchone()[0]
 
@@ -292,15 +293,47 @@ def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
 
 
+def _in_turn(conn, due) -> tuple[list, list, list]:
+    """Due cards split by how a session serves them, each part in the order given: ones to
+    ask (first those shown RETRY_GAP cards ago or more, then those he has answered before),
+    never-answered ones to show, and ones shown too recently to ask yet."""
+    unanswered = store.never_answered(conn)
+    shown = {
+        s["card_id"]: s
+        for s in conn.execute(
+            "SELECT * FROM steps WHERE kind = 'explain' AND lesson_id IS NULL"
+        )
+    }
+    ready, answered, new, waiting = [], [], [], []
+    for card in due:
+        if card["id"] not in unanswered:
+            answered.append(card)
+        elif (step := shown.get(card["id"])) is None:
+            new.append(card)
+        else:
+            since = conn.execute(
+                "SELECT 1 FROM steps WHERE (served_at, id) > (?, ?) LIMIT ?",
+                (step["served_at"], step["id"], RETRY_GAP),
+            ).fetchall()
+            (ready if len(since) == RETRY_GAP else waiting).append(card)
+    return ready + answered, new, waiting
+
+
+def _askable(conn, due) -> list:
+    """The due cards a single session may ask: none that he has yet to be shown."""
+    ask, _, waiting = _in_turn(conn, due)
+    return ask + waiting
+
+
 def upcoming(conn, until: datetime, limit: int) -> list[dict]:
-    """Up to `limit` reviews a new session could serve by `until`: the ones due now, in
-    serving order, then the rest as they come due. Changes nothing, and gives the question
+    """Up to `limit` reviews a new single session could serve by `until`: the ones due now,
+    in serving order, then the rest as they come due. Changes nothing, and gives the question
     alone. Today's review cap doesn't count: `until` may be another day."""
-    now = _due(conn, restarting=True)
+    now = _askable(conn, _due(conn, restarting=True))
     seen = {c["id"] for c in now}
     later = [
         c
-        for c in _due(conn, until.astimezone(UTC), restarting=True)
+        for c in _askable(conn, _due(conn, until.astimezone(UTC), restarting=True))
         if c["id"] not in seen
     ]
     later.sort(key=lambda c: (c["due"], c["id"]))
@@ -727,7 +760,9 @@ def _pick(conn, sid):
     """Choose a ready repair, a retry of this session's own miss whose gap has passed, a
     due review, a ready retry left over from another session or from before this one sat
     idle, a lesson step (only when no reviews can be served; a new lesson only within the
-    budget), then a remaining retry or a repair deferred from an earlier session.
+    budget), then a remaining retry or a repair deferred from an earlier session. A
+    never-answered card is shown before it is asked (_in_turn); shown too recently, it
+    is asked last.
     A section break serves only its own steps, and a single session one due review."""
     single = conn.execute(
         "SELECT card_id FROM single_sessions WHERE session_id = ?", (sid,)
@@ -760,9 +795,10 @@ def _pick(conn, sid):
         if r["missed_at"] and r["missed_at"] >= back and r["id"] in ready:
             return r["id"]
     room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
-    due = _due(conn)
+    ask, new, waiting = _in_turn(conn, _due(conn))
+    due = ask + new
     if due and room:
-        return _add_review(conn, sid, due[0]["id"])
+        return _add_review(conn, sid, due[0]["id"], show=not ask)
     if ready:
         return ready[0]
     if not (due and room):  # new material waits while reviews are behind
@@ -786,30 +822,37 @@ def _pick(conn, sid):
                     (now, now, step["id"]),
                 )
             return step["id"]
+    if waiting and room and not (retries or deferred):
+        return _add_review(conn, sid, waiting[0]["id"])
     return retries[0]["id"] if retries else deferred
 
 
-def _add_review(conn, sid, card_id) -> int:
-    """Part of the caller's transaction: a step asking a due card."""
+def _add_review(conn, sid, card_id, show=False) -> int:
+    """Part of the caller's transaction: a step asking a due card or, with `show`, giving
+    its question and answer to read. That one is an explanation, which every client draws."""
+    kind, body = "question", ""
+    if show:
+        card = reading.shown(conn, store.get_card(conn, card_id))
+        kind, body = "explain", f"{card['prompt']}\n\nAnswer: {card['answer']}"
     return conn.execute(
-        "INSERT INTO steps (session_id, kind, card_id) VALUES (?,?,?)",
-        (sid, "question", card_id),
+        "INSERT INTO steps (session_id, kind, body, card_id) VALUES (?,?,?,?)",
+        (sid, kind, body, card_id),
     ).lastrowid
 
 
 def _pick_single(conn, sid, card_id) -> int | None:
     """Part of the caller's transaction. A single session's one review: `card_id` if it
-    can be served now, else the next due one, within the daily cap. Once that is answered
-    the session is over, and ends, so a later session can take the retry of a miss at once.
-    A card taken back unanswered doesn't count as served: the session, unless it was ended,
-    serves it again if it can."""
+    can be served now, else the next due one, within the daily cap, and never a card he
+    has yet to be shown (_askable). Once that is answered the session is over, and ends, so
+    a later session can take the retry of a miss at once. A card taken back unanswered
+    doesn't count as served: the session, unless it was ended, serves it again if it can."""
     if _serial(conn, sid):
         conn.execute(
             "UPDATE sessions SET ended_at = ? WHERE id = ?",
             (store.now().isoformat(), sid),
         )
         return None
-    due = [c["id"] for c in _due(conn)]
+    due = [c["id"] for c in _askable(conn, _due(conn))]
     if not due or _reviews_served_today(conn) >= DAILY_REVIEW_CAP:
         return None
     if card_id not in due:
@@ -938,12 +981,48 @@ def _take_back(conn, sid, step) -> tuple[int | None, int]:
     return None, 1
 
 
-def next_step(conn, sid: int) -> dict | None:
+def _latest(conn, sid):
+    """The step this session served last, or None."""
+    return conn.execute(
+        "SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+        " ORDER BY served_at DESC, id DESC LIMIT 1",
+        (sid,),
+    ).fetchone()
+
+
+def _missed(conn, sid, leaving) -> int | None:
+    """The step this session served since `leaving`, which a client still leaving that one
+    never got: its reply was lost, or this call is a late duplicate. None when there is
+    none, so the client moves on. `leaving` is as in next_step."""
+    last = _latest(conn, sid)
+    if leaving is None or last is None or last["id"] == leaving:
+        return None
+    left = conn.execute(
+        "SELECT coalesce(served_at, done_at) FROM steps WHERE id = ?", (leaving,)
+    ).fetchone()
+    if left and left[0]:
+        return last["id"] if last["served_at"] >= left[0] else None
+    # The client holds no card (a page just loaded), or one put back to be served again,
+    # which has no time to compare. An answer shows the last step did reach him.
+    answered = conn.execute(
+        "SELECT 1 FROM attempts WHERE step_id = ?", (last["id"],)
+    ).fetchone()
+    return None if answered else last["id"]
+
+
+def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
     """Move on from the current card and serve the next; None when nothing is left now.
 
     An unanswered question is served again: every question needs an attempt.
     Explanation-type steps count as seen once served.
+
+    `leaving` is the step the client has on screen, 0 when it has none yet. If a later one
+    was already served, the client gets that one and nothing moves on (_missed). None: a
+    client that doesn't say. A call from one within SHOWN_AGAIN of a never-answered card
+    being shown gets it again: it overlapped the call that showed it, or its reply was
+    lost, and that card is never shown later.
     """
+    called = store.now()
     served = _serial(conn, sid)  # a concurrent call that serves first changes this
     _touch(conn, sid)
     now = store.now().isoformat()
@@ -952,6 +1031,8 @@ def next_step(conn, sid: int) -> dict | None:
         " AND done_at IS NULL",
         (sid,),
     ).fetchone()
+    # After reading `current`: a step served in between is then missed, not moved on from.
+    missed = _missed(conn, sid, leaving)
     if _ended(conn, sid):  # replaced or ended: its open card went back for others
         return None
     if (
@@ -961,12 +1042,22 @@ def next_step(conn, sid: int) -> dict | None:
         ).fetchone()
     ):
         recover(conn)  # its card may be left open in a session that has since stopped
-    step_id, held = None, None
-    if current:
+    step_id, held = missed, None
+    if not current and leaving is None:
+        last = _latest(conn, sid)
+        if (
+            last
+            and (last["kind"], last["lesson_id"]) == ("explain", None)
+            and abs(called - datetime.fromisoformat(last["served_at"])) < SHOWN_AGAIN
+        ):
+            step_id = last["id"]
+    if current and missed in (None, current["id"]):
         att = conn.execute(
             "SELECT * FROM attempts WHERE step_id = ?", (current["id"],)
         ).fetchone()
-        if att is None and current["kind"] in ("guesses", "words"):  # moving on: seen
+        if missed and (att or current["kind"] != "question"):
+            pass  # served again as it is
+        elif att is None and current["kind"] in ("guesses", "words"):  # moving on: seen
             with conn:
                 conn.execute(
                     "UPDATE steps SET done_at = ? WHERE id = ?", (now, current["id"])
@@ -976,7 +1067,7 @@ def next_step(conn, sid: int) -> dict | None:
             # since): taken back and served again once that is answered. Decided below,
             # with the pick, under the write lock: another next call or a submit may act
             # first.
-            held = current
+            step_id, held = None, current
         elif att is None:
             step_id = current["id"]
         elif att["grade_status"] == "failed" and att["final"] is None:
@@ -1013,19 +1104,20 @@ def next_step(conn, sid: int) -> dict | None:
                 elif (
                     _serial(conn, sid) != served
                 ):  # a concurrent move served one: the same card
-                    step_id = conn.execute(
-                        "SELECT id FROM steps WHERE session_id = ? ORDER BY"
-                        " served_at DESC, id DESC LIMIT 1",
-                        (sid,),
-                    ).fetchone()[0]
+                    step_id = _latest(conn, sid)["id"]
                 else:
                     step_id = _pick(conn, sid)
                 if step_id is not None and _serial(conn, sid) == served:
+                    at = store.now()  # not `now`: the lock can take a while
+                    if last := _latest(conn, sid):  # later, even if the clock went back
+                        before = datetime.fromisoformat(last["served_at"])
+                        at = max(at, before + timedelta(microseconds=1))
+                    at = at.isoformat()
                     conn.execute(
                         "UPDATE steps SET session_id = ?, served_at = ?, done_at = CASE"
                         " WHEN kind IN ('question', 'guesses', 'words') THEN NULL ELSE ? END"
                         " WHERE id = ?",
-                        (sid, now, now, step_id),
+                        (sid, at, at, step_id),
                     )
             if step_id is None:
                 return None
@@ -1037,6 +1129,8 @@ def next_step(conn, sid: int) -> dict | None:
         out["diagram"] = diagram
     if step["kind"] == "guesses":  # a section break's guesses, beside their answers
         return out | {"guesses": json.loads(step["body"])}
+    if step["kind"] == "explain" and step["lesson_id"] is None:  # a shown card
+        return out | {"body": step["body"], "lesson": False}
     if step["kind"] != "question":
         return out | {"body": step["body"]}
     return out | _served_question(conn, sid, step)
