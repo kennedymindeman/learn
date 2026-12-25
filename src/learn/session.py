@@ -1220,16 +1220,20 @@ def _spawn_grade(conn, aid) -> bool:
 
 
 def _complete_marks(units, marks):
-    """Every listed idea exactly once per occurrence, in any order."""
+    """Every listed idea exactly once per occurrence, in any order, and present unless it's
+    a detail the question doesn't ask for."""
     if not units or not isinstance(marks, list) or len(marks) != len(units):
         return False
-    return sorted(
-        m["unit"]
-        for m in marks
-        if isinstance(m, dict)
+    if not all(
+        isinstance(m, dict)
         and isinstance(m.get("unit"), str)
-        and m.get("present") is True
-    ) == sorted(units)
+        and isinstance(m.get("present"), bool)
+        for m in marks
+    ):
+        return False
+    return sorted(m["unit"] for m in marks) == sorted(units) and not grading._unmarked(
+        grading._required(units, marks), marks
+    )
 
 
 def _repeat_grade(conn, card, att):
@@ -1596,7 +1600,7 @@ def _check_probe(conn, aid):
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     p = json.loads(att["probe"])
     p["given"] = att["answer"]
-    p["marks"], p["required"], _ = _attempt_ideas(conn, card, att)
+    p["marks"], p["required"], *_ = _attempt_ideas(conn, card, att)
     grade = None
     try:
         if shown := grading.check_probe(card, p, att["probe_answer"]):
@@ -1983,20 +1987,31 @@ def _set_grade(conn, aid, grade, client):
 
 
 def _feedback_marks(conn, card, att):
-    marks, _, incomplete = _attempt_ideas(conn, card, att)
-    return marks, incomplete
+    """The marks to show, whether a required idea is missing, and the details left out.
+    A left-out detail isn't among the marks, so no client can show it as missing."""
+    marks, _, incomplete, details = _attempt_ideas(conn, card, att)
+    names = {grading._norm(d) for d in details}
+    if names:
+        marks = [m for m in marks if grading._norm(m["unit"]) not in names]
+    return marks, incomplete, details
+
+
+def _result(att, incomplete):
+    """The one result every client shows. Hard alone can be a hesitant pass, a right pick or
+    a near miss; only a missing required idea makes it Almost."""
+    if att["final"] is None:
+        return None
+    if att["final"] == Rating.Again:
+        return "incorrect"
+    return "almost" if att["final"] == Rating.Hard and incomplete else "correct"
 
 
 def _attempt_ideas(conn, card, att):
-    """Include required ideas the grader skipped, without changing the stored marks."""
+    """Include required ideas the grader skipped, without changing the stored marks.
+    Returns the marks, the required ideas, whether one is missing, and the details left out."""
     marks = json.loads(att["idea_units"] or "null")
-    if (
-        att["proposed"] != Rating.Hard
-        or att["other_reading"]
-        or card["kind"] != "free"
-        or marks is None
-    ):
-        return marks, [], False
+    if att["other_reading"] or card["kind"] != "free" or marks is None:
+        return marks, [], False, []
     # An explanation edit leaves the original requirements intact. If the
     # requirements changed, use only the ideas recorded with this attempt.
     probe = json.loads(att["probe"] or "{}")
@@ -2013,12 +2028,15 @@ def _attempt_ideas(conn, card, att):
     ):
         units = []
     required = grading._required(units, marks)
+    details = grading.missing_details(units, marks)
+    if att["proposed"] != Rating.Hard:
+        return marks, required, False, details
     missing = grading._unmarked(required, marks)
     named = {grading._norm(m["unit"]) for m in marks}
     for unit in missing:
         if grading._norm(unit) not in named:
             marks.append({"unit": unit, "present": False})
-    return marks, required, bool(missing)
+    return marks, required, bool(missing), details
 
 
 def _clarity(att, guess=None):
@@ -2050,13 +2068,15 @@ def _view(conn, att) -> dict:
             "SELECT * FROM review_logs WHERE id = ?", (att["review_log_id"],)
         ).fetchone()
     )
-    marks, incomplete = _feedback_marks(conn, card, att)
+    marks, incomplete, details = _feedback_marks(conn, card, att)
     name = lambda r: r is not None and Rating(r).name.lower() or None
     return {
         "attempt_id": att["id"],
         "grade_status": att["grade_status"],
         "proposed": name(att["proposed"]),
         "final": name(att["final"]),
+        # correct, almost or incorrect; null until there is a grade.
+        "result": _result(att, incomplete),
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
         "note": att["reason"],
@@ -2064,6 +2084,7 @@ def _view(conn, att) -> dict:
         "tutor_question": None if guess else lessons.tutor_question(card, att),
         "repair_available": not guess and repairs.available(conn, card, att, step),
         "idea_units": marks,
+        "details": details,  # left out, but not asked for: an addition, not a correction
         "incomplete": incomplete,
         "other_reading": att["other_reading"],
         "answer": att["answer"],

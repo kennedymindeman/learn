@@ -7,7 +7,7 @@ from fsrs import Rating
 from learn import llm
 from learn.writing import PLAIN
 
-PROMPT_VERSION = "grade-v10"
+PROMPT_VERSION = "grade-v11"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
@@ -31,8 +31,8 @@ RULES = (
   generic answer that is true and on the question's topic is close, not a pass. Example:
   Q "Why does reassigning math.sqrt affect other files?" A "because Python is dynamic" is
   close: true and on topic, but it names no mechanism.
-- Extra correct material earns nothing. An answer that omits a required idea, or only
-  gestures at it, is close at best.
+- Extra correct material earns nothing. An answer that omits an idea the question asks for,
+  or only gestures at it, is close at best.
 - Extra wrong material counts against: a wrong claim about the same idea fails the answer.
 - For code, line-by-line narration ("it sets x, then loops...") scores below a purpose-level
   answer ("it retries until the lock is free") and is close at best if the purpose is missing.
@@ -41,7 +41,10 @@ RULES = (
   change behavior in files you didn't edit?" unit "calls look up sqrt on the shared math
   module object" is present in "The code and math is shared between files."
 - Only what the question asks for is required. Names, terms, examples and contrast cases in
-  the reference that the question doesn't ask about are not required."""
+  the reference that the question doesn't ask about are not required. A unit that bundles
+  one in is present once the answer states the part the question asks for, in plain or rough
+  words. Example: Q "What is a duvet cover?" unit "a removable washable fabric case for a
+  duvet" is present in "the cloth bag you put a duvet in"."""
     + PLAIN
 )
 
@@ -63,16 +66,27 @@ Required idea units:
 {units}
 Answer given: {given}
 
-First decide, for each required idea unit, whether the answer states it (present) or not
-(absent). In each mark, copy the unit's text exactly as it is listed above. Then give one
-verdict:
-pass: every required idea unit is present and there is no wrong claim about them.
+First decide, for each idea unit, whether the question's wording asks for it (asked). Read
+the question alone, as someone who hasn't seen the reference. Would a fair tutor say that an
+answer without this idea hasn't answered the question?
+asked true: the main point, and every part the wording calls for. "How do X and Y differ?"
+  asks for both sides, "which two cases?" for both, "what and why?" for the reason too. A
+  "why" asks for the direct reason: when units are steps of one explanation, only the step
+  that answers the question is asked, and the steps behind it are details.
+asked false: a detail that only adds to a complete answer, such as a name, an example, a
+  flag or prefix, how a stated cause works underneath, what lies behind it or follows from it,
+  or a contrast case the wording never mentions.
+At least one unit is always asked. Don't let the answer given change what is asked.
+Then decide whether the answer states each unit (present) or not (absent). In each mark,
+copy the unit's text exactly as it is listed above. Then give one verdict, where a missing
+detail never counts against the answer:
+pass: every asked idea unit is present and there is no wrong claim about them.
 close: the answer addresses what the question asks and says something true and relevant
-  about it, but omits a required idea or only gestures at it.
+  about it, but omits an asked idea or only gestures at it.
 fail: a wrong claim about the idea, an answer about a different concept, a blank, or a
   non-answer such as "I don't know".
 Unsure between pass and close: close. Unsure between close and fail: close.
-For close or fail, give just the missing idea or correction in one short sentence.
+For close or fail, give just the missing asked idea or correction in one short sentence.
 Aim for 12 words. Skip grading commentary. The learner sees the reference answer.
 For a pass or another valid reading, set "note" to "".
 Second reading: when the answer doesn't pass but is right under another reasonable reading
@@ -84,11 +98,11 @@ about a different concept, has none: has_other_reading false, other_reading null
 Only after deciding pass, rate it Hard, Good, or Easy.
 Good is the default and should be most answers. Hard: correct but hesitant, partly
 garbled, or barely enough. Easy: complete, precise, and confident with nothing to fix.
-It already states every required idea, so a short answer is not "barely enough": a terse
+It already states every asked idea, so a short answer is not "barely enough": a terse
 answer that states every idea, even in a few words, is Good.
 
 For a close answer without a second reading, including a pass lowered to close for an
-absent idea, check whether the answer implies a required idea you marked absent.
+absent idea, check whether the answer implies an asked idea you marked absent.
 If so, write one short follow-up question that tests only that unit,
 answerable in a few words, that neither states nor hints at the unit. Example: Q "Why does
 a type -> item ID -> setting folder tree fight you when you want peak value for every item at
@@ -98,7 +112,7 @@ or hard in that tree?" expects "easy: the tree already groups by type". A unit t
 says nothing toward is not implied.
 
 Reply with only a JSON object:
-{{"idea_units": [{{"unit": "...", "present": true}}], "verdict": "pass|close|fail",
+{{"idea_units": [{{"unit": "...", "asked": true, "present": true}}], "verdict": "pass|close|fail",
   "note": "a short correction or an empty string",
   "has_other_reading": true or false, "other_reading": null or "..."}}
 For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
@@ -174,15 +188,35 @@ def _unmarked(units, marks) -> list:
     return [u for u in units if seen.get(_norm(u)) != {True}]
 
 
-def _required(units, marks) -> list:
-    """The card's required units; with none listed, the ideas the grader named, each once
-    by name as `_unmarked` matches them."""
+def _listed(units, marks) -> list:
+    """The card's units; with none listed, the ideas the grader named, each once by name as
+    `_unmarked` matches them."""
     if units:
         return units
     named = {}
     for m in marks:
         named.setdefault(_norm(m["unit"]), m["unit"])
     return list(named.values())
+
+
+def _required(units, marks) -> list:
+    """The listed units the question asks for. Only marks that all say asked false make a
+    unit a detail, so a malformed, missing or contradicting mark keeps it required. A question
+    asks for something: when every unit is marked a detail, all of them stay required."""
+    units = _listed(units, marks)
+    asked = {}
+    for m in marks:
+        asked.setdefault(_norm(m["unit"]), []).append(m.get("asked") is not False)
+    return [u for u in units if any(asked.get(_norm(u), [True]))] or units
+
+
+def missing_details(units, marks) -> list:
+    """The listed units the answer left out that the question doesn't ask for: shown as an
+    addition, never held against the answer."""
+    required = {_norm(u) for u in _required(units, marks)}
+    return [
+        u for u in _unmarked(_listed(units, marks), marks) if _norm(u) not in required
+    ]
 
 
 def _credit(units, marks) -> tuple[int, int]:
@@ -390,12 +424,15 @@ def grade(card, given: str) -> dict:
         # With no units listed, the ideas the grader named are the required ones.
         unmarked = _unmarked(_required(units, marks), marks)
         verdict = str(r1["verdict"]).strip().lower()
+        reason = _text(r1.get("note"))
+        # A close answer that lacks only details has every idea the question asks for.
+        if verdict == "close" and not unmarked and missing_details(units, marks):
+            verdict, reason = "pass", ""
         missed = {
             "pass": Rating.Hard if unmarked else None,
             "close": Rating.Hard,
             "fail": Rating.Again,
         }[verdict]
-        reason = _text(r1.get("note"))
         # A pass, even one lowered to Hard for a missing unit, has no second reading.
         if other := verdict != "pass" and _reading(r1):
             out["other_reading"], missed = other, Rating.Hard
