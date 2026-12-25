@@ -1,4 +1,5 @@
 """Open-ended sessions: due reviews first, then lesson cards, until the learner stops.
+A card missed in a session comes back in it after RETRY_GAP others, ahead of due reviews.
 
 Answers are graded in the background. A grade takes effect once he has moved on to the
 next card and the grade exists, whichever comes last; an override replaces it, even later.
@@ -10,6 +11,7 @@ import math
 import statistics
 import threading
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 
 from fsrs import Card, Rating, Scheduler
 
@@ -436,6 +438,33 @@ def _serial(conn, sid) -> int:
     ).fetchone()[0]
 
 
+def _place(conn, step) -> int:
+    """What _serial was once `step` was served."""
+    return conn.execute(
+        "SELECT count(*) FROM steps WHERE session_id = ? AND (served_at, id) <= (?, ?)",
+        (step["session_id"], step["served_at"], step["id"]),
+    ).fetchone()[0]
+
+
+def _back_at(conn, sid) -> str:
+    """When he last came back to the session after it sat idle, "" if it never did. Read
+    from what it served and he answered: last_seen_at already holds the current call."""
+    times = [
+        r[0]
+        for r in conn.execute(
+            "SELECT served_at FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+            " UNION SELECT received_at FROM attempts WHERE session_id = ? ORDER BY 1",
+            (sid, sid),
+        )
+    ]
+    back = ""
+    for before, after in pairwise([*times, store.now().isoformat()]):
+        gap = datetime.fromisoformat(after) - datetime.fromisoformat(before)
+        if gap >= STALE_AFTER:
+            back = after
+    return back
+
+
 # Like store.scheduler, without fuzzing, so a forecast is the same each time it is asked.
 _forecaster = Scheduler(
     desired_retention=store.scheduler.desired_retention,
@@ -728,10 +757,12 @@ def _repair_turn(conn, sid):
 
 
 def _pick(conn, sid):
-    """Choose a ready repair, a due review, a retry whose gap has passed, a lesson step
-    (only when no reviews can be served; a new lesson only within the budget), then a
-    remaining retry or a repair deferred from an earlier session. A never-answered card
-    is shown before it is asked (_in_turn); shown too recently, it is asked last.
+    """Choose a ready repair, a retry of this session's own miss whose gap has passed, a
+    due review, a ready retry left over from another session or from before this one sat
+    idle, a lesson step (only when no reviews can be served; a new lesson only within the
+    budget), then a remaining retry or a repair deferred from an earlier session. A
+    never-answered card is shown before it is asked (_in_turn); shown too recently, it
+    is asked last.
     A section break serves only its own steps, and a single session one due review."""
     single = conn.execute(
         "SELECT card_id FROM single_sessions WHERE session_id = ?", (sid,)
@@ -747,21 +778,27 @@ def _pick(conn, sid):
     repair, deferred = _repair_turn(conn, sid)
     if repair:
         return repair
-    room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
-    ask, new, waiting = _in_turn(conn, _due(conn))
-    due = ask + new
-    if due and room:
-        return _add_review(conn, sid, due[0]["id"], show=not ask)
     retries, ready = _open_retries(
         conn,
         sid,
         serial,
         conn.execute(
-            "SELECT id, session_id, queued_at_serial, card_id FROM steps WHERE retry = 1"
+            "SELECT id, session_id, queued_at_serial, card_id, (SELECT received_at FROM"
+            " attempts WHERE retry_step_id = steps.id AND session_id = ?) AS"
+            " missed_at FROM steps WHERE retry = 1"
             f" AND served_at IS NULL AND repair_after IS NULL AND {_OPEN_RETRY} ORDER BY id",
-            (_cutoff(),),
+            (sid, _cutoff()),
         ).fetchall(),
     )
+    back = _back_at(conn, sid)  # an earlier miss is left over, like another session's
+    for r in retries:
+        if r["missed_at"] and r["missed_at"] >= back and r["id"] in ready:
+            return r["id"]
+    room = _reviews_served_today(conn) < DAILY_REVIEW_CAP
+    ask, new, waiting = _in_turn(conn, _due(conn))
+    due = ask + new
+    if due and room:
+        return _add_review(conn, sid, due[0]["id"], show=not ask)
     if ready:
         return ready[0]
     if not (due and room):  # new material waits while reviews are behind
@@ -1748,9 +1785,10 @@ def _try_settle(conn, aid):
         _apply(conn, aid)
 
 
-def _apply(conn, aid):
+def _apply(conn, aid, overriding=False):
     """Part of the caller's transaction. Not while a follow-up reply is being checked: its
-    result may change the grade (_probe_job applies it after)."""
+    result may change the grade (_probe_job applies it after). A retry's gap starts at the
+    miss, however late its grade, but at the override with `overriding`."""
     claimed = conn.execute(
         "UPDATE attempts SET settled = 1 WHERE id = ? AND settled = 0"
         " AND moved_on_at IS NOT NULL AND final IS NOT NULL AND"
@@ -1845,7 +1883,7 @@ def _apply(conn, aid):
             commit=False,
         )
     if not passed and not guess and retry_id:
-        _reapply_last_retry(conn, att)
+        _reapply_last_retry(conn, att, overriding)
     elif not passed and not guess and not _miss_overridden(conn, att, card):
         retry_id = conn.execute(
             "INSERT INTO steps (session_id, kind, card_id, item_id, retry, queued_at_serial)"
@@ -1855,7 +1893,9 @@ def _apply(conn, aid):
                 "question",
                 card["id"],
                 step["item_id"],
-                _serial(conn, att["session_id"]),
+                _serial(conn, att["session_id"])
+                if overriding or reading.section_of(conn, att["session_id"])
+                else _place(conn, step),
             ),
         ).lastrowid
     conn.execute(
@@ -1896,14 +1936,14 @@ def _last_retry(conn, att):
     return att, None
 
 
-def _reapply_last_retry(conn, att):
+def _reapply_last_retry(conn, att, overriding):
     """Part of the caller's transaction. A miss whose retry was already served is a miss
     again: its last answered retry decides what follows, a graduation or another retry,
     unless that is already in place."""
     last, waiting = _last_retry(conn, att)
     if waiting is None and last["settled"] and last["review_log_id"] is None:
         conn.execute("UPDATE attempts SET settled = 0 WHERE id = ?", (last["id"],))
-        _apply(conn, last["id"])
+        _apply(conn, last["id"], overriding)
 
 
 def _maybe_complete_item(conn, item_id):
@@ -2067,7 +2107,7 @@ def _set_grade(conn, aid, grade, client):
             (*updates.values(), aid),
         )
     if rescheduled is not False:
-        _apply(conn, aid)
+        _apply(conn, aid, overriding=grade is not None)
     return {"rescheduled": rescheduled} if rescheduled is not None else {}
 
 
