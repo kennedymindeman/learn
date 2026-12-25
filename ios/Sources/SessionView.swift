@@ -1220,7 +1220,9 @@ private struct FeedbackView: View {
             // The keyboard covers the reply's button: bring it up, clear of the fade.
             Task {
               try? await Task.sleep(for: .milliseconds(350))
-              withAnimation(Motion.change(reduce)) { proxy.scrollTo("skipFollowUp", anchor: .bottom) }
+              withAnimation(Motion.change(reduce)) {
+                proxy.scrollTo("skipFollowUp", anchor: .bottom)
+              }
             }
           }
           .onChange(of: replyHeight) {
