@@ -43,7 +43,7 @@ Learn loads the model offline when it shows a review question. A busy, loading o
 You answer every card in the browser; the terminal only starts the session. The flow is the same with either backend: set `LEARN_LLM=copilot` (or leave the `claude` default) before running the command, and that CLI writes the lesson and grades your answers.
 
 - `learn lesson "TARGET"` writes the lesson first, printing its progress in the terminal, then opens its page. `learn lesson --continue ID` does the same for the pieces a lesson left for a follow-up.
-- `learn review` opens the same page with due reviews first, then unfinished lesson cards.
+- `learn review` opens the same page with due reviews first, then unfinished lesson cards. Cards you have answered before come first. A card you never answered in Learn is shown with its answer, then asked about three cards later. A card you miss comes back after three others, ahead of the remaining reviews.
 
 During review, open the command palette with Ctrl+K or Command+K, or tap **Commands** at the top. Type a command and press Enter to run it. Escape returns to the card.
 

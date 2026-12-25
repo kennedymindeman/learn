@@ -1458,6 +1458,9 @@ def tutor_question(card, att):
 def _confused_about(conn, step):
     """What "I don't get this" on a step is about: its mode, the attempt once graded, what
     the model needs to know, and the answer no reply may give away (before answering)."""
+    if step["kind"] == "explain" and step["lesson_id"] is None:
+        # A review card shown before it is first asked (session._in_turn).
+        return "explain", None, None, f"The card he didn't get: {step['body']}"
     if step["kind"] == "explain":
         item = conn.execute(
             "SELECT i.title, l.target FROM items i JOIN lessons l"
