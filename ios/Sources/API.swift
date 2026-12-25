@@ -229,6 +229,21 @@ enum FollowUpCard: Equatable {
   }
 }
 
+/// GET /reviews/upcoming: a card a session would serve by `due`, an ISO 8601 time.
+struct Upcoming: Codable, Equatable {
+  var cardId: Int
+  var prompt: String
+  var due: String
+
+  /// nil for a time that can't be read. ISO8601DateFormatter takes no microseconds.
+  var card: OneCard.Card? {
+    let whole = due.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)
+    return ISO8601DateFormatter().date(from: whole).map {
+      OneCard.Card(id: cardId, prompt: prompt, due: $0)
+    }
+  }
+}
+
 /// GET /today: the daily streak. A day ends at 04:00 local.
 struct TodayStatus: Codable, Equatable {
   var reviewedToday: Bool
@@ -276,6 +291,10 @@ struct LessonStatus: Codable, Equatable {
 protocol SessionAPI {
   /// With `section`, that book section's break instead of a normal session.
   func startSession(replacing old: Int?, section: Int?) async throws -> Int
+  /// A session of one review: `card` if it can still be reviewed, else the next one due.
+  func startOneCard(replacing old: Int?, card: Int?) async throws -> Int
+  /// The cards due by `until`, in the order a session would serve them. Serves nothing.
+  func upcoming(until: Date, limit: Int) async throws -> [OneCard.Card]
   func endSession(_ id: Int) async throws
   /// Whether the server still has the session: a 404 from a session call may be about
   /// something else, such as a card.
@@ -299,6 +318,19 @@ protocol SessionAPI {
 extension APIClient: SessionAPI {}
 
 // MARK: - Client
+
+/// The unit tests run inside the real app, whose saved or default server can be a real one.
+enum TestHost {
+  static var active: Bool {
+    ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+      || NSClassFromString("XCTestCase") != nil
+  }
+
+  /// In a test host only names that can't exist (RFC 6761), which tests answer themselves.
+  static func mayReach(_ url: URL) -> Bool {
+    !active || url.host()?.hasSuffix(".invalid") == true
+  }
+}
 
 struct APIClient {
   var baseURL: String
@@ -348,6 +380,25 @@ struct APIClient {
     body["section"] = section
     let s: Started = try await call("POST", "sessions", body)
     return s.sessionId
+  }
+
+  func startOneCard(replacing old: Int?, card: Int?) async throws -> Int {
+    var body: [String: Any] = ["single": true]
+    body["replaces"] = old
+    body["card_id"] = card
+    let s: Started = try await call("POST", "sessions", body)
+    return s.sessionId
+  }
+
+  func upcoming(until: Date, limit: Int) async throws -> [OneCard.Card] {
+    struct List: Decodable { var cards: [Upcoming] }
+    // A plus sign in a query reads as a space.
+    let time = until.ISO8601Format().replacingOccurrences(of: "Z", with: "%2B00:00")
+    let l: List = try await call("GET", "reviews/upcoming?until=\(time)&limit=\(limit)")
+    let cards = l.cards.compactMap(\.card)
+    // Not one time could be read: that isn't "nothing due".
+    if cards.isEmpty, !l.cards.isEmpty { throw URLError(.cannotParseResponse) }
+    return cards
   }
 
   func books() async throws -> [Book] {
@@ -492,6 +543,7 @@ struct APIClient {
     else {
       throw APIError.badURL(baseURL)
     }
+    guard TestHost.mayReach(url) else { throw URLError(.notConnectedToInternet) }
     var req = URLRequest(url: url, timeoutInterval: timeout)
     req.httpMethod = method
     req.setValue(TimeZone.current.identifier, forHTTPHeaderField: "X-Timezone")

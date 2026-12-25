@@ -13,9 +13,14 @@ final class FakeAPI: SessionAPI {
   var lessons: [Int: LessonStatus] = [:]
   var ungraded: [Ungraded] = []
   var calls: [String] = []
+  var beforeNeedsGradeReply: (() async -> Void)?
 
   func needsGrade() async throws -> [Ungraded] {
     calls.append("needsGrade")
+    if let hook = beforeNeedsGradeReply {
+      beforeNeedsGradeReply = nil
+      await hook()
+    }
     return ungraded
   }
 
@@ -34,13 +39,35 @@ final class FakeAPI: SessionAPI {
     if let old, unknownSessions.contains(old) { throw APIError.status(404, "not found") }
     return 1
   }
+  var startOneErrors: [Error] = []
+  func startOneCard(replacing old: Int?, card: Int?) async throws -> Int {
+    calls.append(
+      "startOne \(old.map(String.init) ?? "-") card \(card.map(String.init) ?? "-")")
+    if !startOneErrors.isEmpty { throw startOneErrors.removeFirst() }
+    return 1
+  }
+  /// GET /reviews/upcoming's reply; nil is a server that can't be reached.
+  var cards: [OneCard.Card]?
+  var upcomingCalls = 0
+  var beforeUpcomingReply: (() async -> Void)?
+  func upcoming(until: Date, limit: Int) async throws -> [OneCard.Card] {
+    upcomingCalls += 1
+    if let hook = beforeUpcomingReply {
+      beforeUpcomingReply = nil
+      await hook()
+    }
+    guard let cards else { throw URLError(.notConnectedToInternet) }
+    return cards
+  }
   func endSession(_ id: Int) async throws { calls.append("end") }
   func sessionExists(_ id: Int) async throws -> Bool {
     calls.append("exists \(id)")
     return !unknownSessions.contains(id)
   }
+  var beforeNextReply: (() async -> Void)?
   func next(_ session: Int) async throws -> Step {
     calls.append("next")
+    await beforeNextReply?()
     return try nexts.removeFirst().get()
   }
   var lastClient: [String: Any] = [:]
@@ -133,8 +160,14 @@ func feedback(_ aid: Int, final: String? = "good") -> Feedback {
 }
 @MainActor
 final class SessionModelTests: XCTestCase {
-  override func setUp() { UserDefaults.standard.removeObject(forKey: SessionModel.key) }
-  override func tearDown() { UserDefaults.standard.removeObject(forKey: SessionModel.key) }
+  override func setUp() { clear() }
+  override func tearDown() { clear() }
+
+  func clear() {
+    for k in [SessionModel.key, SessionModel.unsentKey] {
+      UserDefaults.standard.removeObject(forKey: k)
+    }
+  }
 
   func model(
     _ api: FakeAPI, on step: Step, draft: String = "",

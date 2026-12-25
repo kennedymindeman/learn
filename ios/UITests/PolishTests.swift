@@ -116,8 +116,10 @@ final class PolishTests: XCTestCase {
     XCTFail("no \(until) came up")
   }
 
+  /// In place of any text a test before left unsent on this card.
   func answer(_ s: String) {
     el("answerField").tap()
+    el("answerField").typeKey("a", modifierFlags: .command)
     el("answerField").typeText(s)
   }
 
@@ -315,6 +317,138 @@ final class PolishTests: XCTestCase {
     app.navigationBars["Reminder"].staticTexts["Reminder"].tap()
     gone(keyboard)
     XCTAssertEqual(cue.value as? String, "After dinner")
+  }
+
+  // MARK: - #134: one card at a time
+
+  /// Tap the pushed ping's banner; the server sends none until the app has saved its URL.
+  func tapPing() -> String {
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    for _ in 0..<10 {
+      if let prompt = post("ping")["prompt"] as? String {
+        let banner = springboard.descendants(matching: .any).matching(
+          NSPredicate(format: "label CONTAINS %@", String(prompt.prefix(15)))
+        ).firstMatch
+        if banner.waitForExistence(timeout: 8) {
+          if banner.isHittable { shot("p03-ping") }
+          banner.tap()
+          return prompt
+        }
+      }
+      Thread.sleep(forTimeInterval: 2)
+    }
+    XCTFail("no ping came")
+    return ""
+  }
+
+  /// Open the app and its Reminder screen, and return the one-card switch, still off.
+  func openReminder() -> XCUIElement {
+    app.launch()
+    // Saved for the launches a ping makes, which get no arguments. The space is trimmed: an
+    // address other than the argument's would flip back to it later and reset every screen.
+    app.tabBars.buttons["Settings"].tap()
+    let server = el("serverField")
+    wait(server)
+    server.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+    server.typeText(" \n")
+    app.tabBars.buttons["Today"].tap()
+    wait(el("streakPill"))
+    el("streakPill").tap()
+    if !el("dayCard").waitForExistence(timeout: 8) { el("streakPill").tap() }
+    let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reminder'")).firstMatch
+    app.swipeUp()
+    wait(row, 10)
+    row.tap()
+    let toggle = app.switches["oneCardToggle"].firstMatch
+    wait(toggle, 10)
+    if toggle.value as? String == "1" { flip(toggle) }  // left on by the test before
+    return toggle
+  }
+
+  func flip(_ toggle: XCUIElement) {
+    let inner = toggle.switches.firstMatch
+    (inner.exists ? inner : toggle).tap()
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+    if allow.waitForExistence(timeout: 8) { allow.tap() }
+  }
+
+  /// Turn it on, tap a ping with the app closed, answer that one card, take one more, and
+  /// tap another ping over a half-typed answer, which stays.
+  func testOneCardPing() {
+    let toggle = openReminder()
+    XCTAssertEqual(toggle.value as? String, "0")
+    shot("p01-one-card-off")
+    flip(toggle)
+    wait(el("oneCardPerDay"))
+    XCTAssertEqual(toggle.value as? String, "1")
+    shot("p02-one-card-on")
+
+    post("review-cards")
+    app.terminate()
+    let asked = tapPing()
+    wait(el("checkAnswer"))
+    XCTAssertTrue(text(asked).exists, "another card than the ping's")
+    shot("p04-one-card")
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(text("Incorrect"))
+    el("continue").tap()
+    wait(el("oneMore"))
+    XCTAssertTrue(text("That was your one card.").exists)
+    shot("p05-done")
+    el("oneMore").tap()
+    wait(el("checkAnswer"))
+    XCTAssertFalse(text(asked).exists)
+    answer("half an answer")
+    let open = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'card'")).firstMatch
+      .label
+
+    XCUIDevice.shared.press(.home)
+    _ = tapPing()
+    wait(el("answerField"))
+    XCTAssertEqual(el("answerField").value as? String, "half an answer")
+    XCTAssertTrue(text(String(open.prefix(40))).exists)
+    XCTAssertTrue(text("still open, so it comes before").exists)
+    shot("p06-draft-kept")
+    endSession()
+  }
+
+  /// Turned on while the server has no cards to give: the screen says so until they come.
+  /// Then a ping tapped with a sheet open, on Streak and on Today, still opens its card.
+  func testOneCardPingOverASheet() {
+    let toggle = openReminder()
+    post("upcoming-down")
+    flip(toggle)
+    wait(text("Waiting for the server to send your cards."), 10)
+    shot("p07-waiting")
+    post("upcoming-down")
+    XCUIDevice.shared.press(.home)
+    app.activate()
+    wait(text("Each notification asks one card"))
+
+    app.navigationBars.buttons.firstMatch.tap()
+    for (button, sheet, name) in [
+      ("addPause", app.navigationBars["Pause"], "streak"),
+      ("lookUpWord", el("lookupField"), "today"),
+    ] {
+      post("review-cards")
+      for _ in 0..<4 where !(el(button).exists && el(button).isHittable) { app.swipeUp() }
+      el(button).tap()
+      wait(sheet, 10)
+      shot("p08-sheet-\(name)")
+      XCUIDevice.shared.press(.home)
+      let asked = tapPing()
+      wait(el("checkAnswer"), 20)
+      XCTAssertTrue(el("answerField").isHittable, "the card is under the sheet")
+      XCTAssertTrue(text(asked).exists, "another card than the ping's")
+      XCTAssertFalse(sheet.exists)
+      shot("p09-card-\(name)")
+      el("endSession").tap()
+      if name == "streak" {
+        wait(el("addPause"))
+        app.navigationBars.buttons.firstMatch.tap()  // back to Today
+      }
+    }
   }
 
   // MARK: - #79: the review flow, with and without motion
