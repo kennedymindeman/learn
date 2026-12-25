@@ -445,9 +445,15 @@
       .grade strong.pass {
         color: var(--accent);
       }
+      .grade strong.almost {
+        color: #e0b26a;
+      }
       .yours {
         margin-top: 1rem;
         white-space: pre-wrap;
+      }
+      .yours .label:not(:first-child) {
+        margin-top: 0.75rem;
       }
       .label {
         display: block;
@@ -2037,8 +2043,7 @@
             h +=
               `<textarea id="answer" rows="${s.type === "exact" ? 1 : 3}" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
               answerControls("submit", "Check answer");
-          else
-            h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
+          else h += submittedAnswers(cur.answer, cur.fb?.probe);
           if (a && s.guess)
             h += `<div class="after"><strong>${cur.answer === a.reference ? "Yes." : esc(a.reference) + "."}</strong> The next cards say why.</div>`;
           // A free answer's reference waits for its grade: a follow-up may ask about an idea it states.
@@ -2058,6 +2063,14 @@
         document.querySelectorAll("#card code").forEach((c) => {
           if (c.textContent.length > 26) c.classList.add("wrap");
         });
+      }
+      function submittedAnswers(answer, probe) {
+        let h = `<div class="yours"><span class="label">Your answer</span>${esc(answer)}`;
+        if (probe?.answer)
+          h +=
+            `<span class="label">Follow-up</span>${md(probe.question)}` +
+            `<span class="label">Your reply</span>${esc(probe.answer)}`;
+        return h + "</div>";
       }
       function wireAnswers(s) {
         $("q")
@@ -2114,15 +2127,12 @@
           );
         return verdictHtml(fb, fb.idea_units || []);
       }
-      function verdict(fb, marks) {
-        if (fb.needs_grade) return { label: "Couldn't check this answer" };
-        const partial =
-          fb.final === "hard" &&
-          !fb.other_reading &&
-          (fb.incomplete ?? marks.some((u) => !u.present));
-        if (fb.final === "again" || partial) return { label: "Incorrect" };
-        return { label: "Correct", correct: true };
-      }
+      // The server decides the result, so this page and the iPhone app can't disagree.
+      const RESULTS = {
+        correct: { label: "Correct", icon: "M7 12l3.5 3.5L17 9" },
+        almost: { label: "Almost", icon: "M7.5 12h9" },
+        incorrect: { label: "Incorrect", icon: "M8.5 8.5l7 7m0-7l-7 7" },
+      };
       function comparableAnswer(text) {
         const answer = text.trim().replace(/\.$/, "");
         // Ignore sentence capitalization without folding code or single identifiers.
@@ -2153,20 +2163,41 @@
           return { extra: full };
         return { note, extra: note === full ? "" : full };
       }
-      function reviewNote(fb, marks, correct) {
+      function reviewNote(fb, marks) {
         if (fb.needs_grade) return { note: "You'll see it again." };
         if (fb.other_reading) return { note: fb.other_reading, extra: fb.note };
-        if (correct) return {};
+        // A detail the question didn't ask for is an addition, not a correction.
+        if (fb.result === "correct")
+          return fb.details?.length
+            ? { note: `Also worth knowing: ${fb.details[0]}` }
+            : {};
         const full = fb.note || "";
+        if (fb.result === "almost") return almostNote(fb, marks, full);
         if (fb.probe?.status === "failed")
           return { note: "Couldn't check your follow-up.", extra: full };
         // Keep the full follow-up report out of the way of the answer.
-        if (fb.probe?.status === "right" && fb.incomplete)
-          return shortCorrection(full, marks, true);
         if (fb.probe?.answer) return { extra: full };
         return shortCorrection(full, marks);
       }
-      function feedbackDetails(extra, marks, probe) {
+      // An almost right answer always says what was missing.
+      function almostNote(fb, marks, full) {
+        const { note, extra } = shortCorrection(
+          full,
+          marks,
+          Boolean(fb.probe?.answer),
+        );
+        const missing = marks.filter((m) => !m.present).map((m) => m.unit);
+        // Every idea can be there with something else to correct: then the note says what.
+        const gap =
+          note ||
+          (missing.length
+            ? `Missing: ${missing.join("; ")}`
+            : full.replace(/^\d+ of \d+ ideas[.;]\s*/, ""));
+        return fb.probe?.status === "failed"
+          ? { note: `Couldn't check your follow-up. ${gap}`, extra: full }
+          : { note: gap, extra };
+      }
+      function feedbackDetails(extra, marks, details, probe) {
         const units = marks
           .map(
             (u) =>
@@ -2176,11 +2207,14 @@
         const history = probe?.answer
           ? `<p class="said">Follow-up: ${esc(probe.question)} You said: ${esc(probe.answer)}</p>`
           : "";
-        if (!extra && !units && !history) return "";
+        if (!extra && !units && !details.length && !history) return "";
         return (
           `<template id="notes">` +
           (extra ? `<p>${esc(extra)}</p>` : "") +
           (units ? `<ul class="units">${units}</ul>` : "") +
+          (details.length
+            ? `<p>Also worth knowing: ${esc(details.join("; "))}</p>`
+            : "") +
           history +
           "</template>"
         );
@@ -2195,16 +2229,23 @@
         return `<div class="after"><div class="answer"><span class="label">Tutor</span><span id="tutorQuestion">${esc(question)}</span></div></div>`;
       }
       function verdictHtml(fb, marks) {
-        const { label, correct } = verdict(fb, marks);
-        const { note, extra } = reviewNote(fb, marks, correct);
+        const { label, icon: path } = RESULTS[fb.result] ?? {
+          label: "Couldn't check this answer",
+          icon: RESULTS.incorrect.icon,
+        };
+        const correct = fb.result === "correct";
+        const { note, extra } = reviewNote(fb, marks);
+        // The line above shows a pass's first detail; the notes list them when there are more.
+        const details = fb.details || [];
+        const more = correct && details.length < 2 ? [] : details;
         const tutor =
           fb.final && !cur.attempt.held && view === null
             ? `<button hidden id="tutor">${tutorQuestion() ? "Reply to tutor" : "Ask tutor"}</button>`
             : "";
-        const icon = `<svg width="22" height="22" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="${correct ? "M7 12l3.5 3.5L17 9" : "M8.5 8.5l7 7m0-7l-7 7"}"/></svg>`;
+        const icon = `<svg width="22" height="22" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="${path}"/></svg>`;
         return (
-          `<div class="grade result"><p><strong class="${correct ? "pass" : ""}">${icon}${label}</strong> ${esc(note)}</p>` +
-          feedbackDetails(extra, correct ? [] : marks, fb.probe) +
+          `<div class="grade result"><p><strong class="${correct ? "pass" : fb.result === "almost" ? "almost" : ""}">${icon}${label}</strong> ${esc(note)}</p>` +
+          feedbackDetails(extra, correct ? [] : marks, more, fb.probe) +
           `<div>${tutor}</div></div>`
         );
       }
