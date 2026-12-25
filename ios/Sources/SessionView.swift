@@ -1276,6 +1276,12 @@ private struct FeedbackView: View {
         {
           Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
         }
+          if shown == "Correct", let details = feedback?.details, !details.isEmpty {
+            Text("Also worth knowing: \(details.joined(separator: "; "))")
+              .font(.system(size: 15)).foregroundStyle(Color.text2)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityIdentifier("details")
+          }
         if snap?.hidesReference != true, let why = snap?.submitted?.explanation, !why.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             Kicker(text: "Why", symbol: "lightbulb")
@@ -1393,7 +1399,7 @@ private struct FeedbackView: View {
             .background(Color.s2, in: Circle())
         } else {
           // The grade arriving: its mark pops in where the spinner was.
-          Image(systemName: wrong ? "xmark" : almost ? "circle.lefthalf.filled" : "checkmark")
+          Image(systemName: wrong ? "xmark" : almost ? "minus" : "checkmark")
             .font(.system(size: 14, weight: .bold))
             .frame(width: 32, height: 32)
             .background(fill, in: Circle())

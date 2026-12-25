@@ -197,6 +197,8 @@ struct Feedback: Codable, Equatable {
   var incomplete: Bool?
   /// correct | almost | incorrect. nil from a server that doesn't say.
   var result: String?
+  /// Ideas he left out that the question didn't ask for: an addition, not a correction.
+  var details: [String]?
   var probe: FollowUp?
 
   /// The server is still working on it: ask again.

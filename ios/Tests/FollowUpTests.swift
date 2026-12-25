@@ -251,12 +251,13 @@ final class FollowUpTests: XCTestCase {
   func testTheFieldsDecode() throws {
     let wire = """
       {"attempt_id": 8, "grade_status": "done", "proposed": "hard", "final": "hard",
-       "needs_grade": false, "applied": false, "explanation": "", "result": "almost",
+       "needs_grade": false, "applied": false, "explanation": "", "result": "almost", "details": ["one more thing"],
        "probe": {"question": "Which name?", "answer": null, "status": "open"}}
       """
     let fb = try APIClient.decoder.decode(Feedback.self, from: Data(wire.utf8))
     XCTAssertEqual(fb.probe, FollowUp(question: "Which name?", answer: nil, status: "open"))
     XCTAssertEqual(fb.verdict, "Almost")
+    XCTAssertEqual(fb.details, ["one more thing"])
   }
 
   func testAlmostHasItsOwnHaptic() {

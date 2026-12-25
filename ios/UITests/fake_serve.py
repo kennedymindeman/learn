@@ -469,14 +469,18 @@ server_view = session._view
 
 
 def view_with_result(conn, att):
-    """Feedback with the grading ticket's `result` (#148), until the server sends its own."""
+    """Feedback with the grading ticket's `result` (#148), until the server sends its own,
+    and a detail left out of every pass on the follow-up card."""
     out = server_view(conn, att)
     missed = any(not u.get("present") for u in out["idea_units"] or [])
     result = {None: None, "again": "incorrect"}.get(
         out["final"],
         "almost" if out["final"] == "hard" and missed else "correct",
     )
-    return {"result": result} | out
+    out = {"result": result} | out
+    if out["result"] == "correct" and out["reference"] == FOLLOW_UP_CARD["answer"]:
+        out["details"] = ["a from-import copies the name once, at import"]
+    return out
 
 
 session._view = view_with_result
