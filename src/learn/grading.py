@@ -435,13 +435,21 @@ PROBE_CHECK = """A learner was asked a follow-up question to see whether he know
 his answer left out. Does his reply show he knows it? Judge meaning, not wording: a short or
 plain reply that gets it right counts. A wrong, hedged or blank reply ("maybe", "I don't
 know") doesn't.
+Read the original answer and reply together. If the reply is right, list any other
+missing ideas the two answers clearly show in also_shown. Copy each name exactly
+from Other missing ideas. An explanation can show both a concept and how it works
+without naming it. Require the name if the card asks for it. Don't infer unrelated
+facts or count what the question or reference alone says. Otherwise return [].
 Card question: {prompt}
 Reference answer: {answer}
+Required ideas: {required}
+Original answer: {given}
 Idea unit: {unit}
+Other missing ideas: {missing}
 Follow-up question: {question}
 A reply that knows it says: {expects}
 His reply: {reply}
-Reply with only a JSON object: {{"knows": true or false, "reason": "one line"}}"""
+Reply with only a JSON object: {{"knows": true or false, "also_shown": [], "reason": "one line"}}"""
 
 
 def probe(card, given: str, g: dict) -> dict | None:
@@ -475,13 +483,18 @@ def probe(card, given: str, g: dict) -> dict | None:
     }
 
 
-def check_probe(card, p: dict, reply: str) -> bool:
-    """Whether his reply to the follow-up `p` shows he knows its unit. Raises when the
-    model fails or answers out of shape."""
+def check_probe(card, p: dict, reply: str) -> tuple[str, ...]:
+    """Return the ideas the reply establishes, or none for a wrong reply."""
+    marks = p.get("marks", [])
+    required = p["required"] if "required" in p else json.loads(card["idea_units"])
+    missing = [u for u in _unmarked(required, marks) if _norm(u) != _norm(p["unit"])]
     r, _ = llm.ask(
         PROBE_CHECK.format(
             prompt=card["prompt"],
             answer=card["answer"],
+            required=json.dumps(required, ensure_ascii=False),
+            given=p.get("given", ""),
+            missing=json.dumps(missing, ensure_ascii=False),
             unit=p["unit"],
             question=p["question"],
             expects=p["expects"],
@@ -490,17 +503,19 @@ def check_probe(card, p: dict, reply: str) -> bool:
     )
     if not isinstance(r.get("knows"), bool):
         raise TypeError("the follow-up check's knows is not true or false")
-    return r["knows"]
+    extra = r.get("also_shown", [])
+    if not isinstance(extra, list) or any(u not in missing for u in extra):
+        raise ValueError("invalid additional follow-up ideas")
+    return (p["unit"], *extra) if r["knows"] else ()
 
 
-def probed(units, marks, unit: str) -> tuple[list, Rating, str]:
+def probed(units, marks, unit: str, *also_shown: str) -> tuple[list, Rating, str]:
     """A right follow-up: `unit` counts. The marks with it present, the grade they earn
     (every required unit present: Good, a pass's default; else still Hard), and the note
     that says so. Every mark that names `unit` turns present, however it spells it, so a
     unit the grader marked absent twice is not left half missing."""
-    marks = [
-        m | {"present": True} if _norm(m["unit"]) == _norm(unit) else m for m in marks
-    ]
+    shown = {_norm(u) for u in (unit, *also_shown)}
+    marks = [m | {"present": True} if _norm(m["unit"]) in shown else m for m in marks]
     got, of = _credit(units, marks)
     if got == of:
         return (

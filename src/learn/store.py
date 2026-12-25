@@ -488,11 +488,13 @@ def record_review(
     commit: bool = True,
 ) -> tuple[Card, int]:
     """Apply one FSRS review. A card not yet in the queue starts as a new FSRS card,
-    so its first review (a graduation, an import) lets FSRS set the first interval."""
+    so its first review (a graduation, an import) lets FSRS set the first interval. So
+    does a never-answered card: the Good its import made up has no effect on the interval."""
     at = at or now()
     row = get_card(conn, card_id)
     prev = row["fsrs_card"]
-    card = Card.from_json(prev) if prev else Card(due=at)
+    new = not prev or card_id in never_answered(conn)
+    card = Card(due=at) if new else Card.from_json(prev)
     card, log = scheduler.review_card(card, rating, at)
     with _tx(conn, commit):
         conn.execute(
@@ -657,6 +659,16 @@ def asked_changed(conn, card_id: int, since_version: int) -> bool:
             then.setdefault(f, content["was"][f])
     now = {f: json.loads(row[f] or "null") if f == "options" else row[f] for f in then}
     return any(not _same(f, then[f], now[f]) for f in then)
+
+
+def never_answered(conn) -> set[int]:
+    """Cards whose only review logs are their import's: he never answered them in Learn."""
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT card_id FROM review_logs GROUP BY card_id HAVING min(origin = 'import')"
+        )
+    }
 
 
 def due_cards(

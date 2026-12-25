@@ -449,6 +449,9 @@
         margin-top: 1rem;
         white-space: pre-wrap;
       }
+      .yours .label:not(:first-child) {
+        margin-top: 0.75rem;
+      }
       .label {
         display: block;
         font-size: 0.85rem;
@@ -1807,7 +1810,11 @@
         const prev = cur?.attempt && !cur.step.guess ? cur : null;
         try {
           if (prev) await saveGrade(prev);
-          const step = await post(`/sessions/${sid}/next`); // moving on applies that grade
+          // Moving on applies that grade. Naming the card left gets the one after it, even
+          // when the server served that already and its reply was lost.
+          const step = await post(`/sessions/${sid}/next`, {
+            leaving: cur?.step.step_id ?? null,
+          });
           $("note").classList.remove("error");
           $("note").textContent = prev
             ? told(await get(`/attempts/${prev.attempt.attempt_id}`))
@@ -1987,7 +1994,9 @@
             example: "Worked example",
             synthesis: "Putting it together",
           }[s.kind];
-          h = (kick ? `<p class="kicker">${kick}</p>` : "") + g(md(s.body));
+          // A shown card is no lesson text: its [[ ]] are its own, not glossary links.
+          const body = s.lesson === false ? md(s.body) : g(md(s.body));
+          h = (kick ? `<p class="kicker">${kick}</p>` : "") + body;
         } else {
           const tag = s.guess
             ? "Guess first, not scored"
@@ -2031,8 +2040,7 @@
             h +=
               `<textarea id="answer" rows="${s.type === "exact" ? 1 : 3}" aria-label="Your answer" placeholder="Your answer">${esc(cur.draft || "")}</textarea>` +
               answerControls("submit", "Check answer");
-          else
-            h += `<div class="yours"><span class="label">Your answer</span>${esc(cur.answer)}</div>`;
+          else h += submittedAnswers(cur.answer, cur.fb?.probe);
           if (a && s.guess)
             h += `<div class="after"><strong>${cur.answer === a.reference ? "Yes." : esc(a.reference) + "."}</strong> The next cards say why.</div>`;
           // A free answer's reference waits for its grade: a follow-up may ask about an idea it states.
@@ -2052,6 +2060,14 @@
         document.querySelectorAll("#card code").forEach((c) => {
           if (c.textContent.length > 26) c.classList.add("wrap");
         });
+      }
+      function submittedAnswers(answer, probe) {
+        let h = `<div class="yours"><span class="label">Your answer</span>${esc(answer)}`;
+        if (probe?.answer)
+          h +=
+            `<span class="label">Follow-up</span>${md(probe.question)}` +
+            `<span class="label">Your reply</span>${esc(probe.answer)}`;
+        return h + "</div>";
       }
       function wireAnswers(s) {
         $("q")
