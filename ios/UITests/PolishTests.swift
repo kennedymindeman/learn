@@ -612,9 +612,10 @@ final class PolishTests: XCTestCase {
   func openFollowUp() {
     openReview(seed: "follow-up-card", until: "Follow-up card")
     answer("billing has its own name for it")
+    Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
     el("checkAnswer").tap()
     wait(el("followUpQuestion"))
-    XCTAssertTrue(text("Which name").exists || text("which name").exists)
+    XCTAssertTrue(text("which name should the test patch").exists)
     XCTAssertTrue(text("billing has its own name for it").exists)
     XCTAssertFalse(el("reference").exists)
     for verdict in ["Correct", "Almost", "Incorrect"] {
