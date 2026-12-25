@@ -1593,6 +1593,9 @@ def _grade_job(path, aid):
             g = _rate_recall(conn, card, att, g)
             proposed = g["proposed"] and int(g["proposed"])
             probe = grading.probe(card, att["answer"], g)
+            if probe:
+                # A later edit must not erase requirements the first grader skipped.
+                probe["required"] = json.loads(card["idea_units"])
             note = _review_note(conn, card, att, g, probe)
             question = _practice_question(conn, card, att, g, probe)
             # The first proposal stands: a late duplicate run doesn't replace it. An
@@ -1721,31 +1724,31 @@ def _probe_job(path, aid):
 def _check_probe(conn, aid):
     att = _attempt(conn, aid)
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
+    p = json.loads(att["probe"])
+    p["given"] = att["answer"]
+    p["marks"], p["required"], _ = _attempt_ideas(conn, card, att)
+    grade = None
     try:
-        result = (
-            "right"
-            if grading.check_probe(card, json.loads(att["probe"]), att["probe_answer"])
-            else "wrong"
-        )
+        if shown := grading.check_probe(card, p, att["probe_answer"]):
+            grade = grading.probed(p["required"], p["marks"], *shown)
+            result = "right"
+        else:
+            result = "wrong"
     except Exception:  # noqa: BLE001 -- not his fault: the grade stands
         result = "failed"
-    _record_probe(conn, aid, result, card)
+    _record_probe(conn, aid, result, grade)
 
 
-def _record_probe(conn, aid, result, card=None):
-    """Store the check's result, once: a right reply counts the unit (the grade becomes
+def _record_probe(conn, aid, result, grade=None):
+    """Store the check's result, once: a right reply counts the ideas shown (the grade becomes
     what the marks earn unless he overrode it); wrong or failed leaves the grade."""
     with _lock, conn:
         att = _attempt(conn, aid)
         if att["probe_result"] is not None:  # a duplicate check finished first
             return
-        p = json.loads(att["probe"])
         updates = {"probe_result": result}
         if result == "right":
-            card = card or reading.shown(conn, store.get_card(conn, att["card_id"]))
-            marks, proposed, reason = grading.probed(
-                json.loads(card["idea_units"]), json.loads(att["idea_units"]), p["unit"]
-            )
+            marks, proposed, reason = grade
             updates |= {
                 "idea_units": json.dumps(marks),
                 "proposed": int(proposed),
@@ -1754,6 +1757,7 @@ def _record_probe(conn, aid, result, card=None):
             if att["overridden_at"] is None:
                 updates["final"] = int(proposed)
         else:
+            p = json.loads(att["probe"])
             updates["reason"] = f"{att['reason']} " + (
                 f'Your follow-up didn\'t show "{p["unit"]}", so it stays missing.'
                 if result == "wrong"
@@ -2112,6 +2116,11 @@ def _set_grade(conn, aid, grade, client):
 
 
 def _feedback_marks(conn, card, att):
+    marks, _, incomplete = _attempt_ideas(conn, card, att)
+    return marks, incomplete
+
+
+def _attempt_ideas(conn, card, att):
     """Include required ideas the grader skipped, without changing the stored marks."""
     marks = json.loads(att["idea_units"] or "null")
     if (
@@ -2120,11 +2129,14 @@ def _feedback_marks(conn, card, att):
         or card["kind"] != "free"
         or marks is None
     ):
-        return marks, False
+        return marks, [], False
     # An explanation edit leaves the original requirements intact. If the
     # requirements changed, use only the ideas recorded with this attempt.
+    probe = json.loads(att["probe"] or "{}")
     units = json.loads(card["idea_units"])
-    if (
+    if "required" in probe:
+        units = probe["required"]
+    elif (
         card["version"] != att["card_version"]
         and conn.execute(
             "SELECT 1 FROM card_versions WHERE card_id = ? AND version > ?"
@@ -2139,7 +2151,7 @@ def _feedback_marks(conn, card, att):
     for unit in missing:
         if grading._norm(unit) not in named:
             marks.append({"unit": unit, "present": False})
-    return marks, bool(missing)
+    return marks, required, bool(missing)
 
 
 def _clarity(att, guess=None):

@@ -1189,6 +1189,8 @@ def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch
         page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert "Missing: Y" in page.inner_text(".grade")
         assert fake.probe not in page.inner_text(".grade")
+        assert page.inner_text("#q").count(fake.probe) == 1
+        assert "right" in page.inner_text("#q")
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
@@ -1833,7 +1835,10 @@ def test_missed_follow_up_shows_the_correction_once(conn, fake, monkeypatch):
         page.wait_for_selector(".grade strong:text-is('Incorrect')")
         assert page.inner_text("#q").count(unit) == 1
         assert reference in page.inner_text("#q")
-        assert fake.probe not in page.inner_text("#q")
+        text = page.inner_text("#q")
+        assert text.count(fake.probe) == 1
+        assert text.index("close: wait") < text.index(fake.probe)
+        assert text.index(fake.probe) < text.index("a minute") < text.index(reference)
         assert "Right idea" not in page.inner_text("#q")
         page.keyboard.press("Control+k")
         page.keyboard.type("notes")
@@ -1879,6 +1884,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
     # Named in the first card's answer: its tooltip waits for the reference, follow-up included.
     store.save_term(conn, term="Folder tree", definition="Directories nested by key.")
     seen = []
+    reply = f"right: easy, it already groups by type {HOSTILE}"
 
     def lose_the_reply(
         route,
@@ -1890,6 +1896,11 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         if state != "free":
             return False
         seen.append(card["id"])
+        if len(seen) == 2:
+            page.keyboard.press("Alt+b")
+            assert page.inner_text("#q").count(fake.probe) == 1
+            assert reply in page.inner_text("#q")
+            page.keyboard.press("Enter")
         page.fill("#answer", "close: walk each directory and regroup it")
         command(page, "Check answer")
         page.wait_for_selector("text=One quick follow-up first")
@@ -1905,9 +1916,12 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         )
         if len(seen) == 1:
             assert page.locator("#q .term").count() == 0
-            page.fill("#probeans", "right: easy, it already groups by type")
+            page.fill("#probeans", reply)
             page.keyboard.press("Enter")
             page.wait_for_selector(".grade strong:text-is('Correct')")
+            assert page.inner_text("#q").count(fake.probe) == 1
+            assert reply in page.inner_text("#q")
+            assert page.locator("#q img").count() == 0
             command(page, "Grading notes")
             assert page.locator("#q .term").first.inner_text() == "folder tree"
             assert page.locator(".units li.miss").count() == 0
@@ -1916,6 +1930,8 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.fill("#probeans", "hard")
             command(page, "Answer follow-up")
             page.wait_for_selector(".grade strong:text-is('Incorrect')")
+            assert page.inner_text("#q").count(fake.probe) == 1
+            assert page.inner_text("#q").splitlines().count("hard") == 1
             command(page, "Grading notes")
             assert (
                 page.locator(".units li.miss").inner_text()
