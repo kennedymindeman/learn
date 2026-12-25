@@ -944,13 +944,46 @@ def _take_back(conn, sid, step) -> tuple[int | None, int]:
     return None, 1
 
 
-def next_step(conn, sid: int) -> dict | None:
+def _latest(conn, sid):
+    """The step this session served last, or None."""
+    return conn.execute(
+        "SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
+        " ORDER BY served_at DESC, id DESC LIMIT 1",
+        (sid,),
+    ).fetchone()
+
+
+def _missed(conn, sid, leaving) -> int | None:
+    """The step this session served since `leaving`, which a client still leaving that one
+    never got: its reply was lost, or this call is a late duplicate. None when there is
+    none, so the client moves on. `leaving` is as in next_step."""
+    last = _latest(conn, sid)
+    if leaving is None or last is None or last["id"] == leaving:
+        return None
+    left = conn.execute(
+        "SELECT coalesce(served_at, done_at) FROM steps WHERE id = ?", (leaving,)
+    ).fetchone()
+    if left and left[0]:
+        return last["id"] if last["served_at"] >= left[0] else None
+    # The client holds no card (a page just loaded), or one put back to be served again,
+    # which has no time to compare. An answer shows the last step did reach him.
+    answered = conn.execute(
+        "SELECT 1 FROM attempts WHERE step_id = ?", (last["id"],)
+    ).fetchone()
+    return None if answered else last["id"]
+
+
+def next_step(conn, sid: int, leaving: int | None = None) -> dict | None:
     """Move on from the current card and serve the next; None when nothing is left now.
 
     An unanswered question is served again: every question needs an attempt.
-    Explanation-type steps count as seen once served. But a call within SHOWN_AGAIN of a
-    never-answered card being shown gets it again: it overlapped the call that showed it,
-    or its reply was lost, and that card is never shown later.
+    Explanation-type steps count as seen once served.
+
+    `leaving` is the step the client has on screen, 0 when it has none yet. If a later one
+    was already served, the client gets that one and nothing moves on (_missed). None: a
+    client that doesn't say. A call from one within SHOWN_AGAIN of a never-answered card
+    being shown gets it again: it overlapped the call that showed it, or its reply was
+    lost, and that card is never shown later.
     """
     called = store.now()
     served = _serial(conn, sid)  # a concurrent call that serves first changes this
@@ -961,6 +994,8 @@ def next_step(conn, sid: int) -> dict | None:
         " AND done_at IS NULL",
         (sid,),
     ).fetchone()
+    # After reading `current`: a step served in between is then missed, not moved on from.
+    missed = _missed(conn, sid, leaving)
     if _ended(conn, sid):  # replaced or ended: its open card went back for others
         return None
     if (
@@ -970,24 +1005,22 @@ def next_step(conn, sid: int) -> dict | None:
         ).fetchone()
     ):
         recover(conn)  # its card may be left open in a session that has since stopped
-    step_id, held = None, None
-    if not current:
-        last = conn.execute(
-            "SELECT * FROM steps WHERE session_id = ? AND served_at IS NOT NULL"
-            " ORDER BY served_at DESC, id DESC LIMIT 1",
-            (sid,),
-        ).fetchone()
+    step_id, held = missed, None
+    if not current and leaving is None:
+        last = _latest(conn, sid)
         if (
             last
             and (last["kind"], last["lesson_id"]) == ("explain", None)
             and abs(called - datetime.fromisoformat(last["served_at"])) < SHOWN_AGAIN
         ):
             step_id = last["id"]
-    if current:
+    if current and missed in (None, current["id"]):
         att = conn.execute(
             "SELECT * FROM attempts WHERE step_id = ?", (current["id"],)
         ).fetchone()
-        if att is None and current["kind"] in ("guesses", "words"):  # moving on: seen
+        if missed and (att or current["kind"] != "question"):
+            pass  # served again as it is
+        elif att is None and current["kind"] in ("guesses", "words"):  # moving on: seen
             with conn:
                 conn.execute(
                     "UPDATE steps SET done_at = ? WHERE id = ?", (now, current["id"])
@@ -997,7 +1030,7 @@ def next_step(conn, sid: int) -> dict | None:
             # since): taken back and served again once that is answered. Decided below,
             # with the pick, under the write lock: another next call or a submit may act
             # first.
-            held = current
+            step_id, held = None, current
         elif att is None:
             step_id = current["id"]
         elif att["grade_status"] == "failed" and att["final"] is None:
@@ -1034,15 +1067,15 @@ def next_step(conn, sid: int) -> dict | None:
                 elif (
                     _serial(conn, sid) != served
                 ):  # a concurrent move served one: the same card
-                    step_id = conn.execute(
-                        "SELECT id FROM steps WHERE session_id = ? ORDER BY"
-                        " served_at DESC, id DESC LIMIT 1",
-                        (sid,),
-                    ).fetchone()[0]
+                    step_id = _latest(conn, sid)["id"]
                 else:
                     step_id = _pick(conn, sid)
                 if step_id is not None and _serial(conn, sid) == served:
-                    at = store.now().isoformat()  # not `now`: the lock can take a while
+                    at = store.now()  # not `now`: the lock can take a while
+                    if last := _latest(conn, sid):  # later, even if the clock went back
+                        before = datetime.fromisoformat(last["served_at"])
+                        at = max(at, before + timedelta(microseconds=1))
+                    at = at.isoformat()
                     conn.execute(
                         "UPDATE steps SET session_id = ?, served_at = ?, done_at = CASE"
                         " WHEN kind IN ('question', 'guesses', 'words') THEN NULL ELSE ? END"

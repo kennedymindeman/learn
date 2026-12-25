@@ -1807,7 +1807,11 @@
         const prev = cur?.attempt && !cur.step.guess ? cur : null;
         try {
           if (prev) await saveGrade(prev);
-          const step = await post(`/sessions/${sid}/next`); // moving on applies that grade
+          // Moving on applies that grade. Naming the card left gets the one after it, even
+          // when the server served that already and its reply was lost.
+          const step = await post(`/sessions/${sid}/next`, {
+            leaving: cur?.step.step_id ?? null,
+          });
           $("note").classList.remove("error");
           $("note").textContent = prev
             ? told(await get(`/attempts/${prev.attempt.attempt_id}`))

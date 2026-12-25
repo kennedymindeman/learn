@@ -1,7 +1,9 @@
 """Cards never answered in Learn come after the others, shown before they are asked (issue 137)."""
 
+import itertools
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import timedelta
@@ -218,6 +220,155 @@ def test_a_clock_set_back_does_not_repeat_a_shown_card(conn, fake, monkeypatch):
     first = session.next_step(conn, sid)
     at[0] -= timedelta(minutes=5)
     assert session.next_step(conn, sid)["step_id"] != first["step_id"]
+
+
+def next_leaving(call, sid, **body):
+    status, step = call("POST", f"/sessions/{sid}/next", body)
+    assert status == 200, step
+    return step
+
+
+def served(conn):
+    return conn.execute(
+        "SELECT count(*) FROM steps WHERE served_at IS NOT NULL"
+    ).fetchone()[0]
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first call", "later call"])
+def test_a_stall_between_two_next_calls_at_once_serves_one_card(
+    conn, call, monkeypatch, first
+):
+    """Both calls are sent at once, and the database holds one up for over a second."""
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(seconds=1))
+    for n in range(4):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    leaving = None if first else next_leaving(call, sid, leaving=None)["step_id"]
+    before = served(conn)
+    real, order = store.connect, itertools.count()
+    both, replied = threading.Barrier(2, timeout=10), threading.Event()
+
+    def connect(path=None):
+        turn = next(order)
+        both.wait()
+        if turn:
+            assert replied.wait(10)
+            time.sleep(1.1)
+        return real(path)
+
+    monkeypatch.setattr(store, "connect", connect)
+    got = []
+
+    def move_on():
+        got.append(next_leaving(call, sid, leaving=leaving)["step_id"])
+        replied.set()
+
+    threads = [threading.Thread(target=move_on) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    monkeypatch.setattr(store, "connect", real)
+    assert len(got) == 2 and len(set(got)) == 1
+    assert served(conn) == before + 1
+    assert next_leaving(call, sid, leaving=got[0])["step_id"] not in (got[0], leaving)
+
+
+def test_a_next_call_after_a_lost_reply_gets_the_card_it_missed(
+    conn, call, monkeypatch
+):
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(seconds=1))
+    at = [store.now()]
+    monkeypatch.setattr(store, "now", lambda: at[0])
+    for n in range(3):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    leaving, seen = None, []
+    for n in range(3):  # every reply is lost, and he tries again a minute later
+        lost = next_leaving(call, sid, leaving=leaving)
+        for _ in range(2):
+            at[0] += timedelta(minutes=1)
+            assert next_leaving(call, sid, leaving=leaving) == lost
+        assert served(conn) == n + 1
+        seen.append(lost["body"].split("\n")[0])
+        leaving = lost["step_id"]
+    assert seen == ["new 0", "new 1", "new 2"]
+    # A client that names its card moves on at once: no second to wait.
+    asked = next_leaving(call, sid, leaving=leaving)
+    assert asked["kind"] == "question"
+    assert next_leaving(call, sid, leaving=leaving)["step_id"] == asked["step_id"]
+
+
+def test_a_late_duplicate_does_not_move_on_from_an_answered_card(conn, call):
+    for n in range(3):
+        due_card(conn, f"old {n}", "lesson", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+
+    def answer(step):
+        body = {"step_id": step["step_id"], "answer": "right"}
+        assert call("POST", f"/sessions/{sid}/attempts", body)[0] == 201
+        session.drain()
+
+    first = next_leaving(call, sid, leaving=None)
+    answer(first)
+    second = next_leaving(call, sid, leaving=first["step_id"])
+    answer(second)
+    late = next_leaving(call, sid, leaving=first["step_id"])
+    assert late["step_id"] == second["step_id"] and served(conn) == 2
+    moved = "SELECT moved_on_at FROM attempts WHERE step_id = ?"
+    assert conn.execute(moved, (second["step_id"],)).fetchone()[0] is None
+    third = next_leaving(call, sid, leaving=second["step_id"])
+    assert third["card_id"] not in (first["card_id"], second["card_id"])
+
+
+def test_a_page_loaded_again_after_an_answer_moves_on(conn, call):
+    for n in range(2):
+        due_card(conn, f"old {n}", "lesson", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    first = next_leaving(call, sid, leaving=None)
+    assert next_leaving(call, sid, leaving=None)["step_id"] == first["step_id"]
+    body = {"step_id": first["step_id"], "answer": "right"}
+    call("POST", f"/sessions/{sid}/attempts", body)
+    session.drain()
+    assert next_leaving(call, sid, leaving=None)["step_id"] != first["step_id"]
+
+
+def test_a_client_that_names_no_card_moves_on_after_a_second(conn, call, monkeypatch):
+    monkeypatch.setattr(session, "SHOWN_AGAIN", timedelta(seconds=1))
+    at = [store.now()]
+    monkeypatch.setattr(store, "now", lambda: at[0])
+    for n in range(3):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    first = next_leaving(call, sid)
+    assert next_leaving(call, sid)["step_id"] == first["step_id"]
+    at[0] += timedelta(seconds=1)
+    assert next_leaving(call, sid)["step_id"] != first["step_id"]
+
+
+def test_the_step_served_last_is_known_when_the_clock_goes_back(
+    conn, call, monkeypatch
+):
+    at = [store.now()]
+    monkeypatch.setattr(store, "now", lambda: at[0])
+    for n in range(4):
+        due_card(conn, f"new {n}", days=60 - n)
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    leaving, seen = None, []
+    for _ in range(4):
+        step = next_leaving(call, sid, leaving=leaving)
+        assert next_leaving(call, sid, leaving=leaving) == step
+        seen.append(leaving := step["step_id"])
+        at[0] -= timedelta(minutes=5)
+    assert len(set(seen)) == 4
+
+
+@pytest.mark.parametrize("leaving", ["1", 1.0, True, 0, -1, 2**63, [1]])
+def test_leaving_must_be_a_step_id(conn, call, leaving):
+    due_card(conn, "new")
+    sid = call("POST", "/sessions", {})[1]["session_id"]
+    assert call("POST", f"/sessions/{sid}/next", {"leaving": leaving})[0] == 400
+    assert served(conn) == 0
 
 
 def test_a_shown_card_is_marked_as_no_lesson_text(conn, fake):
