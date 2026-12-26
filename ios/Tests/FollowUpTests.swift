@@ -283,7 +283,8 @@ final class FollowUpTests: XCTestCase {
        "probe": {"question": "Which name?", "answer": "billing.now", "status": "right"}}
       """
     let fb = try APIClient.decoder.decode(Feedback.self, from: Data(wire.utf8))
-    XCTAssertEqual(fb.probe, FollowUp(question: "Which name?", answer: "billing.now", status: "right"))
+    XCTAssertEqual(
+      fb.probe, FollowUp(question: "Which name?", answer: "billing.now", status: "right"))
     XCTAssertEqual(fb.verdict, "Correct")
     XCTAssertEqual(fb.details, ["one more thing"])
   }
