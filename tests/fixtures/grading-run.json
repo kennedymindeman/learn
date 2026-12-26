@@ -1,12 +1,11 @@
 {
   "prompts": {
-    "rules": "31b5454595cd63c7",
-    "recall": "9c73f81d4f52a6e7",
-    "no_units": "049271a92236f36a",
-    "same_value": "572129318130d504",
-    "wrong_pick": "e6264dfddc10b5a5",
-    "follow_up_check": "6bc45dca3754bc06",
-    "pr_drill": "9ec0acb056a141e1",
+    "recall": "23b867de6cee2c5f",
+    "recall_no_ideas": "562e1335d4d17bbe",
+    "exact": "8a1961414aff3380",
+    "wrong_pick": "1ed275cb0f94e667",
+    "follow_up_check": "65d511f2addbcb15",
+    "pr_drill": "327b31d57bb732b5",
     "jev": "9f9970d69ef5653d"
   },
   "outcomes": {
@@ -88,7 +87,7 @@
     },
     "seasons-half-the-reason": {
       "example": "0b2c90bd3e61cc33",
-      "got": "follow-up"
+      "got": "pass"
     },
     "roots-both": {
       "example": "ca3825dc498f9240",
@@ -165,6 +164,10 @@
     "reply-no-answer": {
       "example": "9f0f16a506f2e1f7",
       "got": "fail"
+    },
+    "football-other-reading": {
+      "example": "a9006ab73df43e82",
+      "got": "pass"
     }
   }
 }

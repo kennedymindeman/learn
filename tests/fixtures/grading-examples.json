@@ -384,5 +384,13 @@
     },
     "reply": "maybe? not sure",
     "expect": ["fail"]
+  },
+  {
+    "id": "football-other-reading",
+    "question": "How long is a football match, without breaks or added time?",
+    "answer": "90 minutes, in two halves of 45.",
+    "ideas": ["90 minutes"],
+    "given": "60 minutes, four quarters of 15",
+    "expect": ["pass"]
   }
 ]

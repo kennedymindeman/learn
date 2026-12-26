@@ -7,15 +7,17 @@ docs/grading-rule.md says what may change and who has to agree. Exits 1, and sav
 nothing, when a result breaks an example's expected outcome or the model fails.
 """
 
+import contextlib
 import hashlib
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from fsrs import Rating
 
-from learn import cli, grading, jev
+from learn import cli, grading, jev, llm
 
 FIXTURES = Path(__file__).resolve().parent.parent / "tests/fixtures"
 EXAMPLES = FIXTURES / "grading-examples.json"
@@ -23,16 +25,33 @@ RUN = FIXTURES / "grading-run.json"
 WORKERS = 10
 
 
+def sent(grade, *args) -> str:
+    """Every prompt `grade` sends the model, exactly as sent. No model runs."""
+    prompts = []
+
+    def ask(prompt, *rest, **options):
+        prompts.append(json.dumps([prompt, rest, options], default=str, sort_keys=True))
+        raise RuntimeError("no model here")
+
+    with patch.object(llm, "ask", ask), contextlib.suppress(Exception):
+        grade(*args)
+    if not prompts:
+        raise AssertionError(f"{grade.__name__} sent no prompt to fingerprint")
+    return "\n".join(prompts)
+
+
 def fingerprints() -> dict:
-    """A short hash of every prompt that can decide a grade."""
+    """A short hash of what each way of grading sends the model, for made-up cards."""
+    card = {"kind": "free", "prompt": "Q", "answer": "A", "options": '["A", "B"]'}
+    card["idea_units"] = '["one", "two"]'
+    probe = {"unit": "one", "question": "Which?", "expects": "this"}
     prompts = {
-        "rules": grading.RULES,
-        "recall": grading.RECALL,
-        "no_units": grading.NO_UNITS,
-        "same_value": grading.SAME_VALUE,
-        "wrong_pick": grading.WRONG_PICK,
-        "follow_up_check": grading.PROBE_CHECK,
-        "pr_drill": cli.GRADE_PROMPT,
+        "recall": sent(grading.grade, card, "given"),
+        "recall_no_ideas": sent(grading.grade, card | {"idea_units": "[]"}, "given"),
+        "exact": sent(grading.grade, card | {"kind": "exact"}, "given"),
+        "wrong_pick": sent(grading.grade, card | {"kind": "mc"}, "B"),
+        "follow_up_check": sent(grading.check_probe, card, probe, "given", "reply"),
+        "pr_drill": sent(cli.propose_grade, "Q", "A", "given", "context", "cite"),
         "jev": json.dumps(jev.payload("q", "r", ["a", "b"], "s"), sort_keys=True),
     }
     return {k: hashlib.sha256(v.encode()).hexdigest()[:16] for k, v in prompts.items()}
@@ -54,6 +73,9 @@ def outcome(example) -> str:
     grade = grading.grade(card, example["given"])
     if grade["proposed"] is None:
         raise RuntimeError(f"{example['id']}: {grade['reason']}")
+    # A wrong pick still fails when the model is down, but that shows nothing.
+    if card["kind"] == "mc" and not grade["reading_checked"]:
+        raise RuntimeError(f"{example['id']}: the model didn't answer")
     if grade["probe"]:
         return "follow-up"
     return {Rating.Good: "pass", Rating.Again: "fail"}[grade["proposed"]]
