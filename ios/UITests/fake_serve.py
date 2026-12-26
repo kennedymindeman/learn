@@ -303,7 +303,7 @@ def fake_ask(prompt, search=False):
                     {"unit": has, "present": True},
                     {"unit": lacks, "present": False},
                 ],
-                "verdict": "close",
+                "verdict": "unclear",
                 "note": "Missing: the test should patch billing.now.",
                 "probe": {
                     "unit": lacks,
