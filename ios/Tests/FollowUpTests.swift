@@ -18,13 +18,12 @@ final class FollowUpTests: XCTestCase {
     }
   }
 
-  func probed(_ status: String, answer: String? = nil, final: String = "hard", result: String?)
+  func probed(_ status: String, answer: String? = nil, final: String = "again", result: String?)
     -> Feedback
   {
     var fb = feedback(8, final: final)
     fb.probe = FollowUp(question: "Which name?", answer: answer, status: status)
     fb.result = result
-    fb.incomplete = result == "almost"
     return fb
   }
 
@@ -33,7 +32,7 @@ final class FollowUpTests: XCTestCase {
     var snap = Snapshot(sessionId: 1, step: question(step: 3, card: 5))
     snap.answer = "it has its own name"
     snap.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
-    snap.feedback = probed("open", result: "almost")
+    snap.feedback = probed("open", result: nil)
     api.feedbacks[8] = snap.feedback
     UserDefaults.standard.set(try! JSONEncoder().encode(snap), forKey: SessionModel.key)
     return SessionModel(client: api, recorder: recorder)
@@ -76,8 +75,8 @@ final class FollowUpTests: XCTestCase {
     XCTAssertEqual(SessionModel.saved()?.verdict, "Correct")
   }
 
-  /// Skipped: today's grade, at once, nothing sent, and not asked again after a relaunch.
-  func testSkippingKeepsTheGrade() async {
+  /// Skipped: Incorrect at once, nothing sent, and not asked again after a relaunch.
+  func testSkippingIsIncorrect() async {
     let m = asked()
     await m.skipFollowUp()
     XCTAssertEqual(m.snap?.verdict, "Incorrect")
@@ -93,6 +92,33 @@ final class FollowUpTests: XCTestCase {
     await again.next()
     XCTAssertNil(again.snap?.skipped)
     XCTAssertEqual(again.snap?.gradesPending, [])
+  }
+
+  /// An older server grades the first answer before the follow-up is settled: not shown until
+  /// he skips, and then by whether a required idea is missing.
+  func testAnOlderServersFollowUp() async {
+    for (incomplete, verdict) in [(true, "Incorrect"), (false, "Correct")] {
+      let m = asked()
+      var older = probed("open", final: "hard", result: "almost")
+      older.incomplete = incomplete
+      api.feedbacks[8] = older
+      await m.refresh(8)
+      XCTAssertEqual(m.snap?.followUp, .open)
+      XCTAssertNil(m.snap?.verdict)
+      await m.skipFollowUp()
+      XCTAssertEqual(m.snap?.verdict, verdict)
+    }
+  }
+
+  /// The check failed, which isn't his fault: the server passes the answer.
+  func testAFollowUpThatCouldNotBeCheckedIsCorrect() async {
+    let m = asked()
+    m.setReply("billing.now")
+    let failed = probed("failed", answer: "billing.now", final: "good", result: "correct")
+    api.replies = [.success(failed)]
+    await m.sendReply()
+    XCTAssertEqual(m.snap?.verdict, "Correct")
+    XCTAssertEqual(m.snap?.hidesReference, false)
   }
 
   func testAnEmptyReplyIsNotSent() async {
@@ -183,7 +209,7 @@ final class FollowUpTests: XCTestCase {
     let m = asked()
     m.setReply("mine")
     api.replies = [.failure(APIError.status(409, "the follow-up already has an answer"))]
-    api.feedbacks[8] = probed("wrong", answer: "theirs", result: "almost")
+    api.feedbacks[8] = probed("wrong", answer: "theirs", result: "incorrect")
     await m.sendReply()
     XCTAssertNil(m.error)
     XCTAssertNil(m.snap?.followUp)
@@ -195,7 +221,7 @@ final class FollowUpTests: XCTestCase {
   func testSettledElsewhereBeforeHeComesBack() async throws {
     for relaunched in [true, false] {
       let m = asked()
-      api.feedbacks[8] = probed("skipped", result: "almost")
+      api.feedbacks[8] = probed("skipped", result: "incorrect")
       if relaunched { await m.begin() } else { m.scene(.active) }
       try await until { m.snap?.followUp == nil }
       XCTAssertEqual(m.snap?.verdict, "Incorrect")
@@ -254,10 +280,10 @@ final class FollowUpTests: XCTestCase {
     let wire = """
       {"attempt_id": 8, "grade_status": "done", "proposed": "good", "final": "good",
        "needs_grade": false, "applied": false, "explanation": "", "result": "correct", "details": ["one more thing"],
-       "probe": {"question": "Which name?", "answer": null, "status": "open"}}
+       "probe": {"question": "Which name?", "answer": "billing.now", "status": "right"}}
       """
     let fb = try APIClient.decoder.decode(Feedback.self, from: Data(wire.utf8))
-    XCTAssertEqual(fb.probe, FollowUp(question: "Which name?", answer: nil, status: "open"))
+    XCTAssertEqual(fb.probe, FollowUp(question: "Which name?", answer: "billing.now", status: "right"))
     XCTAssertEqual(fb.verdict, "Correct")
     XCTAssertEqual(fb.details, ["one more thing"])
   }
@@ -360,7 +386,7 @@ final class FollowUpTests: XCTestCase {
     StubProtocol.reply = (
       202,
       """
-      {"attempt_id": 8, "grade_status": "done", "final": "hard", "needs_grade": false,
+      {"attempt_id": 8, "grade_status": "done", "final": "again", "result": null, "needs_grade": false,
        "applied": false, "explanation": "",
        "probe": {"question": "Which name?", "answer": "billing.now", "status": "checking"}}
       """

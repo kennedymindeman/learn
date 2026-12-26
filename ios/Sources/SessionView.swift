@@ -1201,7 +1201,7 @@ private struct FeedbackView: View {
   var shown: String? { snap?.verdict }
   var wrong: Bool { shown == "Incorrect" }
   var failed: Bool { feedback?.needsGrade == true && final == nil }
-  var pending: Bool { final == nil && !failed }
+  var pending: Bool { shown == nil && !failed }
   /// The follow-up waits for his reply, and none is on its way.
   var asked: Bool { snap?.followUp == .open && model.replying != snap?.submitted?.attemptId }
   var checking: Bool { snap?.followUp != nil && !asked }
@@ -1362,7 +1362,7 @@ private struct FeedbackView: View {
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("followUp")
       if probe.status == "failed" {
-        Text("Couldn't check your follow-up. Your first answer's grade stands.")
+        Text("Couldn't check your follow-up.")
           .font(.system(size: 13)).foregroundStyle(Color.text2).padding(.horizontal, 4)
       }
     }

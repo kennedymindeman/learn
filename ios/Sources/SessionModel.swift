@@ -69,8 +69,7 @@ struct Snapshot: Codable, Equatable {
   var feedback: Feedback?
   /// His reply to the follow-up question, as typed.
   var reply: String?
-  /// He skipped the follow-up, so its answer's grade shows as it stands. The server closes it
-  /// once he moves on.
+  /// He skipped the follow-up, so its result shows. The server closes it once he moves on.
   var skipped: Bool?
   /// The last step served, which stays the one he is leaving on the done screen.
   var lastStep: Int?
@@ -117,13 +116,18 @@ struct Snapshot: Codable, Equatable {
   }
 
   /// The verdict to show, once no follow-up stands before it.
-  var verdict: String? { followUp == nil ? feedback?.verdict : nil }
+  var verdict: String? {
+    guard followUp == nil else { return nil }
+    // Skipped, but the server has no result until he moves on: a skip is a fail.
+    if feedback?.probe?.status == "open", feedback?.result == nil { return "Incorrect" }
+    return feedback?.verdict
+  }
 
   /// A free answer's reference waits for its grade and any follow-up, which may ask about an
   /// idea it states.
   var hidesReference: Bool {
     guard submitted != nil, step?.type == "free", step?.isGuess != true else { return false }
-    return followUp != nil || (feedback?.final == nil && feedback?.needsGrade != true)
+    return verdict == nil && feedback?.needsGrade != true
   }
 
   /// A tapped ping came back to the card already open.
@@ -708,7 +712,7 @@ final class SessionModel: ObservableObject {
     if let fb { show(fb, for: aid) }
   }
 
-  /// Show the grade as it stands.
+  /// Show the result without a reply.
   func skipFollowUp() async {
     guard snap?.followUp == .open, let aid = snap?.submitted?.attemptId, replying != aid else {
       return
