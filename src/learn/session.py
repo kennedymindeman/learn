@@ -30,10 +30,14 @@ QUESTION_SECONDS = 45  # per question until attempts are timed
 STALE_AFTER = timedelta(minutes=30)  # an idle session's open cards can be reclaimed
 MAX_GRADE_TRIES = 3  # then the attempt waits for a manual grade
 FEEDBACK_WAIT_SECONDS = 4  # one GET can catch a grade or follow-up
-EASY_START_SECONDS = 3  # from seeing the question to beginning an answer
-EASY_FINISH_SECONDS = 15  # from seeing it to finishing, before speech transcription
 
-GRADES = {r.name.lower(): r for r in Rating}
+# iPhone build 300 can still send hard or easy: each is a pass.
+GRADES = {
+    "again": Rating.Again,
+    "good": Rating.Good,
+    "hard": Rating.Good,
+    "easy": Rating.Good,
+}
 SIGNALS = (
     "rendered_at",
     "first_input_at",
@@ -1409,8 +1413,7 @@ def _repeat_grade(conn, card, att):
         "SELECT * FROM attempts a WHERE id = (SELECT max(id) FROM attempts"
         " WHERE card_id = ? AND id != ?) AND id < ? AND card_version = ? AND answer = ?"
         " AND settled = 1 AND review_log_id IS NOT NULL AND grade_status = 'done'"
-        " AND final = proposed AND ((proposed = ? AND prompt_version = ?)"
-        " OR (proposed = ? AND prompt_version = ?))"
+        " AND final = proposed AND proposed = ? AND prompt_version = ?"
         " AND grader_model NOT IN ('rule', '', 'unknown') AND other_reading IS NULL"
         " AND probe IS NULL AND json_valid(idea_units)"
         " AND NOT EXISTS (SELECT 1 FROM book_cards WHERE card_id = a.card_id)"
@@ -1424,8 +1427,6 @@ def _repeat_grade(conn, card, att):
             att["answer"],
             Rating.Good,
             grading.PROMPT_VERSION,
-            Rating.Easy,
-            grading.PROMPT_VERSION + ":from-good",
         ),
     ).fetchone()
     if previous is None:
@@ -1468,64 +1469,10 @@ def _trial_review(conn, card, att):
     )
 
 
-def _quick_recall(client):
-    """Compare times from one client clock. Only speech can finish before submission."""
-    mode = client.get("input_mode")
-    if mode not in ("typed", "keyboard", "voice", "whisper"):
-        return False
-    if (
-        client.get("events")
-        or client.get("hints")
-        or client.get("revealed_at") is not None
-    ):
-        return False
-    times = [
-        client.get(k)
-        for k in ("rendered_at", "first_input_at", "recall_end_at", "submitted_at")
-    ]
-    if any(type(t) not in (int, float) or not 0 <= t < math.inf for t in times):
-        return False
-    shown, first, finished, sent = times
-    if mode in ("typed", "keyboard") and finished != sent:
-        return False
-    return (
-        shown <= first <= finished <= sent
-        and first - shown <= EASY_START_SECONDS
-        and finished - shown <= EASY_FINISH_SECONDS
-    )
-
-
-def _rate_recall(conn, card, att, grade):
-    """Time only distinguishes Good from Easy on an already correct review.
-    Read the original submission, even if later requests added more client signals."""
-    if grade["proposed"] not in (Rating.Good, Rating.Easy) or not card["fsrs_card"]:
-        return grade
-    signals = json.loads(att["client"])
-    if not signals or "recall_end_at" not in signals[0]:
-        return grade  # older clients
-    if not conn.execute(
-        "SELECT 1 FROM steps WHERE id = ? AND lesson_id IS NULL AND retry = 0",
-        (att["step_id"],),
-    ).fetchone():
-        return grade
-    complete = card["kind"] == "exact" or _complete_marks(
-        json.loads(card["idea_units"]), grade["idea_units"]
-    )
-    easy = complete and _quick_recall(signals[0])
-    rating = Rating.Easy if easy else Rating.Good
-    # Reuse only a Good from the original grader. A timed promotion is still
-    # reusable as Good, and a demoted Easy must never enter the Good cache.
-    version = grade["prompt_version"]
-    if rating != grade["proposed"] and version == grading.PROMPT_VERSION:
-        version += ":from-" + grade["proposed"].name.lower()
-    return grade | {"proposed": rating, "reason": "", "prompt_version": version}
-
-
 def _review_note(conn, card, att, grade, probe):
     note = grade["reason"]
     if (
-        grade["proposed"] not in (Rating.Again, Rating.Hard)
-        or grade.get("other_reading")
+        grade["proposed"] != Rating.Again
         or probe
         or not grade["idea_units"]
         or att["grade_tries"] != 1
@@ -1551,23 +1498,8 @@ def _review_note(conn, card, att, grade, probe):
 
 def _practice_question(conn, card, att, grade, probe):
     """Use the grader's example first. Two misses in a row also merit practice."""
-    rating = grade["proposed"]
-    if (
-        rating not in (Rating.Again, Rating.Hard)
-        or grade.get("other_reading")
-        or card["version"] != att["card_version"]
-    ):
+    if grade["proposed"] != Rating.Again or card["version"] != att["card_version"]:
         return None
-    if rating == Rating.Hard:
-        marks = grade["idea_units"]
-        if (
-            card["kind"] != "free"
-            or marks is None
-            or not grading._unmarked(
-                grading._required(json.loads(card["idea_units"]), marks), marks
-            )
-        ):
-            return None  # a correct but hesitant answer
     question = grade.get("tutor_question")
     if question and (
         not probe or grading._norm(question) != grading._norm(probe["question"])
@@ -1576,7 +1508,6 @@ def _practice_question(conn, card, att, grade, probe):
     # The optional classifier detects contradictions but can't write an example.
     if (
         grade["model"] == jev.MODEL
-        and rating == Rating.Again
         and grading._norm(card["prompt"]).startswith(("why ", "how "))
         and len(att["answer"].split()) >= 4
     ):
@@ -1628,21 +1559,24 @@ def _grade_job(path, aid):
                     g = jev.grade(card, att["answer"])
                 if g is None:
                     g = grading.grade(card, att["answer"])
-            g = _rate_recall(conn, card, att, g)
             proposed = g["proposed"] and int(g["proposed"])
-            probe = grading.probe(card, att["answer"], g)
-            if probe:
-                # A later edit must not erase requirements the first grader skipped.
-                probe["required"] = json.loads(card["idea_units"])
+            probe = g.get("probe")
             note = _review_note(conn, card, att, g, probe)
             question = _practice_question(conn, card, att, g, probe)
+            if not conn.in_transaction:
+                # He can't move on between the check and the save.
+                conn.execute("BEGIN IMMEDIATE")
+            if probe and _attempt(conn, aid)["moved_on_at"]:
+                # He left before he could see the follow-up. That isn't his fault.
+                probe, proposed = None, int(Rating.Good)
+                note = "You moved on before Learn could ask a follow-up, so your answer passes."
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade, and
-            # then a follow-up is moot. With a follow-up, the proposal is the grade that
-            # stands if it goes unanswered (answer_probe).
+            # then a follow-up is moot. With a follow-up, the proposal is Again, the grade
+            # if it goes unanswered (answer_probe).
             first = conn.execute(
                 "UPDATE attempts SET grade_status = ?, idea_units = ?, proposed = ?,"
-                " final = coalesce(final, ?), reason = ?, other_reading = ?, result = ?, grader_model = ?,"
+                " final = coalesce(final, ?), reason = ?, other_reading = ?, grader_model = ?,"
                 " prompt_version = ?, clarity = ?, tutor_question = ?,"
                 " probe = CASE WHEN final IS NULL THEN ? END"
                 " WHERE id = ? AND proposed IS NULL",
@@ -1653,7 +1587,6 @@ def _grade_job(path, aid):
                     proposed,
                     note,
                     g.get("other_reading"),
-                    g.get("result"),
                     g["model"],
                     g["prompt_version"],
                     json.dumps(g["clarity"]) if g.get("clarity") else None,
@@ -1699,10 +1632,10 @@ def answer_probe(conn, aid: int, answer: str) -> dict:
     """His reply to the attempt's follow-up question, checked in the background like a
     grade: poll feedback() until the follow-up's status is no longer "checking".
 
-    One reply per follow-up. A follow-up is open until he answers it or moves on; moved on
-    unanswered, the grade proposed with the unit missing stands (_apply), so a client that
-    never answers one still gets a final grade. A reply to a closed or answered follow-up
-    is refused (LookupError), and the client reads where it stands from feedback().
+    One reply per follow-up. A follow-up is open until he answers it, moves on or picks the
+    grade himself; left unanswered, the answer fails (_apply). A reply to a closed or
+    answered follow-up is refused (LookupError), and the client reads where it stands from
+    feedback().
     """
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError("an answer is required")
@@ -1719,7 +1652,7 @@ def answer_probe(conn, aid: int, answer: str) -> dict:
                 if att["probe"] is None
                 else "the follow-up already has an answer"
                 if att["probe_answer"]
-                else "the follow-up closed when you moved on; the grade stands"
+                else "the follow-up is closed; the grade stands"
             )
     _spawn_probe(conn, aid)
     return feedback(conn, aid)
@@ -1738,16 +1671,15 @@ def _spawn_probe(conn, aid):
 
 
 def _probe_job(path, aid):
-    """A right reply counts the unit: the grade becomes what the marks then earn, unless
-    he already overrode it. A wrong one leaves it missing. A failed check leaves the grade
-    as it was. Then the grade can apply."""
+    """A right reply passes and a wrong one fails, unless he already overrode the grade. A
+    check that fails passes too: that isn't his fault. Then the grade can apply."""
     conn = None
     try:
         conn = store.connect(path)
         try:
             _check_probe(conn, aid)
         except Exception:  # noqa: BLE001 -- say a locked write: close it as failed, so the
-            # card isn't stuck on "checking" until a restart; the grade stands
+            # card isn't stuck on "checking" until a restart
             _record_probe(conn, aid, "failed")
         _try_settle(conn, aid)
     except Exception:  # noqa: BLE001, S110 -- still open: recover() checks it again
@@ -1764,46 +1696,39 @@ def _check_probe(conn, aid):
     att = _attempt(conn, aid)
     card = reading.shown(conn, store.get_card(conn, att["card_id"]))
     p = json.loads(att["probe"])
-    p["given"] = att["answer"]
-    p["marks"], p["required"], *_ = _attempt_ideas(conn, card, att)
-    grade = None
     try:
-        if shown := grading.check_probe(card, p, att["probe_answer"]):
-            grade = grading.probed(p["required"], p["marks"], *shown)
-            result = "right"
-        else:
-            result = "wrong"
-    except Exception:  # noqa: BLE001 -- not his fault: the grade stands
+        shown = grading.check_probe(card, p, att["answer"], att["probe_answer"])
+        result = "right" if shown else "wrong"
+    except Exception:  # noqa: BLE001 -- not his fault
         result = "failed"
-    _record_probe(conn, aid, result, grade)
+    _record_probe(conn, aid, result)
 
 
-def _record_probe(conn, aid, result, grade=None):
-    """Store the check's result, once: a right reply counts the ideas shown (the grade becomes
-    what the marks earn unless he overrode it); wrong or failed leaves the grade."""
+def _record_probe(conn, aid, result):
+    """Store the check's result and the grade it gives, once."""
     with _lock, conn:
         att = _attempt(conn, aid)
         if att["probe_result"] is not None:  # a duplicate check finished first
             return
-        updates = {"probe_result": result}
+        unit = json.loads(att["probe"])["unit"]
+        rating = int(Rating.Again if result == "wrong" else Rating.Good)
+        note = {
+            "right": f'Your follow-up showed "{unit}".',
+            "wrong": f'{att["reason"]} Your follow-up didn\'t show "{unit}".',
+            "failed": "The follow-up couldn't be checked, so your answer passes.",
+        }[result]
+        updates = {"probe_result": result, "proposed": rating, "reason": note.strip()}
         if result == "right":
-            marks, proposed, reason = grade
-            updates |= {
-                "idea_units": json.dumps(marks),
-                "proposed": int(proposed),
-                "reason": reason,
-                # A right follow-up gives some of what the question asks for.
-                "result": "almost" if proposed == Rating.Hard else None,
-            }
-            if att["overridden_at"] is None:
-                updates["final"] = int(proposed)
-        else:
-            p = json.loads(att["probe"])
-            updates["reason"] = f"{att['reason']} " + (
-                f'Your follow-up didn\'t show "{p["unit"]}", so it stays missing.'
-                if result == "wrong"
-                else "(The follow-up couldn't be checked; the grade stands.)"
+            updates["idea_units"] = json.dumps(
+                [
+                    m | {"present": True}
+                    if grading._norm(m["unit"]) == grading._norm(unit)
+                    else m
+                    for m in json.loads(att["idea_units"])
+                ]
             )
+        if att["overridden_at"] is None:
+            updates["final"] = rating
         conn.execute(
             f"UPDATE attempts SET {', '.join(f'{k} = ?' for k in updates)}"
             " WHERE id = ?",
@@ -1821,8 +1746,8 @@ def _attempt(conn, aid):
 def _try_settle(conn, aid):
     """Apply the final grade once he has moved on and a grade exists.
 
-    A card not yet in FSRS graduates on a pass (one Good review, Hard for a multiple-choice
-    pick), but not on one right only under another reading. A card in FSRS gets an FSRS review on its first attempt, not on retries.
+    A card not yet in FSRS graduates on a pass (one Good review). A card in FSRS gets an
+    FSRS review on its first attempt, not on retries.
     A repair replaces the original review if still due. A miss queues a retry.
     The claim and every effect commit together or not at all.
     """
@@ -1842,7 +1767,7 @@ def _apply(conn, aid, overriding=False):
     ).rowcount
     if not claimed:
         return
-    # Moved on with a follow-up unanswered: it closes, and the grade stands.
+    # Moved on with a follow-up unanswered: it closes, and the answer fails.
     conn.execute(
         "UPDATE attempts SET probe_result = 'skipped' WHERE id = ? AND probe IS NOT"
         " NULL AND probe_answer IS NULL AND probe_result IS NULL",
@@ -1854,13 +1779,9 @@ def _apply(conn, aid, overriding=False):
         "SELECT * FROM steps WHERE id = ?", (att["step_id"],)
     ).fetchone()
     card = store.get_card(conn, att["card_id"])
-    final = Rating(att["final"])
+    final = _graded(conn, card, att)
     proposed = Rating(att["proposed"]) if att["proposed"] else None
-    # Right only under another reading of its question is Hard, the question's fault, but a
-    # card not yet learned isn't learned from it: it is asked again, not graduated.
-    passed = final != Rating.Again and not (
-        card["fsrs_card"] is None and att["other_reading"] and final == Rating.Hard
-    )
+    passed = final != Rating.Again
     log_id, retry_id = (
         None,
         att["retry_step_id"],
@@ -1898,11 +1819,10 @@ def _apply(conn, aid, overriding=False):
         pass
     elif card["fsrs_card"] is None:
         if passed:
-            rating = Rating.Hard if card["kind"] == "mc" else Rating.Good
             _, log_id = store.record_review(
                 conn,
                 card["id"],
-                rating,
+                final,
                 att["answer"],
                 proposed,
                 att["reason"],
@@ -1930,6 +1850,8 @@ def _apply(conn, aid, overriding=False):
             origin="review",
             attempt_id=aid,
             commit=False,
+            # A card first asked by tap is asked by recall the next day (#150).
+            next_day=bool(taps.of(step)),
         )
     if not passed and not guess and retry_id:
         _reapply_last_retry(conn, att, overriding)
@@ -1965,7 +1887,7 @@ def _miss_overridden(conn, att, card) -> bool:
     while att := conn.execute(
         "SELECT * FROM attempts WHERE retry_step_id = ?", (att["step_id"],)
     ).fetchone():
-        if Rating(att["final"]) != Rating.Again:
+        if _graded(conn, card, att) != Rating.Again:
             return True
     return False
 
@@ -2095,7 +2017,7 @@ def set_grade(
     if grade is not None and (
         not isinstance(grade, str) or grade.lower() not in GRADES
     ):
-        raise ValueError(f"grade must be one of {sorted(GRADES)}")
+        raise ValueError("grade must be again or good")
     with _lock, conn:  # one transaction: the override, the undo and the re-apply
         out = _set_grade(conn, aid, grade, client)
     if grade is not None:
@@ -2116,38 +2038,14 @@ def _set_grade(conn, aid, grade, client):
     rescheduled = None
     if grade is not None:
         rating = GRADES[grade.lower()]
-        if (
-            att["final"] is not None
-            and rating == Rating(att["final"])
-            and att["probe"]
-            and att["probe_result"] is None
-        ):
-            # Picking the grade it has while a follow-up is open: keep it over the check.
-            updates["overridden_at"] = store.now().isoformat()
-        elif att["final"] is None or rating != Rating(att["final"]):
+        undecided = att["probe"] and att["probe_result"] is None
+        if att["final"] is None or rating != Rating(att["final"]) or undecided:
             updates |= {"final": int(rating), "overridden_at": store.now().isoformat()}
-            log = (
-                att["review_log_id"]
-                and conn.execute(
-                    "SELECT origin FROM review_logs WHERE id = ?",
-                    (att["review_log_id"],),
-                ).fetchone()
-            )
-            # One pass for another changes nothing applied, unless it was an FSRS review:
-            # a graduation always uses Good, and a passing retry has no effect. Hard right
-            # only under another reading isn't a pass for a card not yet scheduled (_apply).
-            passes = lambda r: (
-                r != Rating.Again and not (att["other_reading"] and r == Rating.Hard)
-            )
-            same_effect = (
-                att["final"] is not None
-                and passes(Rating(att["final"]))
-                and passes(rating)
-                and not (log and log["origin"] == "review")
-            )
+            if undecided and not att["probe_answer"]:  # his grade settles it
+                updates["probe_result"] = "skipped"
             if stale:
                 rescheduled = False
-            elif att["settled"] and not same_effect:
+            elif att["settled"]:
                 rescheduled = _unsettle(conn, att)
     if updates:
         conn.execute(
@@ -2161,45 +2059,17 @@ def _set_grade(conn, aid, grade, client):
 
 
 def _feedback_marks(conn, card, att):
-    """The marks to show, whether a required idea is missing, and the details left out.
-    A left-out detail isn't among the marks, so no client can show it as missing."""
-    marks, _, incomplete, details = _attempt_ideas(conn, card, att)
-    names = {grading._norm(d) for d in details}
-    if names:
-        marks = [m for m in marks if grading._norm(m["unit"]) not in names]
-    return marks, incomplete, details
-
-
-def _result(conn, card, att):
-    """The one result every client shows. Hard alone can be a hesitant pass, a right pick or
-    a near miss, so the grader's result for a close answer decides. Grades recorded without
-    one are Almost when they state some of the required ideas, but not all."""
-    if att["final"] is None:
-        return None
-    if att["final"] == Rating.Again:
-        return "incorrect"
-    if att["final"] != Rating.Hard:
-        return "correct"
-    if att["result"]:
-        return att["result"]
-    marks, required, incomplete, _ = _attempt_ideas(conn, card, att)
-    if not incomplete:
-        return "correct"
-    stated = len(grading._unmarked(required, marks)) < len(required)
-    return "almost" if stated else "incorrect"
-
-
-def _attempt_ideas(conn, card, att):
-    """Include required ideas the grader skipped, without changing the stored marks.
-    Returns the marks, the required ideas, whether one is missing, and the details left out."""
+    """The marks to show, whether a required idea is missing from an old Hard grade, and the
+    details left out. A left-out detail isn't among the marks, so no client can show it as
+    missing."""
     marks = json.loads(att["idea_units"] or "null")
     if att["other_reading"] or card["kind"] != "free" or marks is None:
-        return marks, [], False, []
+        return marks, False, []
     # An explanation edit leaves the original requirements intact. If the
     # requirements changed, use only the ideas recorded with this attempt.
-    probe = json.loads(att["probe"] or "{}")
     units = json.loads(card["idea_units"])
-    if "required" in probe:
+    probe = json.loads(att["probe"] or "{}")
+    if "required" in probe:  # recorded before pass/fail
         units = probe["required"]
     elif (
         card["version"] != att["card_version"]
@@ -2210,16 +2080,42 @@ def _attempt_ideas(conn, card, att):
         ).fetchone()
     ):
         units = []
-    required = grading._required(units, marks)
     details = grading.missing_details(units, marks)
-    if att["proposed"] != Rating.Hard:
-        return marks, required, False, details
-    missing = grading._unmarked(required, marks)
-    named = {grading._norm(m["unit"]) for m in marks}
-    for unit in missing:
-        if grading._norm(unit) not in named:
-            marks.append({"unit": unit, "present": False})
-    return marks, required, bool(missing), details
+    missing = []
+    if att["proposed"] == Rating.Hard:
+        # Include required ideas the grader skipped, without changing the stored marks.
+        missing = grading._unmarked(grading._required(units, marks), marks)
+        named = {grading._norm(m["unit"]) for m in marks}
+        marks += [
+            {"unit": u, "present": False}
+            for u in missing
+            if grading._norm(u) not in named
+        ]
+    names = {grading._norm(d) for d in details}
+    marks = [m for m in marks if grading._norm(m["unit"]) not in names]
+    return marks, bool(missing), details
+
+
+def _graded(conn, card, att) -> Rating | None:
+    """The attempt's grade as a pass (Good) or a fail (Again). Rows from before pass/fail
+    keep their stored rating: Easy passes, and Hard does if it had every idea asked for."""
+    if att["final"] is None:
+        return None
+    if att["final"] == Rating.Hard:
+        failed = _feedback_marks(conn, card, att)[1]
+    else:
+        failed = att["final"] == Rating.Again
+    return Rating.Again if failed else Rating.Good
+
+
+def _result(conn, card, att):
+    """The one result every client shows: none until there is a grade, nor while a follow-up
+    is undecided."""
+    if att["probe"] and att["probe_result"] is None and att["overridden_at"] is None:
+        return None
+    return {None: None, Rating.Again: "incorrect", Rating.Good: "correct"}[
+        _graded(conn, card, att)
+    ]
 
 
 def _clarity(att, guess=None):
@@ -2256,7 +2152,7 @@ def _view(conn, att) -> dict:
         "grade_status": att["grade_status"],
         "proposed": name(att["proposed"]),
         "final": name(att["final"]),
-        # correct, almost or incorrect; null until there is a grade.
+        # correct or incorrect; null until there is a grade and no follow-up is undecided.
         "result": _result(conn, card, att),
         "needs_grade": att["grade_status"] == "failed" and att["final"] is None,
         "applied": bool(att["settled"]),
@@ -2274,7 +2170,7 @@ def _view(conn, att) -> dict:
         "held": bool(step) and reading.held(conn, step),  # as submit says it
         "graduated": bool(log and log["origin"] == "lesson"),
         "next_review": log and json.loads(card["fsrs_card"])["due"],
-        # A follow-up question on a close answer (answer_probe). Status: open (waiting for
+        # A follow-up question on an unclear answer (answer_probe). Status: open (waiting for
         # his reply), checking, right, wrong, failed (couldn't check), skipped (moved on).
         "probe": att["probe"]
         and {

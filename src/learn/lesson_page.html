@@ -445,9 +445,6 @@
       .grade strong.pass {
         color: var(--accent);
       }
-      .grade strong.almost {
-        color: #e0b26a;
-      }
       .yours {
         margin-top: 1rem;
         white-space: pre-wrap;
@@ -2112,7 +2109,7 @@
         const fb = cur.fb;
         if (!fb || fb.grade_status === "pending")
           return `<p class="waiting">Grading your answer…</p>`;
-        // A close answer that seems to imply a missing idea: one follow-up before the grade shows.
+        // An unclear answer: one follow-up, and no result until it is decided.
         if (
           fb.probe?.status === "checking" ||
           (fb.probe?.status === "open" && cur.busy)
@@ -2130,7 +2127,6 @@
       // The server decides the result, so this page and the iPhone app can't disagree.
       const RESULTS = {
         correct: { label: "Correct", icon: "M7 12l3.5 3.5L17 9" },
-        almost: { label: "Almost", icon: "M7.5 12h9" },
         incorrect: { label: "Incorrect", icon: "M8.5 8.5l7 7m0-7l-7 7" },
       };
       function comparableAnswer(text) {
@@ -2140,21 +2136,13 @@
           ? answer.toLowerCase()
           : answer;
       }
-      function shortCorrection(full, marks, afterFollowUp = false) {
-        // Only shorten known grader formats. Keep the original available in Grading notes.
-        let note = full.replace(/^\d+ of \d+ ideas[.;]\s*/, "");
+      function shortCorrection(full, marks, afterFollowUp) {
+        // Keep the original available in Grading notes.
         const missing = marks
           .filter((m) => !m.present)
           .map((m) => m.unit)
           .join("; ");
-        if (
-          missing &&
-          (note === `not marked as stated: ${missing}.` ||
-            (note.startsWith("Right: ") &&
-              note.endsWith(`. Missing: ${missing}`)))
-        )
-          note = `Missing: ${missing}`;
-        if (afterFollowUp && missing) note = `Missing: ${missing}`;
+        const note = afterFollowUp && missing ? `Missing: ${missing}` : full;
         const correction = comparableAnswer(
           note.replace(/^(Correction|Missing): /, ""),
         );
@@ -2166,36 +2154,17 @@
       function reviewNote(fb, marks) {
         if (fb.needs_grade) return { note: "You'll see it again." };
         if (fb.other_reading) return { note: fb.other_reading, extra: fb.note };
+        if (fb.result === "correct" && fb.probe?.status === "failed")
+          return {
+            note: "Couldn't check your follow-up, so your answer passes.",
+          };
         // A detail the question didn't ask for is an addition, not a correction.
         if (fb.result === "correct")
           return fb.details?.length
             ? { note: `Also worth knowing: ${fb.details[0]}` }
             : {};
-        const full = fb.note || "";
-        if (fb.result === "almost") return almostNote(fb, marks, full);
-        if (fb.probe?.status === "failed")
-          return { note: "Couldn't check your follow-up.", extra: full };
-        // Keep the full follow-up report out of the way of the answer.
-        if (fb.probe?.answer) return { extra: full };
-        return shortCorrection(full, marks);
-      }
-      // An almost right answer always says what was missing.
-      function almostNote(fb, marks, full) {
-        const { note, extra } = shortCorrection(
-          full,
-          marks,
-          Boolean(fb.probe?.answer),
-        );
-        const missing = marks.filter((m) => !m.present).map((m) => m.unit);
-        // Every idea can be there with something else to correct: then the note says what.
-        const gap =
-          note ||
-          (missing.length
-            ? `Missing: ${missing.join("; ")}`
-            : full.replace(/^\d+ of \d+ ideas[.;]\s*/, ""));
-        return fb.probe?.status === "failed"
-          ? { note: `Couldn't check your follow-up. ${gap}`, extra: full }
-          : { note: gap, extra };
+        // The full note, with any follow-up's outcome, stays in Grading notes.
+        return shortCorrection(fb.note || "", marks, Boolean(fb.probe?.answer));
       }
       function feedbackDetails(extra, marks, details, probe) {
         const units = marks
@@ -2244,23 +2213,21 @@
             : "";
         const icon = `<svg width="22" height="22" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="${path}"/></svg>`;
         return (
-          `<div class="grade result"><p><strong class="${correct ? "pass" : fb.result === "almost" ? "almost" : ""}">${icon}${label}</strong> ${esc(note)}</p>` +
+          `<div class="grade result"><p><strong class="${correct ? "pass" : ""}">${icon}${label}</strong> ${esc(note)}</p>` +
           feedbackDetails(extra, correct ? [] : marks, more, fb.probe) +
           `<div>${tutor}</div></div>`
         );
       }
 
       function signals() {
-        const submitted = now();
         return {
           rendered_at: cur.shown,
-          submitted_at: submitted,
+          submitted_at: now(),
           device: "web",
           input_mode: cur.voice ? "voice" : "typed",
           hints: cur.tried.size,
           events: [...cur.events],
           first_input_at: cur.interrupted ? undefined : cur.first,
-          recall_end_at: cur.voice && !cur.interrupted ? cur.voice : submitted,
         };
       }
 

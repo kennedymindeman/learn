@@ -44,13 +44,12 @@ def test_one_short_correction_and_a_separate_decision(conn, fake):
     )
     card = store.get_card(conn, cid)
     grade = grading.grade(card, "close")
-    probe = grading.probe(card, "close", grade)
-    assert grade["proposed"] == Rating.Hard and probe
+    assert grade["proposed"] == Rating.Again and grade["probe"]
     [prompt] = fake.prompts
     assert_plain(prompt)
     assert "one short sentence" in prompt
     assert 'set "note" to ""' in prompt
-    assert grading.check_probe(card, probe, "right")
+    assert grading.check_probe(card, grade["probe"], "close", "right")
     assert len(fake.prompts) == 2
     assert "Name the actor and action." not in fake.prompts[-1]
 
@@ -72,7 +71,7 @@ def test_other_readings_use_plain_language(fake):
             "options": '["60", "1", "3"]',
         }
         grade = grading.grade(card, "1")
-        assert grade["proposed"] == Rating.Hard
+        assert grade["proposed"] == Rating.Good
         assert grade["other_reading"] == fake.other_reading
         assert_plain(fake.prompts[-1])
     assert len(fake.prompts) == 2

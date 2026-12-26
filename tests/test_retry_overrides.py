@@ -28,12 +28,9 @@ def answer_retry(conn, sid, cid, answer):
     raise AssertionError("the retry was never served")
 
 
-# A second-reading Hard on a scheduled card is a pass, so it queues no retry.
-@pytest.mark.parametrize(
-    "scheduled, second_reading", [(False, False), (False, True), (True, False)]
-)
+@pytest.mark.parametrize("scheduled", [False, True])
 def test_override_after_a_missed_retry_drops_and_restores_one_retry(
-    conn, fake, scheduled, second_reading
+    conn, fake, scheduled
 ):
     """#67: the first answer's grade decides whether its retry, and that retry's, exist."""
     if scheduled:
@@ -43,12 +40,9 @@ def test_override_after_a_missed_retry_drops_and_restores_one_retry(
     sid = session.start(conn)
     step = first_question(conn, sid)
     cid = step["card_id"]
-    fake.other_reading = "another reading" if second_reading else None
     aid = session.submit(conn, sid, step["step_id"], "wrong")["attempt_id"]
     session.drain()
-    fake.other_reading = None
-    missed = session.feedback(conn, aid)["final"]
-    assert missed == ("hard" if second_reading else "again")
+    assert session.feedback(conn, aid)["final"] == "again"
     answer_retry(conn, sid, cid, "wrong")
     before = store.get_card(conn, cid)["due"]
     assert live_retries(conn, cid) == 1
@@ -56,7 +50,7 @@ def test_override_after_a_missed_retry_drops_and_restores_one_retry(
     for _ in range(2):
         assert session.set_grade(conn, aid, "good")["rescheduled"]
         assert store.get_card(conn, cid)["fsrs_card"] and live_retries(conn, cid) == 0
-        assert session.set_grade(conn, aid, missed)["rescheduled"]
+        assert session.set_grade(conn, aid, "again")["rescheduled"]
         assert (
             store.get_card(conn, cid)["due"] == before and live_retries(conn, cid) == 1
         )
