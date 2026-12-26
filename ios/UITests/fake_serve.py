@@ -297,11 +297,12 @@ def fake_ask(prompt, search=False):
             raise RuntimeError("synthetic grader outage")
         ref = re.search(r"^Reference answer: (.*)$", prompt, re.M)[1]
         if ref == FOLLOW_UP_CARD["answer"] and "own name" in given:
-            has, lacks = FOLLOW_UP_CARD["idea_units"]
+            has, lacks, _ = FOLLOW_UP_CARD["idea_units"]
             return {
                 "idea_units": [
                     {"unit": has, "present": True},
                     {"unit": lacks, "present": False},
+                    {"unit": DETAIL, "asked": False, "present": False},
                 ],
                 "verdict": "unclear",
                 "note": "Missing: the test should patch billing.now.",
@@ -318,7 +319,9 @@ def fake_ask(prompt, search=False):
         )
         ok = len(words(given) & words(ref)) >= 0.4 * len(words(ref))
         return {
-            "idea_units": [{"unit": u, "present": ok} for u in units],
+            "idea_units": [
+                {"unit": u, "asked": u != DETAIL, "present": ok} for u in units
+            ],
             "verdict": "pass" if ok else "fail",
             "note": "Names the mechanism."
             if ok
@@ -458,34 +461,15 @@ def fake_whisper(samples, prompt):
 
 llm.ask = fake_ask
 speech.whisper = fake_whisper
+DETAIL = "a from-import copies the name once, at import"  # not asked for
 FOLLOW_UP_CARD = {
     "answer": "billing has its own name for the function, so the test should patch billing.now.",
     "idea_units": [
         "billing has its own name for the function",
         "the test should patch billing.now",
+        DETAIL,
     ],
 }
-server_view = session._view
-
-
-def pass_fail_view(conn, att):
-    """Feedback graded pass or fail (#159), whichever ratings the server itself still saves,
-    and a detail left out of every pass on the follow-up card."""
-    out = server_view(conn, att)
-    follow_up = out["probe"] and out["probe"]["status"]
-    failed = out["incomplete"] and follow_up != "failed"
-    for grade in ("proposed", "final"):
-        if out[grade] in ("hard", "easy"):
-            out[grade] = "again" if failed else "good"
-    out["result"] = {"again": "incorrect", "good": "correct"}.get(out["final"])
-    if follow_up in ("open", "checking"):
-        out["result"] = None
-    if out["result"] == "correct" and out["reference"] == FOLLOW_UP_CARD["answer"]:
-        out["details"] = ["a from-import copies the name once, at import"]
-    return out
-
-
-session._view = pass_fail_view
 lessons.fetch_text = lambda url: PAGE if url == DOCS else ""
 
 
