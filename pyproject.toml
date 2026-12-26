@@ -1,6 +1,6 @@
 [project]
 name = "learn"
-version = "0.2.1"
+version = "0.3.0"
 description = "Explain-this-PR drill and FSRS reviews"
 readme = "README.md"
 authors = [{ name = "Kennedy Mindeman", email = "kennedymindeman@gmail.com" }]
