@@ -24,12 +24,17 @@ from learn import api, audit, books, lessons, llm, session, speech, store, strea
 
 GRADES = {"a": Rating.Again, "g": Rating.Good, "e": Rating.Easy}
 PR_REF = re.compile(r"^([\w.-]+/[\w.-]+)#(\d+)$")
-QA = re.compile(r"^\*\*Q:\*\*\s*(.+?)\s*^\*\*A:\*\*\s*(.+?)\s*(?=^\s*$|^#|^\*\*Q:\*\*|\Z)",
-                re.MULTILINE | re.DOTALL)
+QA = re.compile(
+    r"^\*\*Q:\*\*\s*(.+?)\s*^\*\*A:\*\*\s*(.+?)\s*(?=^\s*$|^#|^\*\*Q:\*\*|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 # A plain Q: / A: pair: the question ends at a blank line or heading and its answer must come
 # next; the answer ends at a blank line, a heading, the next question, or a Source: / Why: line.
-PLAIN_QA = re.compile(r"^Q:\s*((?:(?!\n\s*\n|\n#).)+?)\s*^A:\s*(.+?)\s*"
-                      r"(?=^\s*$|^#|^(?:\*\*)?Q:|^(?:Source|Why):|\Z)", re.MULTILINE | re.DOTALL)
+PLAIN_QA = re.compile(
+    r"^Q:\s*((?:(?!\n\s*\n|\n#).)+?)\s*^A:\s*(.+?)\s*"
+    r"(?=^\s*$|^#|^(?:\*\*)?Q:|^(?:Source|Why):|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
 
 QUESTIONS_PROMPT = """You are a senior engineer reviewing the pull request diff below.
 Write 8 to 10 questions you would ask its author to check they understand it as if they
@@ -67,12 +72,21 @@ def read_answer(inp) -> str:
     return "\n".join(lines).strip()
 
 
-def propose_grade(question, reference, answer, context="", cite="") -> tuple[Rating | None, str]:
+def propose_grade(
+    question, reference, answer, context="", cite=""
+) -> tuple[Rating | None, str]:
     if not answer:
         return Rating.Again, "No answer given."
     try:
-        reply, _ = llm.ask(GRADE_PROMPT.format(context=context, question=question,
-                                            reference=reference, answer=answer, cite=cite))
+        reply, _ = llm.ask(
+            GRADE_PROMPT.format(
+                context=context,
+                question=question,
+                reference=reference,
+                answer=answer,
+                cite=cite,
+            )
+        )
         return GRADES[reply["grade"].strip().lower()[0]], reply.get("reason", "")
     except Exception as e:  # a failed proposal should not end the session
         return None, f"(no proposal: {e})"
@@ -92,7 +106,9 @@ def confirm_grade(proposed: Rating | None, inp) -> Rating:
             sys.exit("stdin closed before a grade was given")
 
 
-def quiz(question, reference, inp, context="", cite="") -> tuple[str, Rating | None, str, Rating]:
+def quiz(
+    question, reference, inp, context="", cite=""
+) -> tuple[str, Rating | None, str, Rating]:
     """Ask, read the answer, propose a grade, show the reference, then confirm."""
     print(f"\nQ: {question}", flush=True)
     answer = read_answer(inp)
@@ -106,8 +122,13 @@ def load_diff(arg: str) -> tuple[str, str]:
     if arg == "-":
         return sys.stdin.read(), "stdin"
     if m := PR_REF.match(arg):
-        diff = subprocess.run(["gh", "pr", "diff", m[2], "-R", m[1]],
-                              capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        diff = subprocess.run(
+            ["gh", "pr", "diff", m[2], "-R", m[1]],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        ).stdout
         return diff, arg
     path = Path(arg).expanduser().resolve()
     return path.read_text(encoding="utf-8"), str(path)
@@ -126,12 +147,17 @@ def drill(arg: str, inp=None, conn=None) -> int:
     saved = 0
     for q in questions:
         print("\n--- Question ---")
-        _, _, _, final = quiz(q["question"], q["answer"], inp,
-                              context=f"Diff (lines numbered L<n>):\n{numbered}\n",
-                              cite=", citing diff lines as L<n>")
+        _, _, _, final = quiz(
+            q["question"],
+            q["answer"],
+            inp,
+            context=f"Diff (lines numbered L<n>):\n{numbered}\n",
+            cite=", citing diff lines as L<n>",
+        )
         # Feedback has been seen at this point, so a miss can enter the queue.
-        if final == Rating.Again and (cid := store.add_card(conn, q["question"], q["answer"],
-                                                             source)):
+        if final == Rating.Again and (
+            cid := store.add_card(conn, q["question"], q["answer"], source)
+        ):
             store.record_review(conn, cid, Rating.Good, "", origin="drill")
             saved += 1
     print("\nDone. Missed questions were saved for review." if saved else "\nDone.")
@@ -162,12 +188,18 @@ def run_session(conn, page: str) -> None:
             pass
 
         def log_error(self, fmt, *args):
-            if not fmt.startswith("Request timed out"):  # an idle connection let go, above
+            if not fmt.startswith(
+                "Request timed out"
+            ):  # an idle connection let go, above
                 super().log_error(fmt, *args)
 
         def do_GET(self):
-            target = self.requestline.split()[1]  # as sent: self.path made a leading // one /
-            if target.startswith("/open/") and (page_url := handover.pop(target[6:], None)):
+            target = self.requestline.split()[
+                1
+            ]  # as sent: self.path made a leading // one /
+            if target.startswith("/open/") and (
+                page_url := handover.pop(target[6:], None)
+            ):
                 self.send_response(303)
                 self.send_header("Location", page_url)
                 self.send_header("Content-Length", "0")
@@ -182,9 +214,14 @@ def run_session(conn, page: str) -> None:
     try:
         url = f"http://127.0.0.1:{server.server_port}{page}?session={sid}&token={token}"
         handover[code] = url
-        print(f"Answer in your browser: {url}\nFinish there, or press Ctrl-C here.", flush=True)
+        print(
+            f"Answer in your browser: {url}\nFinish there, or press Ctrl-C here.",
+            flush=True,
+        )
         webbrowser.open(f"http://127.0.0.1:{server.server_port}/open/{code}")
-        while not conn.execute("SELECT ended_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0]:
+        while not conn.execute(
+            "SELECT ended_at FROM sessions WHERE id = ?", (sid,)
+        ).fetchone()[0]:
             time.sleep(POLL)
     except KeyboardInterrupt:
         print()
@@ -199,13 +236,19 @@ def run_session(conn, page: str) -> None:
 def lesson(target: str | None, context: str = "", conn=None, continue_from=None) -> int:
     """Write the lesson (or find it written), then run a session on its page. Returns its id."""
     conn = conn or store.connect()
-    print(f"Continuing lesson {continue_from} ..." if continue_from is not None
-          else f"Writing a lesson on {target!r} ...", flush=True)
+    print(
+        f"Continuing lesson {continue_from} ..."
+        if continue_from is not None
+        else f"Writing a lesson on {target!r} ...",
+        flush=True,
+    )
     lesson_id = lessons.create(conn, target or "", context, continue_from)
     run_session(conn, f"/lessons/{lesson_id}/page")
     if left := lessons.leftover_pieces(conn, lesson_id):
-        print(f"Left for a follow-up lesson: {', '.join(left)}."
-              f"\nContinue with: learn lesson --continue {lesson_id}")
+        print(
+            f"Left for a follow-up lesson: {', '.join(left)}."
+            f"\nContinue with: learn lesson --continue {lesson_id}"
+        )
     return lesson_id
 
 
@@ -266,7 +309,9 @@ def import_cards(directory: Path, conn=None) -> int:
         if "**Q:**" in text:
             pairs = QA.findall(text)
         else:
-            pairs = PLAIN_QA.findall(text[:m.start()] if (m := TEACHING.search(text)) else text)
+            pairs = PLAIN_QA.findall(
+                text[: m.start()] if (m := TEACHING.search(text)) else text
+            )
         if not pairs:
             print(f"skipped {path.name}: no Q: / A: pair")
             continue
@@ -285,18 +330,26 @@ def import_cards(directory: Path, conn=None) -> int:
         try:
             done.mkdir(exist_ok=True)
             n = 1
-            while target.exists() or target.is_symlink():  # never overwrite an earlier import
+            while (
+                target.exists() or target.is_symlink()
+            ):  # never overwrite an earlier import
                 target = done / f"{path.stem}-{n}{path.suffix}"
                 n += 1
             path.replace(target)
         except OSError as e:
-            print(f"skipped {path.name}: could not move it to {done.name}/ ({e.strerror})")
+            print(
+                f"skipped {path.name}: could not move it to {done.name}/ ({e.strerror})"
+            )
             continue
-        new = sum(bool(store.add_approved_card(conn, q, a, source, u, notes=notes))
-                  for (q, a), u in zip(pairs, units))
+        new = sum(
+            bool(store.add_approved_card(conn, q, a, source, u, notes=notes))
+            for (q, a), u in zip(pairs, units)
+        )
         added += new
-        print(f"imported {path.name}" + ("" if new == len(pairs) else " (some cards were"
-                                                                      " already present)"))
+        print(
+            f"imported {path.name}"
+            + ("" if new == len(pairs) else " (some cards were already present)")
+        )
     return added
 
 
@@ -309,10 +362,13 @@ def import_book(path: Path, conn=None) -> int:
 
     def counts(c):
         cards = ", ".join(f"{c[r]} {r}" for r in books.ROLES if c[r])
-        return (f"{c['sections']} sections and {c.total() - c['sections']} cards"
-                + (f" ({cards})" if cards else ""))
+        return f"{c['sections']} sections and {c.total() - c['sections']} cards" + (
+            f" ({cards})" if cards else ""
+        )
 
-    print(f"Added {counts(added)}.\nUpdated {counts(updated)}.\nUnchanged {counts(unchanged)}.")
+    print(
+        f"Added {counts(added)}.\nUpdated {counts(updated)}.\nUnchanged {counts(unchanged)}."
+    )
     # Removed: no longer in the content, so unlinked from the book and out of reviews.
     print(f"Removed {counts(removed).removeprefix('0 sections and ')}.")
     for item, fields in kept:
@@ -323,7 +379,9 @@ def import_book(path: Path, conn=None) -> int:
 def backup(conn, tag: str) -> None:
     """Back the database up beside it, to a new file, never over an existing one."""
     path = store.db_path_of(conn)
-    copy = path.with_name(f"{path.name}.bak-pre-{tag}-{datetime.now():%Y%m%d-%H%M%S-%f}")
+    copy = path.with_name(
+        f"{path.name}.bak-pre-{tag}-{datetime.now():%Y%m%d-%H%M%S-%f}"
+    )
     try:
         copy.touch(exist_ok=False)
     except FileExistsError:
@@ -340,7 +398,9 @@ def audit_cards(ids=None, cold=True, out: Path | None = None, conn=None) -> int:
     conn = conn or store.connect()
     results = audit.audit(conn, ids, cold)
     if out:
-        out.write_text(json.dumps(results, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        out.write_text(
+            json.dumps(results, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
     print(audit.table(results))
     return sum(bool(r["failed"]) for r in results)
 
@@ -355,7 +415,9 @@ def repair_cards(plan_path: Path, apply: bool, conn=None) -> int:
     for line in audit.describe(conn, plan):
         print(line)
     if not apply:
-        print(f"Dry run: {len(plan['repairs'])} repairs. Run with --apply to make them.")
+        print(
+            f"Dry run: {len(plan['repairs'])} repairs. Run with --apply to make them."
+        )
         return 0
     backup(conn, "repair")
     n = audit.apply(conn, plan)
@@ -370,19 +432,28 @@ def port_old_cards(srs_db: Path, dry_run: bool, conn=None) -> int:
     if not dry_run:
         backup(conn, "port")
     cards, skipped = store.port_old_cards(conn, srs_db, dry_run=dry_run)
-    day = {c["prompt"]: streak.review_day(datetime.fromisoformat(c["due"]), conn).isoformat()
-           for c in cards if c["due"]}
+    day = {
+        c["prompt"]: streak.review_day(
+            datetime.fromisoformat(c["due"]), conn
+        ).isoformat()
+        for c in cards
+        if c["due"]
+    }
     for c in cards:
         was = f"  (was due {c['original_due'][:10]})" if c["original_due"] else ""
         print(f"{day.get(c['prompt'], 'pending'):<10}  {c['prompt']}{was}")
     spread = Counter(day[c["prompt"]] for c in cards if c["original_due"])
     if spread:
-        print(f"Spread {spread.total()} overdue cards over {len(spread)} days, oldest due first:")
+        print(
+            f"Spread {spread.total()} overdue cards over {len(spread)} days, oldest due first:"
+        )
         for d, n in sorted(spread.items()):
             print(f"  {d}  {n}")
     pending = sum(not c["due"] for c in cards)
-    print(f"{'Would add' if dry_run else 'Added'} {len(cards)} cards ({len(cards) - pending}"
-          f" scheduled, {pending} pending) from {srs_db}; skipped {skipped} already here.")
+    print(
+        f"{'Would add' if dry_run else 'Added'} {len(cards)} cards ({len(cards) - pending}"
+        f" scheduled, {pending} pending) from {srs_db}; skipped {skipped} already here."
+    )
     return len(cards)
 
 
@@ -390,7 +461,9 @@ def attach_diagram(svg: Path, step: int | None, item: int | None, conn=None) -> 
     """Store a hand-drawn SVG on one lesson card (step) or on an item; returns the exit code."""
     table, row_id = ("steps", step) if step is not None else ("items", item)
     try:
-        store.set_diagram(conn or store.connect(), table, row_id, svg.read_text(encoding="utf-8"))
+        store.set_diagram(
+            conn or store.connect(), table, row_id, svg.read_text(encoding="utf-8")
+        )
     except (OSError, ValueError, KeyError) as e:
         print(f"learn attach-diagram: {e}", file=sys.stderr)
         return 1
@@ -401,19 +474,31 @@ def attach_diagram(svg: Path, step: int | None, item: int | None, conn=None) -> 
 def check_backend(parser):
     """Refuse a mistyped LEARN_LLM up front, before any model call fails on it."""
     if (backend := os.environ.get("LEARN_LLM", "claude")) not in llm.BACKENDS:
-        parser.error(f"LEARN_LLM must be one of {', '.join(llm.BACKENDS)}, not {backend!r}")
+        parser.error(
+            f"LEARN_LLM must be one of {', '.join(llm.BACKENDS)}, not {backend!r}"
+        )
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="learn", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    lesson_p = p = sub.add_parser("lesson", help="learn a target through a card lesson, in"
-                                  " the browser")
+    lesson_p = p = sub.add_parser(
+        "lesson", help="learn a target through a card lesson, in the browser"
+    )
     p.add_argument("target", nargs="?")
-    p.add_argument("--context", type=Path, help="file with text to build the lesson from")
-    p.add_argument("--continue", type=int, dest="continue_from", metavar="LESSON_ID",
-                   help="teach the pieces that lesson left for a follow-up")
-    sub.add_parser("review", help="due reviews, then unfinished lesson cards, in the browser")
+    p.add_argument(
+        "--context", type=Path, help="file with text to build the lesson from"
+    )
+    p.add_argument(
+        "--continue",
+        type=int,
+        dest="continue_from",
+        metavar="LESSON_ID",
+        help="teach the pieces that lesson left for a follow-up",
+    )
+    sub.add_parser(
+        "review", help="due reviews, then unfinished lesson cards, in the browser"
+    )
     sub.add_parser("streak", help="show streak and what you have learned")
     p = sub.add_parser("pause", help="pause the streak for a date range")
     p.add_argument("start", type=date.fromisoformat)
@@ -421,60 +506,103 @@ def main(argv=None):
     p = sub.add_parser("serve", help="run the JSON HTTP API")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
-    p.add_argument("--allow-host", action="append", default=[],
-                   help="extra Host name clients may use (e.g. the tailnet name)")
+    p.add_argument(
+        "--allow-host",
+        action="append",
+        default=[],
+        help="extra Host name clients may use (e.g. the tailnet name)",
+    )
     p = sub.add_parser("drill", help="explain-this-PR drill")
     p.add_argument("diff", help="diff file, - for stdin, or owner/repo#N")
     p = sub.add_parser("import-cards", help="import Markdown card drafts")
-    p.add_argument("dir", nargs="?", type=Path, default=Path("~/inbox/learning").expanduser())
-    p = sub.add_parser("import-concepts", help="copy concept states from the SRS database")
-    p.add_argument("db", nargs="?", type=Path, default=Path("~/.srs/srs.db").expanduser())
-    p = sub.add_parser("port-old-cards", help="copy the old app's active cards, with their"
-                       " schedule, from the SRS database")
-    p.add_argument("db", nargs="?", type=Path, default=Path("~/.srs/srs.db").expanduser())
+    p.add_argument(
+        "dir", nargs="?", type=Path, default=Path("~/inbox/learning").expanduser()
+    )
+    p = sub.add_parser(
+        "import-concepts", help="copy concept states from the SRS database"
+    )
+    p.add_argument(
+        "db", nargs="?", type=Path, default=Path("~/.srs/srs.db").expanduser()
+    )
+    p = sub.add_parser(
+        "port-old-cards",
+        help="copy the old app's active cards, with their"
+        " schedule, from the SRS database",
+    )
+    p.add_argument(
+        "db", nargs="?", type=Path, default=Path("~/.srs/srs.db").expanduser()
+    )
     p.add_argument("--dry-run", action="store_true", help="list the cards it would add")
-    p = sub.add_parser("import-book", help="import a book's sections and cards, checked")
-    p.add_argument("content", type=Path, help="the book's content JSON, e.g."
-                   " content/pride-and-prejudice.json")
-    p = sub.add_parser("audit-cards", help="check every card is atomic and answerable cold")
-    p.add_argument("--ids", type=lambda s: {int(x) for x in s.split(",")},
-                   help="only these card ids, comma-separated")
+    p = sub.add_parser(
+        "import-book", help="import a book's sections and cards, checked"
+    )
+    p.add_argument(
+        "content",
+        type=Path,
+        help="the book's content JSON, e.g. content/pride-and-prejudice.json",
+    )
+    p = sub.add_parser(
+        "audit-cards", help="check every card is atomic and answerable cold"
+    )
+    p.add_argument(
+        "--ids",
+        type=lambda s: {int(x) for x in s.split(",")},
+        help="only these card ids, comma-separated",
+    )
     p.add_argument("--no-cold", action="store_true", help="skip the cold-answer screen")
-    p.add_argument("--json", type=Path, dest="out", help="save every card's result here")
-    p = sub.add_parser("repair-cards", help="apply a reviewed card repair plan (dry run"
-                       " unless --apply)")
+    p.add_argument(
+        "--json", type=Path, dest="out", help="save every card's result here"
+    )
+    p = sub.add_parser(
+        "repair-cards",
+        help="apply a reviewed card repair plan (dry run unless --apply)",
+    )
     p.add_argument("plan", type=Path, help="a reviewed repair plan (JSON)")
     p.add_argument("--apply", action="store_true", help="back the DB up, then apply it")
-    p = sub.add_parser("attach-diagram", help="show a hand-drawn SVG beside one lesson card"
-                       " or every card of an item")
+    p = sub.add_parser(
+        "attach-diagram",
+        help="show a hand-drawn SVG beside one lesson card or every card of an item",
+    )
     p.add_argument("svg", type=Path)
     to = p.add_mutually_exclusive_group(required=True)
-    to.add_argument("--step", type=int, help="the card's step_id, from GET /lessons/{id}/page")
-    to.add_argument("--item", type=int, help="the item_id; a card's own diagram wins over it")
+    to.add_argument(
+        "--step", type=int, help="the card's step_id, from GET /lessons/{id}/page"
+    )
+    to.add_argument(
+        "--item", type=int, help="the item_id; a card's own diagram wins over it"
+    )
     sub.add_parser("mcp", help="run the MCP server (stdio) over the API at LEARN_URL")
     args = parser.parse_args(argv)
     if args.command == "attach-diagram":  # needs no model backend
         sys.exit(attach_diagram(args.svg.expanduser(), args.step, args.item))
     if args.command == "mcp":  # talks to the API, which has the model backend
         from learn.mcp_server import server
+
         server.run()
         return
     check_backend(parser)
     if args.command == "lesson":
         if not args.target and args.continue_from is None:
             lesson_p.error("give a target or --continue LESSON_ID")
-        lesson(args.target, args.context.read_text(encoding="utf-8") if args.context else "",
-               continue_from=args.continue_from)
+        lesson(
+            args.target,
+            args.context.read_text(encoding="utf-8") if args.context else "",
+            continue_from=args.continue_from,
+        )
     elif args.command == "review":
         review()
     elif args.command == "streak":
         show_streak()
     elif args.command == "pause":
-        print(f"pause {streak.add_pause(store.connect(), args.start, args.end or args.start)}")
+        print(
+            f"pause {streak.add_pause(store.connect(), args.start, args.end or args.start)}"
+        )
     elif args.command == "serve":
         print(f"listening on http://{args.host}:{args.port}", flush=True)
         speech.warm()
-        api.make_server(args.host, args.port, allowed_hosts=args.allow_host).serve_forever()
+        api.make_server(
+            args.host, args.port, allowed_hosts=args.allow_host
+        ).serve_forever()
     elif args.command == "drill":
         drill(args.diff)
     elif args.command == "import-concepts":
