@@ -56,11 +56,21 @@ def due_on(conn, day, hour=10):
     return cid
 
 
+def pass_card(conn, cid, when):
+    """He passes the card at `when`, and it isn't due again for 16 days."""
+    card, _ = store.record_review(conn, cid, Rating.Good, "", at=when)
+    card.due = when + timedelta(days=16)
+    with conn:
+        conn.execute(
+            "UPDATE cards SET fsrs_card = ?, due = ? WHERE id = ?",
+            (card.to_json(), card.due.isoformat(), cid),
+        )
+
+
 def cleared(conn, days):
-    """Each of `days`, a card falls due and is reviewed an hour later: Easy, so even with
-    fuzz it isn't due again for 16 days."""
+    """Each of `days`, a card falls due and is passed an hour later."""
     for d in days:
-        store.record_review(conn, due_on(conn, d), Rating.Easy, "", at=at(d, 11))
+        pass_card(conn, due_on(conn, d), at(d, 11))
 
 
 def right(card):
@@ -211,7 +221,7 @@ def test_a_skipped_day_with_a_card_coming_due_lowers_it_and_restarts_the_raise(
     start_budget(conn)
     cleared(conn, range(6))
     late = due_on(conn, 6)  # due on day 6, nothing reviewed that day
-    store.record_review(conn, late, Rating.Easy, "", at=at(7, 5))
+    pass_card(conn, late, at(7, 5))
     cleared(conn, range(7, 13))
     now[0] = at(7)
     assert session.budget(conn)["reason"] == (
@@ -245,7 +255,7 @@ def test_paused_days_neither_lower_it_nor_count_toward_a_raise(conn, monkeypatch
     streak.add_pause(conn, DAY0 + timedelta(days=6), DAY0 + timedelta(days=7))
     cleared(conn, range(6))
     left = due_on(conn, 6)  # due in the pause and left until it ends
-    store.record_review(conn, left, Rating.Easy, "", at=at(8, 9))
+    pass_card(conn, left, at(8, 9))
     cleared(conn, [8])
     now[0] = at(8)
     assert session.budget(conn)["minutes"] == 15

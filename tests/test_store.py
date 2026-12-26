@@ -95,23 +95,27 @@ def test_same_source_and_prompt_is_not_duplicated(conn):
     assert store.add_card(conn, "Q", "A", "other")
 
 
-def test_ratings_order_intervals(conn):
+def test_a_review_is_a_pass_or_a_fail(conn):
     t1 = store.now()
     dues = {}
-    for rating in (Rating.Again, Rating.Hard, Rating.Good, Rating.Easy):
+    for rating in (Rating.Again, Rating.Good):
         cid = store.add_card(conn, rating.name, "A", "src")
         dues[rating] = store.record_review(conn, cid, rating, "", at=t1)[0].due
-    assert (
-        dues[Rating.Again] <= dues[Rating.Hard] < dues[Rating.Good] < dues[Rating.Easy]
-    )
-    assert dues[Rating.Again] - t1 >= timedelta(days=1)  # day-scale, no minute steps
+    assert t1 + timedelta(days=1) <= dues[Rating.Again] < dues[Rating.Good]
+    # Nothing else is saved, whoever calls it.
+    before = [tuple(r) for r in conn.execute("SELECT * FROM cards")]
+    for rating in (Rating.Hard, Rating.Easy):
+        with pytest.raises(ValueError, match="Again or Good"):
+            store.record_review(conn, cid, rating, "")
+    assert [tuple(r) for r in conn.execute("SELECT * FROM cards")] == before
+    assert conn.execute("SELECT count(*) FROM review_logs").fetchone()[0] == 2
 
 
 def test_due_cards_lowest_retrievability_first(conn):
     t0 = store.now() - timedelta(days=30)
     weak = store.add_card(conn, "weak", "A", "s")
     strong = store.add_card(conn, "strong", "A", "s")
-    store.record_review(conn, strong, Rating.Easy, "", at=t0)
+    store.record_review(conn, strong, Rating.Good, "", at=t0)
     store.record_review(conn, weak, Rating.Again, "", at=t0)
     assert [r["prompt"] for r in store.due_cards(conn)] == ["weak", "strong"]
     assert [r["prompt"] for r in store.due_cards(conn, limit=1)] == ["weak"]

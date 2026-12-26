@@ -495,11 +495,13 @@ def record_review(
     commit: bool = True,
     next_day: bool = False,
 ) -> tuple[Card, int]:
-    """Apply one FSRS review. With
+    """Apply one FSRS review: a pass (Good) or a fail (Again), nothing else (#159). With
     `next_day` the card is due within a day, whatever FSRS says. A card not yet in the queue
     starts as a new FSRS card, so its first review (a graduation, an import) lets FSRS set
     the first interval. So does a never-answered card: the Good its import made up has no
     effect on the interval."""
+    if rating not in (Rating.Again, Rating.Good):
+        raise ValueError(f"a review is Again or Good, not {rating!r}")
     at = at or now()
     row = get_card(conn, card_id)
     prev = row["fsrs_card"]
