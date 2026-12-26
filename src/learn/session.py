@@ -1563,6 +1563,13 @@ def _grade_job(path, aid):
             probe = g.get("probe")
             note = _review_note(conn, card, att, g, probe)
             question = _practice_question(conn, card, att, g, probe)
+            if not conn.in_transaction:
+                # He can't move on between the check and the save.
+                conn.execute("BEGIN IMMEDIATE")
+            if probe and _attempt(conn, aid)["moved_on_at"]:
+                # He left before he could see the follow-up. That isn't his fault.
+                probe, proposed = None, int(Rating.Good)
+                note = "You moved on before Learn could ask a follow-up, so your answer passes."
             # The first proposal stands: a late duplicate run doesn't replace it. An
             # override that arrived first wins over the proposal as the final grade, and
             # then a follow-up is moot. With a follow-up, the proposal is Again, the grade
