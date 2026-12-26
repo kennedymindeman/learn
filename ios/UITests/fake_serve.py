@@ -305,7 +305,7 @@ def fake_ask(prompt, search=False):
                     {"unit": DETAIL, "asked": False, "present": False},
                 ],
                 "verdict": "unclear",
-                "note": "Missing: the test should patch billing.now.",
+                "note": "The test has to replace the name billing looks up.",
                 "probe": {
                     "unit": lacks,
                     "question": "So which name should the test patch?",

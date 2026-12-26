@@ -30,6 +30,18 @@ extension Feedback {
     return final == "again" || isIncomplete ? "Incorrect" : "Correct"
   }
 
+  /// The grader's reason, without what the idea marks beside it already say.
+  var reason: String? {
+    let text = (note ?? "").components(separatedBy: "Your follow-up didn't show")[0]
+      .trimmingCharacters(in: .whitespaces)
+    func plain(_ s: String) -> String {
+      s.replacingOccurrences(of: "^(Correction|Missing): ", with: "", options: .regularExpression)
+        .trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+    }
+    let repeated = marks.contains { !$0.present && plain($0.unit) == plain(text) }
+    return text.isEmpty || repeated ? nil : text
+  }
+
   /// The tap felt as the verdict on screen changes.
   static func haptic(from old: String?, to new: String?) -> SensoryFeedback? {
     guard let new else { return nil }

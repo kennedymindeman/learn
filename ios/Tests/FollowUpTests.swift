@@ -276,6 +276,22 @@ final class FollowUpTests: XCTestCase {
     }
   }
 
+  /// The marks already name the idea he missed, so the reason beside them doesn't.
+  func testTheReasonDoesNotRepeatTheMarks() {
+    var fb = feedback(8, final: "again")
+    fb.ideaUnits = [IdeaUnit(unit: "patch billing.now", present: false)]
+    let unshown = #"Your follow-up didn't show "patch billing.now"."#
+    for (note, reason) in [
+      (nil, nil), ("", nil), ("Missing: Patch billing.now.", nil), (unshown, nil),
+      ("Missing: patch billing.now. " + unshown, nil),
+      ("clock.now isn't the name it reads. " + unshown, "clock.now isn't the name it reads."),
+      ("You swapped the two names.", "You swapped the two names."),
+    ] {
+      fb.note = note
+      XCTAssertEqual(fb.reason, reason)
+    }
+  }
+
   func testTheFieldsDecode() throws {
     let wire = """
       {"attempt_id": 8, "grade_status": "done", "proposed": "good", "final": "good",

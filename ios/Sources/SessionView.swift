@@ -1272,8 +1272,8 @@ private struct FeedbackView: View {
             .accessibilityIdentifier("reference")
           }
         }
-        if wrong, step.type != "mc", let note = feedback?.note, !note.isEmpty {
-          Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
+        if wrong, step.type != "mc", let reason = feedback?.reason {
+          Text(reason).font(.system(size: 15)).foregroundStyle(Color.text2)
             .accessibilityIdentifier("reason")
         }
         if shown == "Correct", let details = feedback?.details, !details.isEmpty {

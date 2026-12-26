@@ -637,6 +637,11 @@ final class PolishTests: XCTestCase {
     XCTAssertTrue(text("which name should the test patch").exists)
     XCTAssertTrue(app.staticTexts[reply].exists)
     wait(el("reference"))
+    if verdict == "Correct" {
+      XCTAssertFalse(el("reason").exists)
+    } else {
+      XCTAssertEqual(el("reason").label, "The test has to replace the name billing looks up.")
+    }
   }
 
   func testFollowUpTyped() {
@@ -688,6 +693,7 @@ final class PolishTests: XCTestCase {
     el("checkAnswer").tap()
     wait(app.staticTexts["Incorrect"])
     XCTAssertFalse(el("followUpQuestion").exists)
+    XCTAssertEqual(el("reason").label, "Misses that the module holds its own name.")
     shot("q06-incorrect")
     el("continue").tap()
     endSession()
