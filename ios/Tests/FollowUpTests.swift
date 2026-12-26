@@ -24,6 +24,7 @@ final class FollowUpTests: XCTestCase {
     var fb = feedback(8, final: final)
     fb.probe = FollowUp(question: "Which name?", answer: answer, status: status)
     fb.result = result
+    fb.incomplete = result == "almost"
     return fb
   }
 
@@ -79,14 +80,14 @@ final class FollowUpTests: XCTestCase {
   func testSkippingKeepsTheGrade() async {
     let m = asked()
     await m.skipFollowUp()
-    XCTAssertEqual(m.snap?.verdict, "Almost")
+    XCTAssertEqual(m.snap?.verdict, "Incorrect")
     XCTAssertEqual(m.snap?.hidesReference, false)
     XCTAssertEqual(sent, [])
     XCTAssertTrue(api.sentGrades.isEmpty)
     let again = SessionModel(client: api, recorder: FakeRecorder())
     await again.begin()
     XCTAssertNil(again.snap?.followUp)
-    XCTAssertEqual(again.snap?.verdict, "Almost")
+    XCTAssertEqual(again.snap?.verdict, "Incorrect")
     // The next card starts clean.
     api.nexts = [.success(question(step: 4, card: 6))]
     await again.next()
@@ -186,7 +187,7 @@ final class FollowUpTests: XCTestCase {
     await m.sendReply()
     XCTAssertNil(m.error)
     XCTAssertNil(m.snap?.followUp)
-    XCTAssertEqual(m.snap?.verdict, "Almost")
+    XCTAssertEqual(m.snap?.verdict, "Incorrect")
     XCTAssertEqual(m.snap?.feedback?.probe?.answer, "theirs")
   }
 
@@ -197,7 +198,7 @@ final class FollowUpTests: XCTestCase {
       api.feedbacks[8] = probed("skipped", result: "almost")
       if relaunched { await m.begin() } else { m.scene(.active) }
       try await until { m.snap?.followUp == nil }
-      XCTAssertEqual(m.snap?.verdict, "Almost")
+      XCTAssertEqual(m.snap?.verdict, "Incorrect")
       await m.end()
     }
   }
@@ -230,9 +231,7 @@ final class FollowUpTests: XCTestCase {
   // MARK: 3 and 4: the result
 
   func testTheServersResultDecides() {
-    for (result, verdict) in [
-      ("correct", "Correct"), ("almost", "Almost"), ("incorrect", "Incorrect"),
-    ] {
+    for (result, verdict) in [("correct", "Correct"), ("incorrect", "Incorrect")] {
       for final in ["again", "hard", "good"] {
         var fb = feedback(8, final: final)
         fb.incomplete = true
@@ -240,28 +239,30 @@ final class FollowUpTests: XCTestCase {
         XCTAssertEqual(fb.verdict, verdict)
       }
     }
+    // An older server: whether a required idea is missing decides.
     var fb = feedback(8, final: "hard")
-    fb.incomplete = true
-    for unknown in [nil, "splendid"] {  // the rule from before the field
-      fb.result = unknown
+    for older in [nil, "almost", "splendid"] {
+      fb.result = older
+      fb.incomplete = true
       XCTAssertEqual(fb.verdict, "Incorrect")
+      fb.incomplete = false
+      XCTAssertEqual(fb.verdict, "Correct")
     }
   }
 
   func testTheFieldsDecode() throws {
     let wire = """
-      {"attempt_id": 8, "grade_status": "done", "proposed": "hard", "final": "hard",
-       "needs_grade": false, "applied": false, "explanation": "", "result": "almost", "details": ["one more thing"],
+      {"attempt_id": 8, "grade_status": "done", "proposed": "good", "final": "good",
+       "needs_grade": false, "applied": false, "explanation": "", "result": "correct", "details": ["one more thing"],
        "probe": {"question": "Which name?", "answer": null, "status": "open"}}
       """
     let fb = try APIClient.decoder.decode(Feedback.self, from: Data(wire.utf8))
     XCTAssertEqual(fb.probe, FollowUp(question: "Which name?", answer: nil, status: "open"))
-    XCTAssertEqual(fb.verdict, "Almost")
+    XCTAssertEqual(fb.verdict, "Correct")
     XCTAssertEqual(fb.details, ["one more thing"])
   }
 
-  func testAlmostHasItsOwnHaptic() {
-    XCTAssertEqual(Feedback.haptic(from: nil, to: "Almost"), .warning)
+  func testEachVerdictHasItsHaptic() {
     XCTAssertEqual(Feedback.haptic(from: nil, to: "Incorrect"), .error)
     XCTAssertEqual(Feedback.haptic(from: nil, to: "Correct"), .success)
     XCTAssertNil(Feedback.haptic(from: "Correct", to: nil))

@@ -1200,16 +1200,15 @@ private struct FeedbackView: View {
   /// The verdict on screen, once any follow-up is settled.
   var shown: String? { snap?.verdict }
   var wrong: Bool { shown == "Incorrect" }
-  var almost: Bool { shown == "Almost" }
   var failed: Bool { feedback?.needsGrade == true && final == nil }
   var pending: Bool { final == nil && !failed }
   /// The follow-up waits for his reply, and none is on its way.
   var asked: Bool { snap?.followUp == .open && model.replying != snap?.submitted?.attemptId }
   var checking: Bool { snap?.followUp != nil && !asked }
   var unavailable: Bool { model.feedbackUnavailable && !asked }
-  var color: Color { shown == nil ? .text2 : wrong ? .coral : almost ? .amber : .sage }
-  var fill: Color { shown == nil ? .s1 : wrong ? .coralBg : almost ? .amberBg : .sageBg }
-  var stroke: Color { shown == nil ? .line : wrong ? .coralLine : almost ? .amberLine : .sageLine }
+  var color: Color { shown == nil ? .text2 : wrong ? .coral : .sage }
+  var fill: Color { shown == nil ? .s1 : wrong ? .coralBg : .sageBg }
+  var stroke: Color { shown == nil ? .line : wrong ? .coralLine : .sageLine }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -1273,9 +1272,7 @@ private struct FeedbackView: View {
             .accessibilityIdentifier("reference")
           }
         }
-        if almost || (wrong && feedback?.isIncomplete == true), let note = feedback?.note,
-          !note.isEmpty
-        {
+        if wrong, feedback?.isIncomplete == true, let note = feedback?.note, !note.isEmpty {
           Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
         }
         if shown == "Correct", let details = feedback?.details, !details.isEmpty {
@@ -1401,7 +1398,7 @@ private struct FeedbackView: View {
             .background(Color.s2, in: Circle())
         } else {
           // The grade arriving: its mark pops in where the spinner was.
-          Image(systemName: wrong ? "xmark" : almost ? "minus" : "checkmark")
+          Image(systemName: wrong ? "xmark" : "checkmark")
             .font(.system(size: 14, weight: .bold))
             .frame(width: 32, height: 32)
             .background(fill, in: Circle())
@@ -1430,7 +1427,7 @@ private struct FeedbackView: View {
     AnswerBox(
       label: "Your answer", text: snap?.answer ?? "",
       fill: fill, stroke: stroke, labelColor: color,
-      units: wrong || almost ? feedback?.marks ?? [] : [], almost: almost)
+      units: wrong ? feedback?.marks ?? [] : [])
   }
 
   /// Wrong pick coral, right answer sage, the rest faded.
@@ -1462,8 +1459,6 @@ private struct AnswerBox: View {
   var stroke: Color
   var labelColor: Color
   var units: [IdeaUnit] = []
-  /// What the answer missed is amber, not coral.
-  var almost = false
   var question: String?
 
   var body: some View {
@@ -1481,12 +1476,12 @@ private struct AnswerBox: View {
         VStack(alignment: .leading, spacing: 6) {
           ForEach(Array(units.enumerated()), id: \.offset) { _, u in
             HStack(alignment: .top, spacing: 8) {
-              Image(systemName: u.present ? "checkmark" : almost ? "minus" : "xmark").font(
+              Image(systemName: u.present ? "checkmark" : "xmark").font(
                 .system(size: 9, weight: .heavy)
               )
-              .foregroundStyle(u.present ? Color.sage : almost ? .amber : .coral)
+              .foregroundStyle(u.present ? Color.sage : .coral)
               .frame(width: 18, height: 18)
-              .background(u.present ? Color.sageBg : almost ? .amberBg : .coralBg, in: Circle())
+              .background(u.present ? Color.sageBg : .coralBg, in: Circle())
               Text(RichText.inline(u.unit)).font(.system(size: 13)).foregroundStyle(Color.text2)
             }
           }

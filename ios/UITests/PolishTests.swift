@@ -618,7 +618,7 @@ final class PolishTests: XCTestCase {
     XCTAssertTrue(text("which name should the test patch").exists)
     XCTAssertTrue(text("billing has its own name for it").exists)
     XCTAssertFalse(el("reference").exists)
-    for verdict in ["Correct", "Almost", "Incorrect"] {
+    for verdict in ["Correct", "Incorrect"] {
       XCTAssertFalse(app.staticTexts[verdict].exists)
     }
     XCTAssertTrue(el("continue").isEnabled)
@@ -657,9 +657,9 @@ final class PolishTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["clock.now"].exists)
     XCTAssertTrue(el("continue").isEnabled)
     shot("q03-follow-up-checking")
-    settled("Almost", reply: "clock.now")
+    settled("Incorrect", reply: "clock.now")
     XCTAssertFalse(text("Also worth knowing").exists)
-    shot("q04-almost")
+    shot("q04-wrong-follow-up")
     el("continue").tap()
     gone(el("reference"))
     endSession()
@@ -696,12 +696,12 @@ final class PolishTests: XCTestCase {
   func testFollowUpSkipped() {
     openFollowUp()
     el("skipFollowUp").tap()
-    settled("Almost", reply: "Skipped")
+    settled("Incorrect", reply: "Skipped")
     shot("q07-skipped")
     // Not asked again after a relaunch.
     app.terminate()
     app.launch()
-    settled("Almost", reply: "Skipped")
+    settled("Incorrect", reply: "Skipped")
     XCTAssertFalse(el("followUpQuestion").exists)
     el("continue").tap()
     gone(el("reference"))

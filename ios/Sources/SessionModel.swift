@@ -18,24 +18,23 @@ extension Feedback {
     return !note.hasPrefix("Right under another reading:") && marks.contains { !$0.present }
   }
 
-  /// The server's result. One that doesn't send it, or sends one this app doesn't know, leaves
-  /// it to the grade.
+  /// The server's result. An older one may send none, or "almost", which leaves it to the
+  /// grade and whether a required idea is missing.
   var verdict: String? {
     guard let final else { return nil }
     switch result {
     case "correct": return "Correct"
-    case "almost": return "Almost"
     case "incorrect": return "Incorrect"
     default: break
     }
     return final == "again" || isIncomplete ? "Incorrect" : "Correct"
   }
 
-  /// The tap felt as the verdict on screen changes. Almost isn't an error.
+  /// The tap felt as the verdict on screen changes.
   static func haptic(from old: String?, to new: String?) -> SensoryFeedback? {
     guard let new else { return nil }
     if old != nil { return .selection }
-    return new == "Incorrect" ? .error : new == "Almost" ? .warning : .success
+    return new == "Incorrect" ? .error : .success
   }
 }
 
