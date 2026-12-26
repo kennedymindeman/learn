@@ -18,24 +18,35 @@ extension Feedback {
     return !note.hasPrefix("Right under another reading:") && marks.contains { !$0.present }
   }
 
-  /// The server's result. One that doesn't send it, or sends one this app doesn't know, leaves
-  /// it to the grade.
+  /// The server's result. An older one may send none, or "almost", which leaves it to the
+  /// grade and whether a required idea is missing.
   var verdict: String? {
     guard let final else { return nil }
     switch result {
     case "correct": return "Correct"
-    case "almost": return "Almost"
     case "incorrect": return "Incorrect"
     default: break
     }
     return final == "again" || isIncomplete ? "Incorrect" : "Correct"
   }
 
-  /// The tap felt as the verdict on screen changes. Almost isn't an error.
+  /// The grader's reason, without what the idea marks beside it already say.
+  var reason: String? {
+    let text = (note ?? "").components(separatedBy: "Your follow-up didn't show")[0]
+      .trimmingCharacters(in: .whitespaces)
+    func plain(_ s: String) -> String {
+      s.replacingOccurrences(of: "^(Correction|Missing): ", with: "", options: .regularExpression)
+        .trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+    }
+    let repeated = marks.contains { !$0.present && plain($0.unit) == plain(text) }
+    return text.isEmpty || repeated ? nil : text
+  }
+
+  /// The tap felt as the verdict on screen changes.
   static func haptic(from old: String?, to new: String?) -> SensoryFeedback? {
     guard let new else { return nil }
     if old != nil { return .selection }
-    return new == "Incorrect" ? .error : new == "Almost" ? .warning : .success
+    return new == "Incorrect" ? .error : .success
   }
 }
 
@@ -70,8 +81,7 @@ struct Snapshot: Codable, Equatable {
   var feedback: Feedback?
   /// His reply to the follow-up question, as typed.
   var reply: String?
-  /// He skipped the follow-up, so its answer's grade shows as it stands. The server closes it
-  /// once he moves on.
+  /// He skipped the follow-up, so its result shows. The server closes it once he moves on.
   var skipped: Bool?
   /// The last step served, which stays the one he is leaving on the done screen.
   var lastStep: Int?
@@ -118,13 +128,18 @@ struct Snapshot: Codable, Equatable {
   }
 
   /// The verdict to show, once no follow-up stands before it.
-  var verdict: String? { followUp == nil ? feedback?.verdict : nil }
+  var verdict: String? {
+    guard followUp == nil else { return nil }
+    // Skipped, but the server has no result until he moves on: a skip is a fail.
+    if feedback?.probe?.status == "open", feedback?.result == nil { return "Incorrect" }
+    return feedback?.verdict
+  }
 
   /// A free answer's reference waits for its grade and any follow-up, which may ask about an
   /// idea it states.
   var hidesReference: Bool {
     guard submitted != nil, step?.type == "free", step?.isGuess != true else { return false }
-    return followUp != nil || (feedback?.final == nil && feedback?.needsGrade != true)
+    return verdict == nil && feedback?.needsGrade != true
   }
 
   /// A tapped ping came back to the card already open.
@@ -709,7 +724,7 @@ final class SessionModel: ObservableObject {
     if let fb { show(fb, for: aid) }
   }
 
-  /// Show the grade as it stands.
+  /// Show the result without a reply.
   func skipFollowUp() async {
     guard snap?.followUp == .open, let aid = snap?.submitted?.attemptId, replying != aid else {
       return

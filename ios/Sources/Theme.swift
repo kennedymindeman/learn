@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Mockup A, "warm and friendly": warm near-blacks, soft 20–22 pt corners, sage green for
-/// progress and correct, coral only for wrong, amber on the streak flame, guesses and Almost.
+/// progress and correct, coral only for wrong, amber on the streak flame and guesses.
 extension Color {
   init(hex: UInt32, opacity: Double = 1) {
     self.init(

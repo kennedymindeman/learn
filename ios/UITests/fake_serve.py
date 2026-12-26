@@ -41,6 +41,8 @@ from pathlib import Path
 from datetime import date, timedelta, datetime, timezone
 
 port = int(sys.argv[1])
+# The mini has a real local correction model. A path that isn't absolute turns it off.
+os.environ["LEARN_CORRECTION_MODEL"] = "off"
 from fsrs import Rating  # noqa: E402
 from learn import api, checks, lessons, llm, session, speech, store, streak  # noqa: E402
 import fake_book  # noqa: E402
@@ -297,14 +299,15 @@ def fake_ask(prompt, search=False):
             raise RuntimeError("synthetic grader outage")
         ref = re.search(r"^Reference answer: (.*)$", prompt, re.M)[1]
         if ref == FOLLOW_UP_CARD["answer"] and "own name" in given:
-            has, lacks = FOLLOW_UP_CARD["idea_units"]
+            has, lacks, _ = FOLLOW_UP_CARD["idea_units"]
             return {
                 "idea_units": [
                     {"unit": has, "present": True},
                     {"unit": lacks, "present": False},
+                    {"unit": DETAIL, "asked": False, "present": False},
                 ],
-                "verdict": "close",
-                "note": "Missing: the test should patch billing.now.",
+                "verdict": "unclear",
+                "note": "The test has to replace the name billing looks up.",
                 "probe": {
                     "unit": lacks,
                     "question": "So which name should the test patch?",
@@ -318,7 +321,9 @@ def fake_ask(prompt, search=False):
         )
         ok = len(words(given) & words(ref)) >= 0.4 * len(words(ref))
         return {
-            "idea_units": [{"unit": u, "present": ok} for u in units],
+            "idea_units": [
+                {"unit": u, "asked": u != DETAIL, "present": ok} for u in units
+            ],
             "verdict": "pass" if ok else "fail",
             "note": "Names the mechanism."
             if ok
@@ -458,32 +463,15 @@ def fake_whisper(samples, prompt):
 
 llm.ask = fake_ask
 speech.whisper = fake_whisper
+DETAIL = "a from-import copies the name once, at import"  # not asked for
 FOLLOW_UP_CARD = {
     "answer": "billing has its own name for the function, so the test should patch billing.now.",
     "idea_units": [
         "billing has its own name for the function",
         "the test should patch billing.now",
+        DETAIL,
     ],
 }
-server_view = session._view
-
-
-def view_with_result(conn, att):
-    """Feedback with the grading ticket's `result` (#148), until the server sends its own,
-    and a detail left out of every pass on the follow-up card."""
-    out = server_view(conn, att)
-    missed = any(not u.get("present") for u in out["idea_units"] or [])
-    result = {None: None, "again": "incorrect"}.get(
-        out["final"],
-        "almost" if out["final"] == "hard" and missed else "correct",
-    )
-    out = {"result": result} | out
-    if out["result"] == "correct" and out["reference"] == FOLLOW_UP_CARD["answer"]:
-        out["details"] = ["a from-import copies the name once, at import"]
-    return out
-
-
-session._view = view_with_result
 lessons.fetch_text = lambda url: PAGE if url == DOCS else ""
 
 
