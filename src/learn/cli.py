@@ -22,7 +22,7 @@ from fsrs import Rating
 
 from learn import api, audit, books, lessons, llm, session, speech, store, streak
 
-GRADES = {"a": Rating.Again, "g": Rating.Good, "e": Rating.Easy}
+GRADES = {"a": Rating.Again, "g": Rating.Good}
 PR_REF = re.compile(r"^([\w.-]+/[\w.-]+)#(\d+)$")
 QA = re.compile(
     r"^\*\*Q:\*\*\s*(.+?)\s*^\*\*A:\*\*\s*(.+?)\s*(?=^\s*$|^#|^\*\*Q:\*\*|\Z)",
@@ -50,13 +50,13 @@ Diff:
 
 GRADE_PROMPT = """Grade a free-recall answer against a reference answer.
 Grades: "again" = wrong, missing the key point, or blank; "good" = the key point is right,
-maybe with gaps; "easy" = complete and precise.
+maybe with gaps.
 {context}
 Question: {question}
 Reference answer: {reference}
 Answer given: {answer}
 
-Reply with only a JSON object: {{"grade": "again|good|easy", "reason": "one line{cite}"}}"""
+Reply with only a JSON object: {{"grade": "again|good", "reason": "one line{cite}"}}"""
 
 
 def read_answer(inp) -> str:
@@ -95,7 +95,7 @@ def propose_grade(
 def confirm_grade(proposed: Rating | None, inp) -> Rating:
     default = f"Enter = {proposed.name}, " if proposed else ""
     while True:
-        print(f"Grade? [{default}a = Again, g = Good, e = Easy]: ", end="", flush=True)
+        print(f"Grade? [{default}a = Again, g = Good]: ", end="", flush=True)
         line = inp.readline()
         choice = line.strip().lower()[:1]
         if choice in GRADES:

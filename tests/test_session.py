@@ -72,7 +72,7 @@ def test_lesson_graduates_each_card_once_and_retries_are_not_reviews(conn, fake)
     # One graduation per card, all from the lesson; the miss and its retry log no review.
     assert len(logs) == len(cards) == 6 and {l["origin"] for l in logs} == {"lesson"}
     ratings = {store.get_card(conn, l["card_id"])["kind"]: l["rating"] for l in logs}
-    assert ratings["free"] == Rating.Good and ratings["mc"] == Rating.Hard
+    assert ratings["free"] == Rating.Good and ratings["mc"] == Rating.Good
     assert len(attempts) == 7
     assert (
         conn.execute(
@@ -173,18 +173,21 @@ def test_override_from_history_rewinds_and_reapplies(conn, fake):
     assert conn.execute("SELECT count(*) FROM steps WHERE retry = 1").fetchone()[0] == 0
 
 
-def test_override_from_history_follows_the_second_reading_rule(conn, fake):
-    """#65: a lesson card right only under another reading is Hard and asked again, not
-    graduated; overriding that Hard to Good graduates it, and Good back to Hard undoes it."""
+def test_an_old_second_reading_that_did_not_graduate_does_so_once_regraded(conn, fake):
+    """Before #159 a new card right only under another reading was Hard and asked again.
+    Regrading that row passes it like any other answer."""
     lessons.create(conn, "t")
     sid = session.start(conn)
     step = first_question(conn, sid)
-    fake.other_reading = '"later calls" can mean calls through a name bound before.'
     aid = session.submit(conn, sid, step["step_id"], "wrong")["attempt_id"]
     session.drain()
     session.next_step(conn, sid)
-    fb = session.feedback(conn, aid)
-    assert (fb["final"], fb["applied"], fb["graduated"]) == ("hard", True, False)
+    with conn:
+        conn.execute(
+            "UPDATE attempts SET proposed = 2, final = 2, other_reading = 'r'"
+            " WHERE id = ?",
+            (aid,),
+        )
 
     def retries():
         return conn.execute(
@@ -192,13 +195,10 @@ def test_override_from_history_follows_the_second_reading_rule(conn, fake):
             (step["card_id"],),
         ).fetchone()[0]
 
-    assert retries() == 1
-
+    assert retries() == 1 and session.feedback(conn, aid)["result"] == "correct"
     fb = session.set_grade(conn, aid, "good")
     assert fb["rescheduled"] and fb["graduated"] and retries() == 0
-    assert store.get_card(conn, step["card_id"])["fsrs_card"] is not None
-
-    fb = session.set_grade(conn, aid, "hard")
+    fb = session.set_grade(conn, aid, "again")
     assert fb["rescheduled"] and not fb["graduated"] and retries() == 1
     assert store.get_card(conn, step["card_id"])["fsrs_card"] is None
 
@@ -211,8 +211,8 @@ def test_override_after_later_reviews_changes_only_the_grade(conn, fake):
     session.drain()
     session.next_step(conn, sid)
     store.record_review(conn, cid, Rating.Good, "", at=store.now() + timedelta(days=5))
-    fb = session.set_grade(conn, aid, "easy")
-    assert fb["rescheduled"] is False and fb["final"] == "easy"
+    fb = session.set_grade(conn, aid, "again")
+    assert fb["rescheduled"] is False and fb["final"] == "again"
 
 
 def test_review_override_reschedules(conn, fake):
@@ -223,12 +223,17 @@ def test_review_override_reschedules(conn, fake):
     session.drain()
     session.next_step(conn, sid)
     good_due = session.feedback(conn, aid)["next_review"]
-    fb = session.set_grade(conn, aid, "easy")
-    assert fb["rescheduled"] and fb["next_review"] > good_due
+    # Every pass is the same pass, so these from iPhone build 300 change nothing.
+    for same in ("hard", "good", "easy"):
+        fb = session.set_grade(conn, aid, same)
+        assert (fb["final"], fb["next_review"]) == ("good", good_due)
+        assert "rescheduled" not in fb
+    fb = session.set_grade(conn, aid, "again")
+    assert fb["rescheduled"] and fb["next_review"] < good_due
     assert [
         r[0]
         for r in conn.execute("SELECT rating FROM review_logs WHERE origin = 'review'")
-    ] == [Rating.Easy]
+    ] == [Rating.Again]
 
 
 def review_again(conn, monkeypatch, cid, answer="right X"):
@@ -249,20 +254,20 @@ def test_an_override_cannot_commit_between_repeat_lookup_and_save(
 ):
     cid = graduate_old(conn, "Q")
     first = review_again(conn, monkeypatch, cid)
-    original = grading.probe
+    original = session._practice_question
     blocked = []
 
     def compete(*args):
         conn.execute("PRAGMA busy_timeout = 0")
         try:
-            session.set_grade(conn, first, "hard")
+            session.set_grade(conn, first, "again")
         except sqlite3.OperationalError as exc:
             if "locked" not in str(exc):
                 raise
             blocked.append(True)
         return original(*args)
 
-    monkeypatch.setattr(grading, "probe", compete)
+    monkeypatch.setattr(session, "_practice_question", compete)
     second = review_again(conn, monkeypatch, cid)
     assert blocked == [True]
     assert session.feedback(conn, second)["final"] == "good"
@@ -295,7 +300,7 @@ def test_identical_good_answer_reuses_feedback_but_gets_its_own_review(
     assert fb["final"] == "good" and fb["applied"] and fb["note"] == "ok"
     assert fb["idea_units"] == [{"unit": "u", "present": True}]
     assert fb["next_review"] > first_due
-    assert session.set_grade(conn, second, "hard")["rescheduled"]
+    assert session.set_grade(conn, second, "again")["rescheduled"]
     assert session.feedback(conn, first)["final"] == "good"
 
 
@@ -322,7 +327,7 @@ def test_a_changed_or_disputed_answer_gets_a_fresh_grade(
     elif change == "override":
         review_again(conn, monkeypatch, cid)
         session.set_grade(
-            conn, first, "hard"
+            conn, first, "again"
         )  # even the original behind a repeated grade
     elif change == "prompt":
         monkeypatch.setattr(grading, "PROMPT_VERSION", "new")
@@ -341,11 +346,9 @@ def test_a_changed_or_disputed_answer_gets_a_fresh_grade(
             )
     elif change == "disagreement":
         review_again(conn, monkeypatch, cid, "right Y")
-    fake.stage2 = "easy"
-    aid = review_again(
-        conn, monkeypatch, cid, "right x" if change == "case" else "right X"
-    )
-    assert session.feedback(conn, aid)["final"] == "easy"
+    graded = len(fake.prompts)
+    review_again(conn, monkeypatch, cid, "right x" if change == "case" else "right X")
+    assert len(fake.prompts) == graded + 1
 
 
 def test_reviews_come_first_lowest_retrievability(conn, fake):
@@ -576,7 +579,7 @@ def test_applied_reviews_are_dated_at_the_attempt(conn, fake):
     received = conn.execute(
         "SELECT received_at FROM attempts WHERE id = ?", (aid,)
     ).fetchone()[0]
-    session.set_grade(conn, aid, "easy")
+    session.set_grade(conn, aid, "again")
     [at] = [
         r[0]
         for r in conn.execute(
@@ -620,7 +623,7 @@ def test_override_racing_a_background_apply_leaves_one_review(conn, fake, monkey
     mover = threading.Thread(target=lambda: session.next_step(store.connect(), sid))
     mover.start()
     time.sleep(0.1)  # the mover has claimed the attempt and is mid-review
-    session.set_grade(conn, aid, "easy")
+    session.set_grade(conn, aid, "again")
     mover.join()
     logs = [
         r[0]
@@ -629,7 +632,7 @@ def test_override_racing_a_background_apply_leaves_one_review(conn, fake, monkey
             (cid,),
         )
     ]
-    assert logs == [Rating.Easy]
+    assert logs == [Rating.Again]
 
 
 def test_one_review_makes_a_learning_day_even_with_more_due(conn, fake):
@@ -642,7 +645,7 @@ def test_one_review_makes_a_learning_day_even_with_more_due(conn, fake):
     session.next_step(conn, sid)  # two more are still due; he stops here
     reviews = "SELECT count(*) FROM review_logs WHERE origin = 'review'"
     assert conn.execute(reviews).fetchone()[0] == 1
-    session.set_grade(conn, aid, "easy")  # re-applied: still one review
+    session.set_grade(conn, aid, "again")  # re-applied: still one review
     assert conn.execute(reviews).fetchone()[0] == 1
 
 
@@ -981,7 +984,7 @@ def test_item_credit_stays_on_the_day_it_finished_when_an_earlier_answer_is_over
     run(conn, session.start(conn))  # day 2: the closing block finishes every item
     before = completed_days(conn)
     assert len(before) == 3 and len(set(before)) == 1
-    # A pass changed to another pass: graduation always uses Good, so nothing to redo.
+    # A pass kept as a pass: nothing to redo.
     logs = conn.execute("SELECT count(*) FROM review_logs").fetchone()[0]
     assert "rescheduled" not in session.set_grade(conn, first, "easy")
     assert conn.execute("SELECT count(*) FROM review_logs").fetchone()[0] == logs
@@ -1015,6 +1018,15 @@ def test_grading_interrupted_every_time_ends_up_needing_a_grade(conn, fake):
     assert [x["attempt_id"] for x in session.needs_grade(conn)] == [aid]
 
 
+LATE = {
+    "proposed": Rating.Again,
+    "reason": "late",
+    "idea_units": None,
+    "model": "m",
+    "prompt_version": "v",
+}
+
+
 def test_regrading_is_conditional_and_keeps_the_first_proposal(conn, fake, monkeypatch):
     graduate_old(conn, "Q")
     sid = session.start(conn)
@@ -1024,28 +1036,10 @@ def test_regrading_is_conditional_and_keeps_the_first_proposal(conn, fake, monke
     assert session.feedback(conn, aid)["proposed"] == "good"
     assert not session._spawn_grade(conn, aid)  # already graded: nothing to redo
     # A late duplicate run (e.g. raced by a restart) must not replace the proposal.
-    fake.stage2 = "easy"
+    monkeypatch.setattr(grading, "grade", lambda *_: LATE)
     session._grade_job(store.db_path_of(conn), aid)
     fb = session.feedback(conn, aid)
     assert (fb["proposed"], fb["final"]) == ("good", "good")
-
-
-def test_a_pass_gets_its_rating_and_reason_in_one_call(conn, fake):
-    """#50: the note GET /attempts/{id} returns, which the lesson page and the app show
-    after "Graded hard.", says why the grader picked Hard, and the attempt keeps it."""
-    graduate_old(conn, "Q")
-    fake.stage2 = "hard"
-    sid = session.start(conn)
-    step = session.next_step(conn, sid)
-    aid = session.submit(conn, sid, step["step_id"], "the right idea")["attempt_id"]
-    session.drain()
-    fb = session.feedback(conn, aid)
-    assert fb["proposed"] == "hard" and fb["note"] == "ok Hard, not Good: fine"
-    assert len(fake.prompts) == 1
-    assert (
-        conn.execute("SELECT reason FROM attempts WHERE id = ?", (aid,)).fetchone()[0]
-        == fb["note"]
-    )
 
 
 def test_picking_and_serving_share_one_write_transaction(conn, fake, monkeypatch):
@@ -1177,7 +1171,7 @@ def test_a_right_guess_neither_reviews_nor_graduates(conn, monkeypatch, make):
             aids[step["step_id"]] = out["attempt_id"]
     session.next_step(conn, sid)
     fb = session.feedback(conn, aids[guess["id"]])
-    assert fb["final"] in ("good", "hard") and not fb["graduated"]
+    assert fb["final"] == "good" and not fb["graduated"]
     assert not conn.execute(
         "SELECT 1 FROM review_logs WHERE attempt_id = ?", (aids[guess["id"]],)
     ).fetchone()
@@ -1529,7 +1523,7 @@ def test_a_served_step_carries_its_cards_diagram_else_its_items(conn, fake):
     assert session.step_diagram(conn, retry) is None
 
 
-# ---------- #61: a follow-up when a close answer seems to imply a missing unit ----------
+# ---------- #61: a follow-up when an answer is unclear ----------
 
 TREE = (
     "Why does a type -> item ID -> setting folder tree fight you when you want peak value"
@@ -1540,7 +1534,7 @@ CLOSE = "close: you walk each directory, collect the data at the bottom, and reg
 
 
 def close_answer(conn, units=TREE_UNITS):
-    """A due review answered close (the fake marks the first unit missing). Returns
+    """A due review with an unclear answer (the fake marks the first unit missing). Returns
     (session, attempt id, card id)."""
     cid = store.add_card(
         conn, TREE, "The tree fixes one grouping order.", repr(units), idea_units=units
@@ -1564,7 +1558,7 @@ def review_rating(conn, cid):
 def test_a_right_follow_up_counts_the_unit_it_tests(conn, fake):
     sid, aid, cid = close_answer(conn)
     fb = session.feedback(conn, aid)
-    assert fb["proposed"] == "hard" and fb["probe"] == {
+    assert fb["probe"] == {
         "question": fake.probe,
         "answer": None,
         "status": "open",
@@ -1595,44 +1589,19 @@ def test_a_right_follow_up_counts_the_unit_it_tests(conn, fake):
     )
 
 
-def test_a_right_follow_up_with_another_unit_still_missing_stays_hard(conn, fake):
-    _, aid, _ = close_answer(conn, TREE_UNITS + ["a third idea"])
-    with conn:  # the grader marked the third missing too
-        conn.execute(
-            "UPDATE attempts SET idea_units = ? WHERE id = ?",
-            (
-                json.dumps(
-                    [{"unit": u, "present": False} for u in TREE_UNITS[:1]]
-                    + [
-                        {"unit": TREE_UNITS[1], "present": True},
-                        {"unit": "a third idea", "present": False},
-                    ]
-                ),
-                aid,
-            ),
-        )
-    session.answer_probe(conn, aid, "right")
-    session.drain()
-    fb = session.feedback(conn, aid)
-    assert fb["probe"]["status"] == "right" and fb["final"] == "hard"
-    assert [u["present"] for u in fb["idea_units"]] == [True, True, False]
-    assert "2 of 3 ideas; still missing: a third idea." in fb["note"]
-
-
-def test_a_wrong_follow_up_leaves_the_unit_missing(conn, fake):
+def test_a_wrong_follow_up_fails(conn, fake):
     sid, aid, cid = close_answer(conn)
     session.answer_probe(conn, aid, "hard, you'd have to walk it all")
     session.drain()
     fb = session.feedback(conn, aid)
-    assert fb["probe"]["status"] == "wrong" and fb["proposed"] == fb["final"] == "hard"
+    assert fb["probe"]["status"] == "wrong" and fb["proposed"] == fb["final"] == "again"
     assert [u["present"] for u in fb["idea_units"]] == [False, True]
     assert f'didn\'t show "{TREE_UNITS[0]}"' in fb["note"]
-    assert (
-        session.next_step(conn, sid) is None and review_rating(conn, cid) == Rating.Hard
-    )
+    assert session.next_step(conn, sid)["retry"]
+    assert review_rating(conn, cid) == Rating.Again
 
 
-def test_a_clearly_wrong_answer_or_one_implying_nothing_gets_no_follow_up(conn, fake):
+def test_a_clearly_wrong_answer_gets_no_follow_up(conn, fake):
     graduate_old(conn, "Q")
     sid = session.start(conn)
     step = session.next_step(conn, sid)
@@ -1643,22 +1612,17 @@ def test_a_clearly_wrong_answer_or_one_implying_nothing_gets_no_follow_up(conn, 
     assert len(fake.prompts) == 1
     with pytest.raises(LookupError, match="no follow-up"):
         session.answer_probe(conn, aid, "right")
-    fake.probe = None  # close, but the model finds no missing unit implied
-    _, aid, _ = close_answer(conn)
-    assert session.feedback(conn, aid)["probe"] is None
-    assert session.feedback(conn, aid)["proposed"] == "hard"
 
 
-def test_a_follow_up_left_unanswered_closes_and_the_grade_stands(conn, fake):
-    """The iPhone app never answers one: moving on applies the grade proposed with the
-    unit missing, and a late reply is refused."""
+def test_a_follow_up_left_unanswered_fails(conn, fake):
+    """Moving on skips it, and a late reply is refused."""
     sid, aid, cid = close_answer(conn)
-    assert session.next_step(conn, sid) is None
+    assert session.next_step(conn, sid)["retry"]
     fb = session.feedback(conn, aid)
     assert (
-        fb["applied"] and fb["final"] == "hard" and fb["probe"]["status"] == "skipped"
+        fb["applied"] and fb["final"] == "again" and fb["probe"]["status"] == "skipped"
     )
-    assert review_rating(conn, cid) == Rating.Hard
+    assert review_rating(conn, cid) == Rating.Again
     with pytest.raises(LookupError, match="closed"):
         session.answer_probe(conn, aid, "right")
     # A tab closed mid follow-up: recovery moves the attempt on, the same way.
@@ -1667,7 +1631,7 @@ def test_a_follow_up_left_unanswered_closes_and_the_grade_stands(conn, fake):
     session.recover(conn, stale_after=timedelta(0))
     fb = session.feedback(conn, aid)
     assert (
-        fb["applied"] and fb["final"] == "hard" and fb["probe"]["status"] == "skipped"
+        fb["applied"] and fb["final"] == "again" and fb["probe"]["status"] == "skipped"
     )
 
 
@@ -1677,9 +1641,9 @@ def test_the_grade_waits_for_a_follow_up_being_checked(conn, fake, monkeypatch):
     sid, aid, cid = close_answer(conn)
     gate, real = threading.Event(), grading.check_probe
 
-    def slow(card, p, reply):
+    def slow(*args):
         gate.wait(5)
-        return real(card, p, reply)
+        return real(*args)
 
     monkeypatch.setattr(grading, "check_probe", slow)
     session.answer_probe(conn, aid, "right")
@@ -1704,17 +1668,17 @@ def test_the_grade_waits_for_a_follow_up_being_checked(conn, fake, monkeypatch):
     assert fb["probe"]["status"] == "right" and fb["applied"] and fb["final"] == "good"
 
 
-def test_a_follow_up_that_cant_be_checked_leaves_the_grade(conn, fake, monkeypatch):
+def test_a_follow_up_that_cant_be_checked_passes(conn, fake, monkeypatch):
     _, aid, _ = close_answer(conn)
 
-    def down(card, p, reply):
+    def down(*args):
         raise RuntimeError("grader down")
 
     monkeypatch.setattr(grading, "check_probe", down)
     session.answer_probe(conn, aid, "right")
     session.drain()
     fb = session.feedback(conn, aid)
-    assert fb["probe"]["status"] == "failed" and fb["final"] == "hard"
+    assert fb["probe"]["status"] == "failed" and fb["final"] == "good"
     assert "couldn't be checked" in fb["note"]
     with pytest.raises(ValueError):
         session.answer_probe(conn, aid, " ")
@@ -1725,35 +1689,25 @@ def test_a_check_whose_write_fails_closes_as_failed_not_stuck(conn, fake, monkey
     sid, aid, _ = close_answer(conn)
     real, calls = session._record_probe, []
 
-    def locked_once(conn, aid, result, card=None):
+    def locked_once(conn, aid, result):
         calls.append(result)
         if len(calls) == 1:
             raise sqlite3.OperationalError("database is locked")
-        return real(conn, aid, result, card)
+        return real(conn, aid, result)
 
     monkeypatch.setattr(session, "_record_probe", locked_once)
     session.answer_probe(conn, aid, "right")
     session.drain()
     assert calls == ["right", "failed"]
     fb = session.feedback(conn, aid)
-    assert fb["probe"]["status"] == "failed" and fb["final"] == "hard"
+    assert fb["probe"]["status"] == "failed" and fb["final"] == "good"
     assert (
         session.next_step(conn, sid) is None and session.feedback(conn, aid)["applied"]
     )
 
 
-def test_picking_the_current_grade_during_a_follow_up_keeps_it(conn, fake):
-    _, aid, _ = close_answer(conn)
-    session.set_grade(conn, aid, "hard")
-    session.answer_probe(conn, aid, "right")
-    session.drain()
-    fb = session.feedback(conn, aid)
-    assert fb["probe"]["status"] == "right" and fb["final"] == "hard"
-
-
 def test_a_new_card_with_a_right_follow_up_graduates(conn, fake):
-    """A follow-up comes only without a second reading, so a card not yet scheduled that
-    it lifts is a plain pass: it graduates, with no same-session retry."""
+    """It graduates, with no same-session retry."""
     lessons.create(conn, "t")
     sid = session.start(conn)
     step = first_question(conn, sid)

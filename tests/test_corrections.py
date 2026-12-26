@@ -27,12 +27,8 @@ def review(conn):
     return sid, session.next_step(conn, sid)["step_id"]
 
 
-@pytest.mark.parametrize(
-    "answer, rating, missing",
-    [("oldest", "again", IDEAS), ("close", "hard", IDEAS[:1])],
-)
-def test_only_note_changes(conn, fake, monkeypatch, answer, rating, missing):
-    fake.probe = None
+def test_only_note_changes(conn, fake, monkeypatch):
+    answer = "oldest"
     warm, correct = Mock(), Mock(return_value=NOTE)
     monkeypatch.setattr(corrections, "warm", warm)
     monkeypatch.setattr(corrections, "correct", correct)
@@ -43,9 +39,8 @@ def test_only_note_changes(conn, fake, monkeypatch, answer, rating, missing):
         session.submit(conn, sid, step, answer)
     fb = session.poll_feedback(conn, aid)
     assert fb["note"] == NOTE
-    assert fb["proposed"] == fb["final"] == rating
-    assert fb["incomplete"] == (rating == "hard")
-    assert [m["unit"] for m in fb["idea_units"] if not m["present"]] == missing
+    assert fb["proposed"] == fb["final"] == "again"
+    assert [m["unit"] for m in fb["idea_units"] if not m["present"]] == IDEAS
     assert session.poll_feedback(conn, aid) == fb
     assert session.set_grade(conn, aid, "good")["final"] == "good"
     row = conn.execute("SELECT * FROM attempts WHERE id = ?", (aid,)).fetchone()
@@ -53,7 +48,7 @@ def test_only_note_changes(conn, fake, monkeypatch, answer, rating, missing):
         "fake-model",
         grading.PROMPT_VERSION,
     )
-    correct.assert_called_once_with(QUESTION, KEY, answer, missing)
+    correct.assert_called_once_with(QUESTION, KEY, answer, IDEAS)
     assert len(fake.prompts) == 1
 
 

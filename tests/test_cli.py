@@ -44,7 +44,7 @@ def test_drill_saves_only_final_again(tmp_path, monkeypatch, conn, capsys):
     diff = tmp_path / "x.diff"
     diff.write_text("--- a/f\n+++ b/f\n+new line\n")
     ask, prompts = fake_llm(
-        ["again", "again", "good", "easy", "good", "good", "again", "good"]
+        ["again", "again", "good", "good", "good", "good", "again", "good"]
     )
     monkeypatch.setattr(llm, "ask", ask)
     answers = []
@@ -97,7 +97,8 @@ def test_failed_proposal_requires_explicit_grade(monkeypatch, conn):
     monkeypatch.setattr(llm, "ask", broken)
     proposed, reason = cli.propose_grade("Q", "A", "x")
     assert proposed is None and "bad json" in reason
-    assert cli.confirm_grade(None, script("", "e")) == Rating.Easy
+    # Only a pass or a fail is taken: e, once Easy, asks again.
+    assert cli.confirm_grade(None, script("", "e", "g")) == Rating.Good
 
 
 def ended_in_browser(monkeypatch):

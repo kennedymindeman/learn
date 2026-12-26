@@ -394,9 +394,11 @@ def first_answer(conn, given):
     return cid, aid
 
 
-def assert_as_if_new(conn, cid, aid, rating):
+def assert_as_if_new(conn, cid, aid, rating, next_day=False):
     at = store.datetime.fromisoformat(session._attempt(conn, aid)["received_at"])
     want, _ = EXACT.review_card(Card(due=at), rating, at)
+    if next_day:
+        want.due = at + timedelta(days=1)
     row = store.get_card(conn, cid)
     got = Card.from_json(row["fsrs_card"])
     assert (got.stability, got.difficulty) == (want.stability, want.difficulty)
@@ -416,8 +418,6 @@ def assert_as_if_new(conn, cid, aid, rating):
     [
         ("right", Rating.Good, Rating.Again),
         ("wrong", Rating.Again, Rating.Good),
-        ("right", Rating.Good, Rating.Easy),
-        ("wrong", Rating.Again, Rating.Hard),
     ],
 )
 def test_the_first_answer_schedules_as_if_new_and_so_does_an_override(

@@ -377,7 +377,7 @@ def test_probe(conn, fake, monkeypatch, seed):
             if step == "needs":
                 session.drain()
                 for aid in list(pending_manual):
-                    session.set_grade(conn, aid, rng.choice(["again", "good", "hard"]))
+                    session.set_grade(conn, aid, rng.choice(["again", "good"]))
                     pending_manual.discard(aid)
                 continue
             if step is None:

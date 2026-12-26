@@ -693,7 +693,7 @@ def post_probe(conn, body, aid):
     """{"answer": text}: his reply to the attempt's follow-up question ("probe" in GET
     /attempts/{id}), once. 202: being checked; poll GET /attempts/{id} until the probe's
     status is no longer "checking". 409 once it is answered or closed: GET it to see where
-    it stands. A probe left unanswered closes when he moves on, and the grade stands."""
+    it stands. A probe left unanswered closes when he moves on, and the answer fails."""
     return 202, session.answer_probe(conn, int(aid), body.get("answer"))
 
 

@@ -129,7 +129,7 @@ def test_lesson_flow_over_http(call, conn):
             },
         )
         assert status == 201 and out["reference"] == card["answer"]
-        assert graded(call, out["attempt_id"])["final"] in ("good", "hard")
+        assert graded(call, out["attempt_id"])["final"] == "good"
         aids.append(out["attempt_id"])
     assert all(call("GET", f"/attempts/{a}")[1]["graduated"] for a in aids)
     assert (
@@ -946,10 +946,10 @@ def test_first_feedback_poll(call, conn, monkeypatch, finish):
                 assert result.result(2)[1]["grade_status"] == "pending"
             elif finish == "override":
                 assert (
-                    call("POST", f"{url}/grade", {"grade": "easy"})[1]["final"]
-                    == "easy"
+                    call("POST", f"{url}/grade", {"grade": "again"})[1]["final"]
+                    == "again"
                 )
-                assert result.result(2)[1]["final"] == "easy"
+                assert result.result(2)[1]["final"] == "again"
             else:
                 release.set()
                 fb = result.result(2)[1]
@@ -975,7 +975,7 @@ def test_a_follow_up_over_http(call, conn, fake):
         {"step_id": step["step_id"], "answer": "close, Y only"},
     )[1]["attempt_id"]
     fb = graded(call, aid)
-    assert fb["final"] == "hard" and fb["probe"]["status"] == "open"
+    assert fb["result"] is None and fb["probe"]["status"] == "open"
     assert call("POST", f"/attempts/{aid}/probe", {"answer": ""})[0] == 400
     assert call("POST", f"/attempts/{aid}/probe", {})[0] == 400
     assert call("POST", "/attempts/999/probe", {"answer": "x"})[0] == 404
@@ -2197,7 +2197,7 @@ def test_version_is_pyprojects(call):
 def test_an_answer_right_under_a_second_reading_flags_its_card_and_the_rewording_names_it(
     call, conn, fake
 ):
-    """Issue 58: a question that reads two ways grades the other reading's answer Hard and
+    """Issue 58: a question that reads two ways passes the other reading's answer and
     flags the card with that reading; "Asked another way" is told to name what was
     ambiguous and to rule that reading out."""
     step = first_question(call)
@@ -2219,7 +2219,7 @@ def test_an_answer_right_under_a_second_reading_flags_its_card_and_the_rewording
     proposed, reason = conn.execute(
         "SELECT proposed, reason FROM attempts WHERE id = ?", (aid,)
     ).fetchone()
-    assert proposed == Rating.Hard and reason.startswith(
+    assert proposed == Rating.Good and reason.startswith(
         f"Right under another reading: {reading}"
     )
     flag = (sid, None, step["card_id"], grading.SECOND_READING + reading)
@@ -2311,7 +2311,7 @@ def test_a_second_reading_keeps_an_earlier_two_part_mark(call, conn, fake):
 
 
 def test_a_retrys_second_reading_keeps_the_first(call, conn, fake):
-    """He regrades a reading's Hard to Again; the retry's answer is right under another
+    """He regrades a reading's pass to Again; the retry's answer is right under another
     reading still. The session's one flag keeps both, and a rewording rules out both."""
     cid, sid, step = served_review(
         conn,
@@ -2338,26 +2338,14 @@ def test_a_retrys_second_reading_keeps_the_first(call, conn, fake):
     ) in last_reword(fake)
 
 
-def test_a_new_card_right_only_under_another_reading_is_asked_again(call, conn, fake):
-    """A lesson card not yet scheduled: Hard, the question's fault, but no graduation on
-    it; a retry comes in the same session, as for a miss."""
+def test_a_new_card_right_under_another_reading_passes_and_is_flagged(call, conn, fake):
+    """#159: the question is at fault, so the card graduates and waits for a rewrite."""
     step = first_question(call)
-    sid, cid = step["session_id"], step["card_id"]
+    sid = step["session_id"]
     fake.other_reading = '"later calls" can mean calls through a name bound before.'
     aid = answer(call, sid, step["step_id"], "they still run the old one")["attempt_id"]
     call("POST", f"/sessions/{sid}/next")  # moves on: the grade applies
     session.drain()
-    att = conn.execute("SELECT * FROM attempts WHERE id = ?", (aid,)).fetchone()
-    assert (att["proposed"], att["final"], att["settled"]) == (
-        Rating.Hard,
-        Rating.Hard,
-        1,
-    )
-    assert att["review_log_id"] is None and att["retry_step_id"] is not None
-    assert (
-        conn.execute(
-            "SELECT count(*) FROM review_logs WHERE card_id = ?", (cid,)
-        ).fetchone()[0]
-        == 0
-    )
-    assert store.get_card(conn, cid)["fsrs_card"] is None
+    fb = call("GET", f"/attempts/{aid}")[1]
+    assert (fb["final"], fb["result"], fb["graduated"]) == ("good", "correct", True)
+    assert flag_marks(conn) == [[grading.SECOND_READING + fake.other_reading]]

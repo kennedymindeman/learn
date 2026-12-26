@@ -1,4 +1,4 @@
-"""Optional practice is distinct from grading a close answer."""
+"""Optional practice is distinct from grading an unclear answer."""
 
 from datetime import timedelta
 
@@ -64,7 +64,7 @@ def test_example_is_free_to_skip_and_reply_cannot_regrade(conn, monkeypatch):
 @pytest.mark.parametrize("knows", [True, False])
 def test_wait_for_scored_follow_up(conn, monkeypatch, knows):
     probe = {"unit": UNIT, "question": "Which end?", "expects": "top"}
-    reply = dict(MISS, verdict="close", probe=probe)
+    reply = dict(MISS, verdict="unclear", probe=probe)
     monkeypatch.setattr(llm, "ask", lambda _: (reply, "model"))
     sid, _ = review(conn)
     _, fb = answer(conn, sid)
@@ -85,7 +85,6 @@ def test_wait_for_scored_follow_up(conn, monkeypatch, knows):
         {"has_other_reading": True, "other_reading": "The wording allows either."},
         {
             "verdict": "pass",
-            "grade": "hard",
             "idea_units": [{"unit": UNIT, "present": True}],
         },
         {"verdict": "unknown"},
