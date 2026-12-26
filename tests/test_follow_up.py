@@ -91,22 +91,17 @@ def test_his_own_grade_settles_a_follow_up(
     ).fetchone()[0] == (grade == "again")
 
 
-def test_moving_on_before_an_unclear_grade_lands_brings_the_card_back(
-    conn, fake, monkeypatch
-):
-    """He never saw the follow-up, so nothing shows he knows it."""
+def test_moving_on_before_an_unclear_grade_lands_passes(conn, fake, monkeypatch):
+    """He never saw the follow-up, so he can't fail it."""
     spawned = []
     monkeypatch.setattr(session, "_spawn_grade", lambda conn, aid: spawned.append(aid))
     sid, aid, cid = close_answer(conn)
     assert session.next_step(conn, sid) is None  # nothing left while it is graded
     session._grade_job(store.db_path_of(conn), aid)
     fb = session.feedback(conn, aid)
-    assert (fb["probe"]["status"], fb["result"], fb["applied"]) == (
-        "skipped",
-        "incorrect",
-        True,
-    )
-    assert session.next_step(conn, sid)["retry"]
+    assert (fb["probe"], fb["result"], fb["applied"]) == (None, "correct", True)
+    assert review_rating(conn, cid) == Rating.Good
+    assert session.next_step(conn, sid) is None  # no retry
 
 
 @pytest.mark.parametrize(
