@@ -1272,8 +1272,9 @@ private struct FeedbackView: View {
             .accessibilityIdentifier("reference")
           }
         }
-        if wrong, feedback?.isIncomplete == true, let note = feedback?.note, !note.isEmpty {
+        if wrong, step.type != "mc", let note = feedback?.note, !note.isEmpty {
           Text(note).font(.system(size: 15)).foregroundStyle(Color.text2)
+            .accessibilityIdentifier("reason")
         }
         if shown == "Correct", let details = feedback?.details, !details.isEmpty {
           Text("Also worth knowing: \(details.joined(separator: "; "))")
@@ -1371,7 +1372,7 @@ private struct FeedbackView: View {
   var footnote: String? {
     if unavailable { return "You can still move on. Your answer was saved." }
     if failed { return "The grader didn't finish. Continue to see this card again." }
-    if asked { return "Your answer was close. This checks one more part of it." }
+    if asked { return "One quick check before your result." }
     if checking { return "You can move on now. Your reply still counts." }
     if final == "again" {
       return step.lessonBar != nil
