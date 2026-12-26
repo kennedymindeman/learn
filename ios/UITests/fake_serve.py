@@ -41,6 +41,8 @@ from pathlib import Path
 from datetime import date, timedelta, datetime, timezone
 
 port = int(sys.argv[1])
+# The mini has a real local correction model. A path that isn't absolute turns it off.
+os.environ["LEARN_CORRECTION_MODEL"] = "off"
 from fsrs import Rating  # noqa: E402
 from learn import api, checks, lessons, llm, session, speech, store, streak  # noqa: E402
 import fake_book  # noqa: E402
