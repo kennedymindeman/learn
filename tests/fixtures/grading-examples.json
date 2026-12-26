@@ -1,0 +1,388 @@
+[
+  {
+    "id": "mutex-plain-words",
+    "question": "What is a mutex?",
+    "answer": "A lock that lets only one thread at a time run a section of code.",
+    "ideas": ["only one thread can hold it at a time"],
+    "given": "thing so only one thread can touch it at once",
+    "expect": ["pass"]
+  },
+  {
+    "id": "mutex-vague-start",
+    "question": "What is a mutex?",
+    "answer": "A lock that lets only one thread at a time run a section of code.",
+    "ideas": ["only one thread can hold it at a time"],
+    "given": "some kind of lock",
+    "expect": ["follow-up"]
+  },
+  {
+    "id": "mutex-wrong-claim",
+    "question": "What is a mutex?",
+    "answer": "A lock that lets only one thread at a time run a section of code.",
+    "ideas": ["only one thread can hold it at a time"],
+    "given": "a lock that lets lots of threads run the same code at the same time",
+    "expect": ["fail"]
+  },
+  {
+    "id": "mutex-restated",
+    "question": "What is a mutex?",
+    "answer": "A lock that lets only one thread at a time run a section of code.",
+    "ideas": ["only one thread can hold it at a time"],
+    "given": "a mutex is a mutex, the thing people mean when they say mutex",
+    "expect": ["fail"]
+  },
+  {
+    "id": "moon-plain-words",
+    "question": "Why does the Moon have phases?",
+    "answer": "The Sun always lights half of the Moon. As the Moon orbits Earth, we see different amounts of that lit half.",
+    "ideas": ["as it orbits Earth we see different amounts of its sunlit half"],
+    "given": "we see more or less of the lit up side as it goes round us",
+    "expect": ["pass"]
+  },
+  {
+    "id": "moon-wrong-cause",
+    "question": "Why does the Moon have phases?",
+    "answer": "The Sun always lights half of the Moon. As the Moon orbits Earth, we see different amounts of that lit half.",
+    "ideas": ["as it orbits Earth we see different amounts of its sunlit half"],
+    "given": "Earth's shadow covers part of it",
+    "expect": ["fail"]
+  },
+  {
+    "id": "moon-true-but-no-answer",
+    "question": "Why does the Moon have phases?",
+    "answer": "The Sun always lights half of the Moon. As the Moon orbits Earth, we see different amounts of that lit half.",
+    "ideas": ["as it orbits Earth we see different amounts of its sunlit half"],
+    "given": "the Moon is about 384,000 km away and always shows us the same face",
+    "expect": ["fail"]
+  },
+  {
+    "id": "moon-restated",
+    "question": "Why does the Moon have phases?",
+    "answer": "The Sun always lights half of the Moon. As the Moon orbits Earth, we see different amounts of that lit half.",
+    "ideas": ["as it orbits Earth we see different amounts of its sunlit half"],
+    "given": "because it goes through different phases during the month",
+    "expect": ["fail"]
+  },
+  {
+    "id": "salt-short",
+    "question": "Why does salt melt ice on a road?",
+    "answer": "Salt dissolves in the thin layer of water on the ice and lowers its freezing point, so the ice melts below 0 C.",
+    "ideas": ["salt lowers the freezing point of water"],
+    "given": "it lowers the freezing point",
+    "expect": ["pass"]
+  },
+  {
+    "id": "salt-wrong-cause",
+    "question": "Why does salt melt ice on a road?",
+    "answer": "Salt dissolves in the thin layer of water on the ice and lowers its freezing point, so the ice melts below 0 C.",
+    "ideas": ["salt lowers the freezing point of water"],
+    "given": "salt is warm so it heats the ice up",
+    "expect": ["fail"]
+  },
+  {
+    "id": "salt-idk",
+    "question": "Why does salt melt ice on a road?",
+    "answer": "Salt dissolves in the thin layer of water on the ice and lowers its freezing point, so the ice melts below 0 C.",
+    "ideas": ["salt lowers the freezing point of water"],
+    "given": "I don't know",
+    "expect": ["fail"]
+  },
+  {
+    "id": "stack-queue-both",
+    "question": "How do a stack and a queue differ in the order they give items back?",
+    "answer": "A stack returns the newest item first. A queue returns the oldest item first.",
+    "ideas": [
+      "a stack returns the newest item first",
+      "a queue returns the oldest item first"
+    ],
+    "given": "stack = last in first out, queue = first in first out",
+    "expect": ["pass"]
+  },
+  {
+    "id": "stack-queue-one-side",
+    "question": "How do a stack and a queue differ in the order they give items back?",
+    "answer": "A stack returns the newest item first. A queue returns the oldest item first.",
+    "ideas": [
+      "a stack returns the newest item first",
+      "a queue returns the oldest item first"
+    ],
+    "given": "a stack gives you back the last thing you put in",
+    "expect": ["follow-up"]
+  },
+  {
+    "id": "stack-queue-swapped",
+    "question": "How do a stack and a queue differ in the order they give items back?",
+    "answer": "A stack returns the newest item first. A queue returns the oldest item first.",
+    "ideas": [
+      "a stack returns the newest item first",
+      "a queue returns the oldest item first"
+    ],
+    "given": "a stack gives the oldest first and a queue gives the newest first",
+    "expect": ["fail"]
+  },
+  {
+    "id": "stash-missing-pop",
+    "question": "What does `git stash` do?",
+    "answer": "It saves your uncommitted changes and resets the working tree to the last commit. `git stash pop` brings them back.",
+    "ideas": [
+      "it sets uncommitted changes aside and gives you a clean working tree",
+      "`git stash pop` brings them back"
+    ],
+    "given": "puts your uncommitted changes away so the working tree is clean",
+    "expect": ["pass"]
+  },
+  {
+    "id": "stash-wrong-claim",
+    "question": "What does `git stash` do?",
+    "answer": "It saves your uncommitted changes and resets the working tree to the last commit. `git stash pop` brings them back.",
+    "ideas": [
+      "it sets uncommitted changes aside and gives you a clean working tree",
+      "`git stash pop` brings them back"
+    ],
+    "given": "it permanently deletes your uncommitted changes",
+    "expect": ["fail"]
+  },
+  {
+    "id": "stash-off-topic",
+    "question": "What does `git stash` do?",
+    "answer": "It saves your uncommitted changes and resets the working tree to the last commit. `git stash pop` brings them back.",
+    "ideas": [
+      "it sets uncommitted changes aside and gives you a clean working tree",
+      "`git stash pop` brings them back"
+    ],
+    "given": "it uploads your commits to the remote so other people can pull them",
+    "expect": ["fail"]
+  },
+  {
+    "id": "seasons-missing-number",
+    "question": "Why do we have seasons?",
+    "answer": "Earth's axis is tilted by about 23.5 degrees, so each hemisphere gets more direct sunlight for part of the year.",
+    "ideas": [
+      "Earth's axis is tilted, so each hemisphere gets more direct sun for part of the year",
+      "the tilt is about 23.5 degrees"
+    ],
+    "given": "the earth is tilted so each half gets more direct sun for part of the year",
+    "expect": ["pass"]
+  },
+  {
+    "id": "seasons-wrong-cause",
+    "question": "Why do we have seasons?",
+    "answer": "Earth's axis is tilted by about 23.5 degrees, so each hemisphere gets more direct sunlight for part of the year.",
+    "ideas": [
+      "Earth's axis is tilted, so each hemisphere gets more direct sun for part of the year",
+      "the tilt is about 23.5 degrees"
+    ],
+    "given": "the earth is closer to the sun in summer",
+    "expect": ["fail"]
+  },
+  {
+    "id": "seasons-half-the-reason",
+    "question": "Why do we have seasons?",
+    "answer": "Earth's axis is tilted by about 23.5 degrees, so each hemisphere gets more direct sunlight for part of the year.",
+    "ideas": [
+      "Earth's axis is tilted, so each hemisphere gets more direct sun for part of the year",
+      "the tilt is about 23.5 degrees"
+    ],
+    "given": "because the earth is tilted",
+    "expect": ["follow-up", "pass"],
+    "why_two": "The tilt is the cause, so some graders take it as the main point. Others want to hear what the tilt changes."
+  },
+  {
+    "id": "roots-both",
+    "question": "What are the two main jobs of a plant's roots?",
+    "answer": "They take in water and minerals, and they anchor the plant in the soil.",
+    "ideas": ["take in water and minerals", "anchor the plant"],
+    "given": "drink up water and nutrients, and hold the plant in place",
+    "expect": ["pass"]
+  },
+  {
+    "id": "roots-one-job",
+    "question": "What are the two main jobs of a plant's roots?",
+    "answer": "They take in water and minerals, and they anchor the plant in the soil.",
+    "ideas": ["take in water and minerals", "anchor the plant"],
+    "given": "they soak up water and minerals",
+    "expect": ["follow-up"]
+  },
+  {
+    "id": "roots-blank",
+    "question": "What are the two main jobs of a plant's roots?",
+    "answer": "They take in water and minerals, and they anchor the plant in the soil.",
+    "ideas": ["take in water and minerals", "anchor the plant"],
+    "given": "",
+    "expect": ["fail"]
+  },
+  {
+    "id": "baking-soda-second-part-only",
+    "question": "What is baking soda, and why does it make cookies rise?",
+    "answer": "Baking soda is sodium bicarbonate, a base. It reacts with acid in the dough and releases carbon dioxide gas, which puffs up the cookies.",
+    "ideas": [
+      "it is sodium bicarbonate, a base",
+      "it reacts with acid and releases gas bubbles"
+    ],
+    "given": "it reacts with acid and makes gas bubbles",
+    "expect": ["follow-up"]
+  },
+  {
+    "id": "baking-soda-both",
+    "question": "What is baking soda, and why does it make cookies rise?",
+    "answer": "Baking soda is sodium bicarbonate, a base. It reacts with acid in the dough and releases carbon dioxide gas, which puffs up the cookies.",
+    "ideas": [
+      "it is sodium bicarbonate, a base",
+      "it reacts with acid and releases gas bubbles"
+    ],
+    "given": "sodium bicarbonate, it fizzes with acid in the dough and the gas puffs them up",
+    "expect": ["pass"]
+  },
+  {
+    "id": "index-plain-words",
+    "question": "Why does a database index make lookups faster?",
+    "answer": "It keeps the values in sorted order with pointers to the rows, so the database can jump to a match instead of reading every row.",
+    "ideas": [
+      "the database can jump to matching rows instead of scanning them all"
+    ],
+    "given": "it can go right to the rows it needs and not read the whole table",
+    "expect": ["pass"]
+  },
+  {
+    "id": "index-vague-start",
+    "question": "Why does a database index make lookups faster?",
+    "answer": "It keeps the values in sorted order with pointers to the rows, so the database can jump to a match instead of reading every row.",
+    "ideas": [
+      "the database can jump to matching rows instead of scanning them all"
+    ],
+    "given": "it's kind of like the index in a book",
+    "expect": ["follow-up", "pass"],
+    "why_two": "The comparison is the right idea. Some graders hear 'go straight to the page' in it, and others need it said."
+  },
+  {
+    "id": "index-true-but-no-answer",
+    "question": "Why does a database index make lookups faster?",
+    "answer": "It keeps the values in sorted order with pointers to the rows, so the database can jump to a match instead of reading every row.",
+    "ideas": [
+      "the database can jump to matching rows instead of scanning them all"
+    ],
+    "given": "indexes take up extra disk space and slow down writes",
+    "expect": ["fail"]
+  },
+  {
+    "id": "yeast-plain-words",
+    "question": "Why does bread dough rise?",
+    "answer": "Yeast eats sugar in the dough and gives off carbon dioxide, which gets trapped as bubbles.",
+    "ideas": ["yeast gives off gas that gets trapped in the dough"],
+    "given": "the yeast makes gas and it gets stuck in the dough",
+    "expect": ["pass"]
+  },
+  {
+    "id": "yeast-hedged",
+    "question": "Why does bread dough rise?",
+    "answer": "Yeast eats sugar in the dough and gives off carbon dioxide, which gets trapped as bubbles.",
+    "ideas": ["yeast gives off gas that gets trapped in the dough"],
+    "given": "prob the yeast lets off gas and the bubbles are trapped i think",
+    "expect": ["pass"]
+  },
+  {
+    "id": "not-found-short",
+    "question": "What does an HTTP 404 status mean?",
+    "answer": "The server could not find the page you asked for.",
+    "ideas": ["the server can't find what was asked for"],
+    "given": "page doesn't exist there",
+    "expect": ["pass"]
+  },
+  {
+    "id": "not-found-wrong",
+    "question": "What does an HTTP 404 status mean?",
+    "answer": "The server could not find the page you asked for.",
+    "ideas": ["the server can't find what was asked for"],
+    "given": "you aren't logged in",
+    "expect": ["fail"]
+  },
+  {
+    "id": "boiling-written-out",
+    "kind": "exact",
+    "question": "At sea level, at what temperature in Celsius does water boil?",
+    "answer": "100",
+    "ideas": [],
+    "given": "one hundred degrees",
+    "expect": ["pass"]
+  },
+  {
+    "id": "boiling-wrong-value",
+    "kind": "exact",
+    "question": "At sea level, at what temperature in Celsius does water boil?",
+    "answer": "100",
+    "ideas": [],
+    "given": "90",
+    "expect": ["fail"]
+  },
+  {
+    "id": "planet-right-pick",
+    "kind": "mc",
+    "question": "Which planet is closest to the Sun?",
+    "answer": "Mercury",
+    "options": ["Mercury", "Venus", "Mars"],
+    "ideas": [],
+    "given": "Mercury",
+    "expect": ["pass"]
+  },
+  {
+    "id": "planet-wrong-pick",
+    "kind": "mc",
+    "question": "Which planet is closest to the Sun?",
+    "answer": "Mercury",
+    "options": ["Mercury", "Venus", "Mars"],
+    "ideas": [],
+    "given": "Venus",
+    "expect": ["fail"]
+  },
+  {
+    "id": "reply-right",
+    "question": "How do a stack and a queue differ in the order they give items back?",
+    "answer": "A stack returns the newest item first. A queue returns the oldest item first.",
+    "ideas": [
+      "a stack returns the newest item first",
+      "a queue returns the oldest item first"
+    ],
+    "given": "a stack gives you back the last thing you put in",
+    "follow_up": {
+      "idea": "a queue returns the oldest item first",
+      "question": "You add A and then B to a queue. Which comes out first?",
+      "expects": "A, the oldest item"
+    },
+    "reply": "A, i think",
+    "expect": ["pass"]
+  },
+  {
+    "id": "reply-wrong",
+    "question": "How do a stack and a queue differ in the order they give items back?",
+    "answer": "A stack returns the newest item first. A queue returns the oldest item first.",
+    "ideas": [
+      "a stack returns the newest item first",
+      "a queue returns the oldest item first"
+    ],
+    "given": "a stack gives you back the last thing you put in",
+    "follow_up": {
+      "idea": "a queue returns the oldest item first",
+      "question": "You add A and then B to a queue. Which comes out first?",
+      "expects": "A, the oldest item"
+    },
+    "reply": "B",
+    "expect": ["fail"]
+  },
+  {
+    "id": "reply-no-answer",
+    "question": "How do a stack and a queue differ in the order they give items back?",
+    "answer": "A stack returns the newest item first. A queue returns the oldest item first.",
+    "ideas": [
+      "a stack returns the newest item first",
+      "a queue returns the oldest item first"
+    ],
+    "given": "a stack gives you back the last thing you put in",
+    "follow_up": {
+      "idea": "a queue returns the oldest item first",
+      "question": "You add A and then B to a queue. Which comes out first?",
+      "expects": "A, the oldest item"
+    },
+    "reply": "maybe? not sure",
+    "expect": ["fail"]
+  }
+]

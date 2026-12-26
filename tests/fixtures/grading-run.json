@@ -1,0 +1,170 @@
+{
+  "prompts": {
+    "rules": "31b5454595cd63c7",
+    "recall": "9c73f81d4f52a6e7",
+    "no_units": "049271a92236f36a",
+    "same_value": "572129318130d504",
+    "wrong_pick": "e6264dfddc10b5a5",
+    "follow_up_check": "6bc45dca3754bc06",
+    "pr_drill": "9ec0acb056a141e1",
+    "jev": "9f9970d69ef5653d"
+  },
+  "outcomes": {
+    "mutex-plain-words": {
+      "example": "fa8a7a93b3c1d48c",
+      "got": "pass"
+    },
+    "mutex-vague-start": {
+      "example": "88fdc86883cfc29a",
+      "got": "follow-up"
+    },
+    "mutex-wrong-claim": {
+      "example": "03c5bcde64e0126f",
+      "got": "fail"
+    },
+    "mutex-restated": {
+      "example": "5e530ae3f14a3268",
+      "got": "fail"
+    },
+    "moon-plain-words": {
+      "example": "fcb1dcda29687c25",
+      "got": "pass"
+    },
+    "moon-wrong-cause": {
+      "example": "40255a478d55664f",
+      "got": "fail"
+    },
+    "moon-true-but-no-answer": {
+      "example": "c92b8aa79344fec3",
+      "got": "fail"
+    },
+    "moon-restated": {
+      "example": "3ac6e57851283a90",
+      "got": "fail"
+    },
+    "salt-short": {
+      "example": "4deb5d475d943c79",
+      "got": "pass"
+    },
+    "salt-wrong-cause": {
+      "example": "2bd222f35f294df6",
+      "got": "fail"
+    },
+    "salt-idk": {
+      "example": "e5437e2a2d8c9724",
+      "got": "fail"
+    },
+    "stack-queue-both": {
+      "example": "6d8e4b80f41c6a1b",
+      "got": "pass"
+    },
+    "stack-queue-one-side": {
+      "example": "8277568f7e7da8df",
+      "got": "follow-up"
+    },
+    "stack-queue-swapped": {
+      "example": "0c7288893d7c582c",
+      "got": "fail"
+    },
+    "stash-missing-pop": {
+      "example": "2ec9aed0d42d456b",
+      "got": "pass"
+    },
+    "stash-wrong-claim": {
+      "example": "3dfad9fd6bd260fc",
+      "got": "fail"
+    },
+    "stash-off-topic": {
+      "example": "4229143391edcdf1",
+      "got": "fail"
+    },
+    "seasons-missing-number": {
+      "example": "5e552f6cda1a3f7e",
+      "got": "pass"
+    },
+    "seasons-wrong-cause": {
+      "example": "ddf8ec32c1f69f64",
+      "got": "fail"
+    },
+    "seasons-half-the-reason": {
+      "example": "0b2c90bd3e61cc33",
+      "got": "follow-up"
+    },
+    "roots-both": {
+      "example": "ca3825dc498f9240",
+      "got": "pass"
+    },
+    "roots-one-job": {
+      "example": "d7584e93f8484e85",
+      "got": "follow-up"
+    },
+    "roots-blank": {
+      "example": "b18ff18dfd4be2b0",
+      "got": "fail"
+    },
+    "baking-soda-second-part-only": {
+      "example": "213a46d51040d515",
+      "got": "follow-up"
+    },
+    "baking-soda-both": {
+      "example": "4a0618b8426ef70c",
+      "got": "pass"
+    },
+    "index-plain-words": {
+      "example": "b70cc294a418864c",
+      "got": "pass"
+    },
+    "index-vague-start": {
+      "example": "9d316ea0c54824fc",
+      "got": "follow-up"
+    },
+    "index-true-but-no-answer": {
+      "example": "5b1d191530e6b446",
+      "got": "fail"
+    },
+    "yeast-plain-words": {
+      "example": "a66eef4f9b1ac303",
+      "got": "pass"
+    },
+    "yeast-hedged": {
+      "example": "91f721f8248ef0a3",
+      "got": "pass"
+    },
+    "not-found-short": {
+      "example": "8584be0cf8aaf666",
+      "got": "pass"
+    },
+    "not-found-wrong": {
+      "example": "0019723543cd78b6",
+      "got": "fail"
+    },
+    "boiling-written-out": {
+      "example": "7fd70a8c0de0775c",
+      "got": "pass"
+    },
+    "boiling-wrong-value": {
+      "example": "e26b4d0019d9c9a7",
+      "got": "fail"
+    },
+    "planet-right-pick": {
+      "example": "d18b4c9360dda91c",
+      "got": "pass"
+    },
+    "planet-wrong-pick": {
+      "example": "529e9ea75afd134a",
+      "got": "fail"
+    },
+    "reply-right": {
+      "example": "03561b929af64d85",
+      "got": "pass"
+    },
+    "reply-wrong": {
+      "example": "5ff7fc1607c2d714",
+      "got": "fail"
+    },
+    "reply-no-answer": {
+      "example": "9f0f16a506f2e1f7",
+      "got": "fail"
+    }
+  }
+}
