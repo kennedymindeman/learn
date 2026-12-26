@@ -102,7 +102,7 @@ def test_clean_pass_has_no_generated_note(conn, fake, trial):
         "student_answer": fb["answer"],
     }
     assert "private" not in json.dumps(body)
-    assert session.set_grade(conn, aid, "hard")["final"] == "hard"
+    assert session.set_grade(conn, aid, "again")["final"] == "again"
 
 
 @pytest.mark.parametrize(
@@ -196,7 +196,7 @@ def test_defer_to_grader_with_follow_up(conn, fake, trial, problem):
         trial.result["answers"][problem]["noul"] = 0.9
     fb = session.poll_feedback(conn, submit(conn, "close"))
     assert len(trial.requests) == len(fake.prompts) == 1
-    assert fb["final"] == "hard" and fb["probe"]["status"] == "open"
+    assert fb["result"] is None and fb["probe"]["status"] == "open"
 
 
 @pytest.mark.parametrize(
@@ -233,13 +233,13 @@ def test_late_provider_cannot_replace_grade_or_override(
         assert entered.wait(1)
         fb = session.poll_feedback(conn, aid)
         assert fb["proposed"] == "again" and not closed.is_set()
-        session.set_grade(conn, aid, "easy")
+        session.set_grade(conn, aid, "good")
     finally:
         release.set()
     assert closed.wait(1)
     assert len(trial.requests) == int(slow == "getresponse")
     fb = session.feedback(conn, aid)
-    assert (fb["proposed"], fb["final"]) == ("again", "easy")
+    assert (fb["proposed"], fb["final"]) == ("again", "good")
 
 
 def test_last_request_is_reserved_once_even_on_failure(trial):

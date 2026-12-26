@@ -1431,16 +1431,9 @@ def _build(conn, lesson_id):
 
 
 def _tutor_grade(conn, card, att):
-    """Use the same missing ideas as the review page. Hard alone can mean either result."""
     from learn import session  # session imports this module
 
-    if att["final"] == Rating.Again:
-        return "failed"
-    if att["final"] == Rating.Hard:
-        _, incomplete, _ = session._feedback_marks(conn, card, att)
-        if incomplete:
-            return "failed"
-    return "passed"
+    return "failed" if session._graded(conn, card, att) == Rating.Again else "passed"
 
 
 def tutor_question(card, att):
