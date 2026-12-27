@@ -195,7 +195,8 @@ struct Feedback: Codable, Equatable {
   var reference: String?
   var explanation: String
   var incomplete: Bool?
-  /// correct | almost | incorrect. nil from a server that doesn't say.
+  /// correct | incorrect. nil without a grade and while a follow-up is open or being checked.
+  /// An older server may say almost, or nothing.
   var result: String?
   /// Ideas he left out that the question didn't ask for: an addition, not a correction.
   var details: [String]?

@@ -708,7 +708,7 @@ final class SessionModelTests: XCTestCase {
     m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
     m.snap?.feedback = feedback(8)
     var latest = feedback(8)
-    latest.final = "hard"
+    latest.note = "recovered"
     api.lostGradeReply = true
     api.grades = [latest]
     await m.override("again")
@@ -978,12 +978,12 @@ final class SessionModelTests: XCTestCase {
   func testAPollReplyFromBeforeAnOverrideIsIgnored() async {
     let api = FakeAPI()
     api.feedbacks[8] = feedback(8, final: "good")
-    api.grades = [feedback(8, final: "hard")]
+    api.grades = [feedback(8, final: "again")]
     let m = model(api, on: question(step: 3, card: 5))
     m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
-    api.beforeFeedbackReply = { await m.override("hard") }
+    api.beforeFeedbackReply = { await m.override("again") }
     await m.refresh(8)
-    XCTAssertEqual(m.snap?.feedback?.final, "hard")
+    XCTAssertEqual(m.snap?.feedback?.final, "again")
   }
 
   func testPendingLessonsThatAreGoneOrUnreadable() async {
