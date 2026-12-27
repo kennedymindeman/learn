@@ -52,7 +52,7 @@ def review_pairs(conn, fake, monkeypatch):
             conn,
             sid,
             step,
-            "close" if cid == without else "right",
+            "wrong" if cid == without else "right",
             hints=int(cid == hinted),
         )
     session.next_step(conn, sid)

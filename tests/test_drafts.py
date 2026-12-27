@@ -140,28 +140,12 @@ def test_draft_keeps_clarity_only_with_feedback(client, conn, monkeypatch):
     assert store.get_card(conn, 1)["answer"] == CARD["answer"]
 
 
-def test_hesitant_pass_keeps_the_graders_feedback(client, conn, monkeypatch):
-    monkeypatch.setattr(
-        grading,
-        "grade",
-        lambda card, given: {
-            "proposed": Rating.Hard,
-            "other_reading": None,
-            "reason": "Correct, though you sounded unsure.",
-        },
-    )
-    url = new(client)
-    result = client("POST", url + "/attempt", {"given": "I think git revert"})
-    assert result["feedback"] == "Correct, though you sounded unsure."
-    empty(conn)
-
-
 def test_ambiguity_requires_revision(client, conn, monkeypatch):
     monkeypatch.setattr(
         grading,
         "grade",
         lambda card, given: {
-            "proposed": Rating.Hard,
+            "proposed": Rating.Good,
             "other_reading": "Also asks about reset",
             "reason": "Another reading.",
         },

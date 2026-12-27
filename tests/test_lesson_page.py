@@ -847,7 +847,6 @@ def test_keyboard_review(conn, fake, monkeypatch):
     for prompt in ("First?", "Second?"):
         cid = store.add_card(conn, prompt, "A", "src", idea_units=["idea"])
         store.record_review(conn, cid, Rating.Good, "", at=t0, origin="lesson")
-    fake.stage2 = "hard"  # a correct answer even with this internal rating
 
     def drive(page):
         page.wait_for_selector("#answer:focus")
@@ -922,9 +921,9 @@ def test_keyboard_review(conn, fake, monkeypatch):
         tuple(r)
         for r in conn.execute("SELECT proposed,final FROM attempts ORDER BY id")
     ] == [
-        (Rating.Hard, Rating.Hard),
+        (Rating.Good, Rating.Good),
         (Rating.Again, Rating.Again),
-        (Rating.Hard, Rating.Hard),
+        (Rating.Good, Rating.Good),
     ]
     assert conn.execute("SELECT asked FROM confusions").fetchone()[0] == "Why?"
     second = json.loads(
@@ -932,12 +931,7 @@ def test_keyboard_review(conn, fake, monkeypatch):
             "SELECT client FROM attempts ORDER BY id LIMIT 1 OFFSET 1"
         ).fetchone()[0]
     )[0]
-    assert (
-        second["rendered_at"]
-        <= second["first_input_at"]
-        <= second["recall_end_at"]
-        == second["submitted_at"]
-    )
+    assert second["rendered_at"] <= second["first_input_at"] <= second["submitted_at"]
     assert second["input_mode"] == "typed"
 
 
@@ -964,7 +958,7 @@ def test_keyboard_choice(conn, fake, monkeypatch):
     in_browser(monkeypatch, ["review"], (390, 844), drive)
     assert tuple(conn.execute("SELECT answer,final FROM attempts").fetchone()) == (
         "B",
-        Rating.Hard,
+        Rating.Good,
     )
 
 
@@ -1009,34 +1003,14 @@ def test_review_clarity_stays_with_the_answer(one_review, conn, fake, monkeypatc
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
 
-@pytest.mark.parametrize("reading", [None, "A refers to the first item."])
-def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
-    def omitted(prompt):
-        out, model = fake(prompt)
-        if reading:
-            out.update(verdict="close", has_other_reading=True, other_reading=reading)
-            out["idea_units"][1]["present"] = False
-        else:
-            out["idea_units"][1]["unit"] = "Z"
-        return out, model
-
-    monkeypatch.setattr(llm, "ask", omitted)
+def test_another_reading_is_correct_and_named(one_review, fake, monkeypatch):
+    fake.other_reading = "A refers to the first item."
 
     def drive(page):
-        page.fill("#answer", "right")
+        page.fill("#answer", "the first")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong")
-        assert page.inner_text(".grade strong") == ("Correct" if reading else "Almost")
-        if not reading:
-            assert page.inner_text(".grade").count("Missing: Y") == 1
-            assert "not marked as stated" not in page.inner_text(".grade")
-            command(page, "Grading notes")
-            expect(page.locator("#notesBody")).to_contain_text(
-                "not marked as stated: Y"
-            )
-            page.keyboard.press("Escape")
-        else:
-            assert reading in page.inner_text(".grade")
+        page.wait_for_selector(".grade strong:text-is('Correct')")
+        assert fake.other_reading in page.inner_text(".grade")
         page.keyboard.press("Control+k")
         expect(page.get_by_role("option", name="Ask tutor")).to_be_visible()
         page.keyboard.press("Escape")
@@ -1050,10 +1024,10 @@ def test_omitted_unit_or_other_reading(one_review, fake, monkeypatch, reading):
 @pytest.mark.parametrize(
     "note, visible",
     [
-        ("Right: X. Missing: Y", "Missing: Y"),
-        ("Correction: A.", "Missing: Y"),
-        ("A.", "Missing: Y"),
-        ("An explanation with details. " * 6, "Missing: Y"),
+        ("It leaves out Y.", "Incorrect It leaves out Y."),
+        ("Correction: A.", "Incorrect"),  # the reference below says it
+        ("A.", "Incorrect"),
+        ("An explanation with details. " * 6, "Incorrect"),
     ],
 )
 def test_review_note_keeps_one_short_correction(
@@ -1061,7 +1035,7 @@ def test_review_note_keeps_one_short_correction(
 ):
     def grade(prompt):
         reply, model = fake(prompt)
-        reply.update(note=note, verdict="close", answers_some=True, probe=None)
+        reply.update(note=note)
         reply["idea_units"][0]["present"] = True
         return reply, model
 
@@ -1070,13 +1044,14 @@ def test_review_note_keeps_one_short_correction(
     def drive(page):
         page.fill("#answer", "wrong")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Almost')")
-        assert page.inner_text(".grade > p").strip() == f"Almost {visible}"
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert page.inner_text(".grade > p").strip() == visible
         command(page, "Grading notes")
-        assert note.strip() in page.inner_text("#notesBody")
+        shown = visible + page.inner_text("#notesBody")
+        assert note.strip() in shown  # never lost, only moved
         page.click("#closeNotes")
-        command(page, "Next card")
-        page.wait_for_selector("text=Nothing more to do")
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
 
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
@@ -1086,7 +1061,6 @@ MARKS = {
     "wire": [True, False],
     "metal": [False, True],
     "rubber": [False, False],
-    "shiny": [False, False],
 }
 
 
@@ -1095,27 +1069,7 @@ MARKS = {
     [
         ("wires", "pass", "", "Correct", None),
         ("wire", "pass", "", "Correct Also worth knowing: e.g. copper", None),
-        (
-            "metal",
-            "close",
-            "Say that it carries current.",
-            "Almost Say that it carries current.",
-            ["carries current"],
-        ),
-        (
-            "wire",
-            "close",
-            "It carries charge, not water.",
-            "Almost It carries charge, not water.",
-            None,
-        ),
-        (
-            "shiny",
-            "close",
-            "Say that it carries current.",
-            "Incorrect Say that it carries current.",
-            ["carries current"],
-        ),
+        ("metal", "unclear", "Say that it carries current.", "Correct", None),
         (
             "rubber",
             "fail",
@@ -1141,7 +1095,6 @@ def test_each_result_and_a_detail_as_an_addition(
         for u, p in zip(units, MARKS[given])
     ]
     reply = {"idea_units": marks, "verdict": verdict, "note": note}
-    reply["answers_some"] = given in ("wires", "wire", "metal")
     monkeypatch.setattr(llm, "ask", lambda prompt: (dict(reply), "fake"))
 
     def drive(page):
@@ -1155,7 +1108,7 @@ def test_each_result_and_a_detail_as_an_addition(
             also = page.locator(
                 "#notesBody", has_text="Also worth knowing: e.g. copper"
             )
-            assert also.count() == (given in ("rubber", "shiny"))
+            assert also.count() == 1
             page.keyboard.press("Escape")
         end_review(page)
         page.wait_for_selector("text=Session ended.")
@@ -1246,33 +1199,6 @@ def test_sentence_case_does_not_repeat_the_reference(conn, fake, monkeypatch):
         page.keyboard.press("Escape")
         end_review(page)
         page.wait_for_selector("text=Session ended.")
-
-    in_browser(monkeypatch, ["review"], (390, 844), drive)
-
-
-def test_right_follow_up_still_shows_the_other_gap(one_review, fake, monkeypatch):
-    fake.probe = "Which comes first?"
-
-    def grade(prompt):
-        reply, model = fake(prompt)
-        if "idea_units" in reply:
-            reply["idea_units"][1]["present"] = False
-        return reply, model
-
-    monkeypatch.setattr(llm, "ask", grade)
-
-    def drive(page):
-        page.fill("#answer", "close")
-        page.keyboard.press("Enter")
-        page.fill("#probeans", "right")
-        page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Almost')")
-        assert "Missing: Y" in page.inner_text(".grade")
-        assert fake.probe not in page.inner_text(".grade")
-        assert page.inner_text("#q").count(fake.probe) == 1
-        assert "right" in page.inner_text("#q")
-        page.keyboard.press("Enter")
-        page.wait_for_selector("text=Nothing more to do")
 
     in_browser(monkeypatch, ["review"], (390, 844), drive)
 
@@ -1760,12 +1686,7 @@ def test_review_microphone(conn, fake, monkeypatch):
     assert (one["answer"], two["answer"]) == ("right", "right idea")
     first, second = [json.loads(a["client"])[0] for a in (one, two)]
     assert first["input_mode"] == second["input_mode"] == "voice"
-    assert (
-        first["rendered_at"]
-        <= first["first_input_at"]
-        < first["recall_end_at"]
-        < first["submitted_at"]
-    )
+    assert first["rendered_at"] <= first["first_input_at"] < first["submitted_at"]
     assert "first_input_at" not in second
     assert len(interrupted) == 3
     assert [
@@ -1914,8 +1835,8 @@ def test_missed_follow_up_shows_the_missing_idea_and_the_reference(
         page.keyboard.press("Enter")
         page.fill("#probeans", "a minute")
         page.keyboard.press("Enter")
-        page.wait_for_selector(".grade strong:text-is('Almost')")
-        assert page.inner_text(".grade > p").strip() == f"Almost Missing: {unit}"
+        page.wait_for_selector(".grade strong:text-is('Incorrect')")
+        assert page.inner_text(".grade > p").strip() == f"Incorrect Missing: {unit}"
         assert (
             page.inner_text("#q").count(unit) == 2
         )  # the result line and the reference
@@ -1936,22 +1857,43 @@ def test_missed_follow_up_shows_the_missing_idea_and_the_reference(
         page.keyboard.press("Space")
         expect(page.locator("#gradeNotes")).not_to_be_visible()
         page.keyboard.press("Alt+c")
-        assert page.inner_text(".grade strong") == "Almost"
+        assert page.inner_text(".grade strong") == "Incorrect"
         command(page, "Ask tutor")
         page.wait_for_selector("#askq:focus")
         page.keyboard.press("Escape")
+        end_review(page)
+        page.wait_for_selector("text=Session ended.")
+
+    in_browser(monkeypatch, ["review"], (390, 844), drive)
+    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Again
+
+
+def test_a_follow_up_that_cant_be_checked_passes_and_says_why(
+    one_review, fake, monkeypatch
+):
+    monkeypatch.setattr(
+        llm, "ask", lambda p: fake(p) if p.startswith("You grade") else ({}, "fake")
+    )
+
+    def drive(page):
+        page.fill("#answer", "close")
+        page.keyboard.press("Enter")
+        page.fill("#probeans", "right")
+        page.keyboard.press("Enter")
+        page.wait_for_selector(".grade strong")
+        assert page.inner_text(".grade > p").strip() == (
+            "Correct Couldn't check your follow-up, so your answer passes."
+        )
         page.keyboard.press("Enter")
         page.wait_for_selector("text=Nothing more to do")
 
     in_browser(monkeypatch, ["review"], (390, 844), drive)
-    assert conn.execute("SELECT final FROM attempts").fetchone()[0] == Rating.Hard
 
 
-def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatch):
-    """#61: a close answer that seems to imply a missing idea asks one follow-up before
-    its grade shows. Answered right, the idea counts (Good); answered wrong, it stays
-    missing (Hard), even when the follow-up's reply is lost and the page reads the
-    attempt back."""
+def test_an_unclear_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatch):
+    """#61: an unclear answer asks one follow-up, with no result until it is decided.
+    Answered right, it passes; answered wrong, it fails and comes back, even when the
+    follow-up's reply is lost and the page reads the attempt back."""
     t0 = store.now() - timedelta(days=3)
     for prompt in (
         "Why does a type -> item ID -> setting folder tree fight you?",
@@ -1981,6 +1923,8 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         if state != "free":
             return False
         seen.append(card["id"])
+        if len(seen) > 2:  # the retry: answered right
+            return False
         if len(seen) == 2:
             page.keyboard.press("Alt+b")
             assert page.inner_text("#q").count(fake.probe) == 1
@@ -1991,7 +1935,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         page.wait_for_selector("text=One quick follow-up first")
         assert page.locator("#q").inner_text().count(fake.probe) == 1
         assert (
-            page.locator("#correct, #tutor").count() == 0
+            page.locator("#correct, #tutor, .result").count() == 0
             and page.locator("#next").is_disabled()
         )
         # The reference states the idea asked about: it waits until the follow-up is answered.
@@ -2014,7 +1958,7 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
             page.route("**/probe", lose_the_reply)
             page.fill("#probeans", "hard")
             command(page, "Answer follow-up")
-            page.wait_for_selector(".grade strong:text-is('Almost')")
+            page.wait_for_selector(".grade strong:text-is('Incorrect')")
             assert page.inner_text("#q").count(fake.probe) == 1
             assert page.inner_text("#q").splitlines().count("hard") == 1
             command(page, "Grading notes")
@@ -2036,15 +1980,15 @@ def test_a_close_answer_gets_one_follow_up_in_the_browser(conn, fake, monkeypatc
         lambda page: step_through(page, conn, on_card),
         expected={"Failed to load resource: net::ERR_FAILED"},
     )
-    assert seen == [first, second]
+    assert seen[:2] == [first, second] and len(seen) == 3  # then its retry
     logs = {
         r["card_id"]: r["rating"]
         for r in conn.execute("SELECT * FROM review_logs WHERE origin = 'review'")
     }
-    assert logs == {first: Rating.Good, second: Rating.Hard}
+    assert logs == {first: Rating.Good, second: Rating.Again}
     assert [
         r[0] for r in conn.execute("SELECT probe_result FROM attempts ORDER BY id")
-    ] == ["right", "wrong"]
+    ] == ["right", "wrong", None]
 
 
 def test_a_flash_card_tooltips_shared_terms_but_not_its_answer(conn, fake, monkeypatch):

@@ -77,9 +77,6 @@ def practice_feedback(result, units):
         )
     label = {
         Rating.Good: "Correct.",
-        Rating.Easy: "Correct.",
-        # Hard can mean either a hesitant correct answer or a near miss.
-        Rating.Hard: "",
         Rating.Again: "Check the answer below.",
     }[result["proposed"]]
     feedback = f"{label} {result['reason']}".strip()

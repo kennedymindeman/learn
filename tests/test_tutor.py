@@ -26,18 +26,17 @@ def review(conn, answer):
 @pytest.mark.parametrize(
     "answer, reading, verdict",
     [
-        ("close, Y only", None, "failed"),
+        ("wrong", None, "failed"),
         ("right, X and Y", None, "passed"),
         ("another way", "The wording allows either order.", "passed"),
     ],
 )
-def test_tutor_distinguishes_hard_answers(http, conn, fake, answer, reading, verdict):
-    fake.stage2 = "hard"
-    fake.probe = None
+def test_tutor_knows_whether_the_answer_passed(
+    http, conn, fake, answer, reading, verdict
+):
     fake.other_reading = reading
     _, aid, path = review(conn, answer)
     before = session.feedback(conn, aid)
-    assert before["final"] == "hard"
     assert http("POST", path, {"question": "Why did I get that result?"})[0] == 200
     assert f"Grade: {verdict}" in fake.prompts[-1]
     assert session.feedback(conn, aid) == before

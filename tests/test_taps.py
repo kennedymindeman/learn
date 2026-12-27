@@ -117,7 +117,7 @@ def test_a_shown_card_is_asked_as_a_pick_and_stays_free_recall(conn, options):
     assert store.get_card(conn, step["card_id"])["options"] is None
 
 
-def test_a_right_tap_is_hard_and_recall_comes_the_next_day(conn, options, monkeypatch):
+def test_a_right_tap_passes_and_recall_comes_the_next_day(conn, options, monkeypatch):
     cid, sid = shown(conn)
     step = session.next_step(conn, sid)
     out = session.submit(conn, sid, step["step_id"], RIGHT)
@@ -126,14 +126,14 @@ def test_a_right_tap_is_hard_and_recall_comes_the_next_day(conn, options, monkey
     session.drain(options=True)
     fb = session.feedback(conn, out["attempt_id"])
     assert (fb["proposed"], fb["final"], fb["note"]) == (
-        "hard",
-        "hard",
+        "good",
+        "good",
         "Correct choice.",
     )
     assert (fb["reference"], fb["explanation"]) == (RIGHT, out["explanation"])
     assert not fb["incomplete"] and not fb["repair_available"] and fb["probe"] is None
     assert session.next_step(conn, sid) is None  # no retry
-    assert_as_if_new(conn, cid, out["attempt_id"], Rating.Hard)
+    assert_as_if_new(conn, cid, out["attempt_id"], Rating.Good, next_day=True)
     card = store.get_card(conn, cid)
     assert (card["kind"], card["answer"], card["version"]) == ("free", ANSWER, 1)
     received = session._attempt(conn, out["attempt_id"])["received_at"]
@@ -165,17 +165,17 @@ def test_a_wrong_tap_is_a_miss_retried_by_free_recall(conn, options, answer):
     assert store.get_card(conn, cid)["due"] == due
 
 
-@pytest.mark.parametrize("first, then", [(RIGHT, "again"), (WRONG[0], "hard")])
+@pytest.mark.parametrize("first, then", [(RIGHT, "again"), (WRONG[0], "good")])
 def test_an_override_schedules_as_if_new(conn, options, first, then):
     cid, sid = shown(conn)
     aid = tap(conn, sid, first)
     session.next_step(conn, sid)
     given = session.feedback(conn, aid)["final"]
-    assert {given, then} == {"again", "hard"}
+    assert {given, then} == {"again", "good"}
     retries = "SELECT count(*) FROM steps WHERE retry = 1 AND done_at IS NULL"
     for grade in (then, given, then):
         assert session.set_grade(conn, aid, grade)["rescheduled"]
-        assert_as_if_new(conn, cid, aid, session.GRADES[grade])
+        assert_as_if_new(conn, cid, aid, session.GRADES[grade], next_day=True)
     if then == "again":
         assert conn.execute(retries).fetchone()[0] == 1
     fb = session.feedback(conn, aid)
@@ -288,7 +288,7 @@ def test_a_grade_lost_in_a_restart_is_still_a_tap(conn, options, monkeypatch):
     session.recover(conn)
     session.drain(options=True)
     fb = session.feedback(conn, aid)
-    assert (fb["final"], fb["note"]) == ("hard", "Correct choice.")
+    assert (fb["final"], fb["note"]) == ("good", "Correct choice.")
 
 
 def test_a_lost_answer_sent_again_gets_the_same_feedback(conn, options, call):  # noqa: F811
@@ -305,7 +305,7 @@ def test_a_lost_answer_sent_again_gets_the_same_feedback(conn, options, call):  
     assert (code, out["attempt_id"]) == (409, first[1]["attempt_id"])
     session.drain(options=True)
     fb = call("GET", f"/attempts/{out['attempt_id']}")[1]
-    assert (fb["reference"], fb["answer"], fb["final"]) == (RIGHT, RIGHT, "hard")
+    assert (fb["reference"], fb["answer"], fb["final"]) == (RIGHT, RIGHT, "good")
 
 
 def test_a_one_card_session_asks_a_shown_card_as_a_pick(conn, options):
@@ -316,7 +316,7 @@ def test_a_one_card_session_asks_a_shown_card_as_a_pick(conn, options):
     assert (step["card_id"], step["type"]) == (cid, "mc")
     aid = tap(conn, sid, RIGHT, step)
     assert session.next_step(conn, sid) is None
-    assert_as_if_new(conn, cid, aid, Rating.Hard)
+    assert_as_if_new(conn, cid, aid, Rating.Good, next_day=True)
 
 
 def test_other_cards_get_no_options(conn, options, monkeypatch):
@@ -447,7 +447,7 @@ def test_an_answer_he_must_grade_shows_the_right_option(conn, options, monkeypat
 
 
 def test_a_missed_recall_after_a_right_tap_is_a_first_miss(conn, options, monkeypatch):
-    """A right tap is Hard, which must not read as an earlier miss."""
+    """A right tap must not read as an earlier miss."""
     cid, sid = shown(conn)
     tap(conn, sid, RIGHT)
     session.next_step(conn, sid)
@@ -585,16 +585,16 @@ def test_an_agent_that_read_the_card_can_edit_its_answer_after_a_tap(
     assert tapped[2](answer="B", full_answer=False)[0] == 409
 
 
-def test_a_wrong_tap_right_under_another_reading_is_hard(conn, options):
+def test_a_wrong_tap_right_under_another_reading_passes(conn, options):
     """The existing multiple-choice rule: the question was at fault, not him."""
     cid, sid = shown(conn)
     step = session.next_step(conn, sid)
     options.fake.other_reading = "'return' read as peek"
     aid = tap(conn, sid, next(o for o in step["options"] if o != RIGHT), step)
     fb = session.feedback(conn, aid)
-    assert (fb["final"], fb["other_reading"]) == ("hard", "'return' read as peek")
+    assert (fb["final"], fb["other_reading"]) == ("good", "'return' read as peek")
     assert session.next_step(conn, sid) is None  # no retry
-    assert_as_if_new(conn, cid, aid, Rating.Hard)
+    assert_as_if_new(conn, cid, aid, Rating.Good, next_day=True)
 
 
 @pytest.mark.parametrize("field", ["prompt", "answer"])

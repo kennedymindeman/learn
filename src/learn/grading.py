@@ -1,4 +1,4 @@
-"""One model call for the recall verdict, a pass rating or a possible follow-up."""
+"""One model call grades an answer pass, fail, or unclear with a follow-up question."""
 
 import json
 
@@ -7,7 +7,7 @@ from fsrs import Rating
 from learn import llm
 from learn.writing import PLAIN
 
-PROMPT_VERSION = "grade-v11"
+PROMPT_VERSION = "grade-v12"
 # A rewrite flag's reason when an answer was right under another reading of its question.
 SECOND_READING = "second reading: "
 # A reading's text that means there is none, even with has_other_reading true.
@@ -27,15 +27,15 @@ NO_READING = {
 
 RULES = (
     """Rules:
-- An answer about a different concept fails, even if what it says is true. A vague or
-  generic answer that is true and on the question's topic is close, not a pass. Example:
-  Q "Why does reassigning math.sqrt affect other files?" A "because Python is dynamic" is
-  close: true and on topic, but it names no mechanism.
-- Extra correct material earns nothing. An answer that omits an idea the question asks for,
-  or only gestures at it, is close at best.
+- Pass means the answer gives the main point the question asks for, in any wording.
+- An answer about a different concept fails, even if what it says is true. So does a true
+  remark on the topic that doesn't answer the question, or one that only restates the
+  question. Example: Q "Why does reassigning math.sqrt affect other files?" A "because Python
+  is dynamic" fails: true, but it doesn't say why other files are affected.
+- Extra correct material earns nothing.
 - Extra wrong material counts against: a wrong claim about the same idea fails the answer.
-- For code, line-by-line narration ("it sets x, then loops...") scores below a purpose-level
-  answer ("it retries until the lock is free") and is close at best if the purpose is missing.
+- For code, line-by-line narration ("it sets x, then loops...") doesn't give the purpose
+  ("it retries until the lock is free"). When the question asks for the purpose, it is unclear.
 - Paraphrase is fine: judge meaning, not wording. A unit is present when the answer states
   its substance in other words, even plainly. Example: Q "Why does reassigning math.sqrt
   change behavior in files you didn't edit?" unit "calls look up sqrt on the shared math
@@ -83,25 +83,15 @@ At least one unit is always asked. Except for separate reasons, don't let the an
 change what is asked.
 Then decide whether the answer states each unit (present) or not (absent). In each mark,
 copy the unit's text exactly as it is listed above.
-Then decide whether the answer gives some of what the question asks for (answers_some). Set
-aside what the question itself already says, and look at what is left.
-answers_some true: it goes some way to answering, even if loose, vague, incomplete or
-  hedged: one part of several, a rough version of the right idea, or the right idea with a
-  piece wrong.
-answers_some false: nothing left is a correct step toward the answer. It restates the
-  question, names only the general kind of thing asked about, says something true about the
-  subject that the question didn't ask, or is a blank or "I don't know". Example: Q "What does
-  a thermostat do?" A "it's a device on the wall" is false, and "something to do with keeping
-  the heat right" is true.
-This doesn't change the verdict: a true remark on the topic is still close.
 Then give one verdict, where a missing detail never counts against the answer:
 pass: every asked idea unit is present and there is no wrong claim about them.
-close: the answer addresses what the question asks and says something true and relevant
-  about it, but omits an asked idea or only gestures at it.
-fail: a wrong claim about the idea, an answer about a different concept, a blank, or a
-  non-answer such as "I don't know".
-Unsure between pass and close: close. Unsure between close and fail: close.
-For close or fail, give just the missing asked idea or correction in one short sentence.
+unclear: a real start on the answer that doesn't show whether he knows the rest. It gives one
+  part of a question that asks for more, or a vague version of the right idea, such as "some
+  kind of lock" for "What is a mutex?"
+fail: a wrong claim about the idea, an answer about a different concept, a remark that
+  doesn't answer the question, a blank, or a non-answer such as "I don't know".
+Unsure between pass and unclear: unclear. Unsure between unclear and fail: unclear.
+For unclear or fail, give just the missing asked idea or correction in one short sentence.
 Aim for 12 words. Skip grading commentary. The learner sees the reference answer.
 Never give a missing detail as the correction: with every asked unit present and nothing
 wrong, the verdict is pass.
@@ -112,35 +102,19 @@ read two ways (which approach, which code, which version) and what the answer to
 mean. The wording must really allow that reading. An answer wrong under every reading, or
 about a different concept, has none: has_other_reading false, other_reading null.
 
-Only after deciding pass, rate it Hard, Good, or Easy.
-Good is the default and should be most answers. Hard: correct, but the answer's own words
-show real doubt or are partly garbled. Easy: complete, precise, and confident with nothing
-to fix. It already states every asked idea, so a short answer is not "barely enough": a terse
-answer that states every idea, even in a few words, is Good.
-Nothing the answer leaves out makes it Hard, whether a detail unit, or a name, flag or prefix
-inside a unit or the reference. Rate it as if that part were there.
-A passing hedge such as "prob", "I think" or a question mark is how people talk, not real
-doubt. Saying it's a guess, "no idea, maybe X?" or wavering between two answers is real doubt.
-For Hard, copy the doubtful or garbled words from the answer exactly into "doubt". If you
-can't, it is Good. Its "reason" is about those words only.
-
-For a close answer without a second reading, including a pass lowered to close for an
-absent idea, check whether the answer implies an asked idea you marked absent.
-If so, write one short follow-up question that tests only that unit,
-answerable in a few words, that neither states nor hints at the unit. Example: Q "Why does
-a type -> item ID -> setting folder tree fight you when you want peak value for every item at
-one setting?" A "You walk each directory, collect the data at the bottom, and regroup it."
+For any verdict but fail, when an asked unit is absent and there is no second reading, write
+one short follow-up question. It tests only that unit, can be answered in a few words, and
+neither states nor hints at the unit. If several are absent, pick the one that matters most to
+the question. Example: Q "Why does a type -> item ID -> setting folder tree fight you when you
+want peak value for every item at one setting?" A "You walk each directory, collect the data at the bottom, and regroup it."
 Missing unit "the tree fixes one grouping order". Follow-up: "Is peak value per item type easy
-or hard in that tree?" expects "easy: the tree already groups by type". A unit the answer
-says nothing toward is not implied.
+or hard in that tree?" expects "easy: the tree already groups by type".
 
 Reply with only a JSON object:
 {{"idea_units": [{{"unit": "...", "asked": true, "present": true}}],
-  "answers_some": true or false, "verdict": "pass|close|fail",
+  "verdict": "pass|unclear|fail",
   "note": "a short correction or an empty string",
   "has_other_reading": true or false, "other_reading": null or "..."}}
-For a pass, add "grade": "hard|good|easy" and for Hard or Easy add "reason": "why in one line".
-For Hard, also add "doubt": "the words copied from the answer".
 For a follow-up, add "probe": {{"unit": "the missing unit as listed", "question": "...",
   "expects": "what a reply that knows the unit says"}}. Omit unused fields.
 
@@ -196,8 +170,6 @@ Reply with only a JSON object: {{"has_other_reading": true or false,
 NO_UNITS = """(none listed: first name the 1 to 3 ideas the question's wording asks for, as the
 reference states them, and mark those)"""
 
-PASS_GRADES = {"hard": Rating.Hard, "good": Rating.Good, "easy": Rating.Easy}
-
 
 def _norm(text):
     return " ".join(text.casefold().strip().strip(".").split())
@@ -244,32 +216,8 @@ def missing_details(units, marks) -> list:
     ]
 
 
-def _credit(units, marks) -> tuple[int, int]:
-    """How many required units the answer states, out of how many, matched by name as
-    `_unmarked` does."""
-    units = _required(units, marks)
-    return len(units) - len(_unmarked(units, marks)), len(units)
-
-
-def _near(r1, units, marks) -> str:
-    """What a close answer shows: almost when it gives some of what the question asks for,
-    else incorrect. Only the grader's true or false counts. Without one, an asked idea the
-    marks show as stated is the only evidence of a near miss."""
-    some = r1.get("answers_some")
-    if not isinstance(some, bool):
-        some = _credit(units, marks)[0] > 0
-    return "almost" if some else "incorrect"
-
-
-def _doubted(r1, given) -> bool:
-    """Hard needs the answer's own hesitant or garbled words, so that nothing it left out can
-    lower the rating."""
-    words = " ".join(_text(r1.get("doubt")).casefold().split())
-    return bool(words) and words in " ".join(given.casefold().split())
-
-
 def _text(value) -> str:
-    """A grader's note or reason; "" when it isn't text, so no "None" or repr is shown."""
+    """A grader's note; "" when it isn't text, so no "None" or repr is shown."""
     return value if isinstance(value, str) else ""
 
 
@@ -289,9 +237,7 @@ def clarity_feedback(value, given, reference=""):
     return {"rewrite": rewrite, "tip": tip}
 
 
-def _wording_advice(reply, verdict, other_reading, given, reference):
-    if verdict == "fail" or other_reading:
-        return {}
+def _wording_advice(reply, given, reference):
     advice = clarity_feedback(reply.get("clarity"), given, reference)
     return {"clarity": advice} if advice else {}
 
@@ -325,23 +271,19 @@ def _reading(r) -> str:
     return "" if _norm(other).strip("()-") in NO_READING else other
 
 
-def _reading_checked(reply, matched=False, other=None) -> bool:
+def _reading_checked(reply, matched=False) -> bool:
     """A miss needs an explicit answer about ambiguity before a repair can be saved."""
-    return (
-        matched
-        or bool(other)
-        or (
-            reply.get("has_other_reading") is False
-            and "other_reading" in reply
-            and reply["other_reading"] is None
-        )
+    return matched or (
+        reply.get("has_other_reading") is False
+        and "other_reading" in reply
+        and reply["other_reading"] is None
     )
 
 
 def _another(other, reason) -> dict:
-    """A miss that is right under `other`, another reading of the question: Hard."""
+    """Right under `other`, another reading of the question: a pass, the question's fault."""
     return {
-        "proposed": Rating.Hard,
+        "proposed": Rating.Good,
         "reading_checked": True,
         "other_reading": other,
         "reason": f"Right under another reading: {other} {reason}".strip(),
@@ -392,12 +334,11 @@ def _tutor_question(reply, card, given):
 
 
 def _mc(card, given) -> dict:
-    """A correct choice is weaker evidence than recall, so it never counts as Good. Only a
-    wrong pick asks the model, for a second reading; without one, or if the model fails,
-    it stays Again."""
+    """Only a wrong pick asks the model, for a second reading; without one, or if the model
+    fails, it stays Again."""
     if given == card["answer"]:
         return {
-            "proposed": Rating.Hard,
+            "proposed": Rating.Good,
             "reason": "Correct choice.",
             "reading_checked": True,
         }
@@ -422,16 +363,35 @@ def _mc(card, given) -> dict:
     return out | _tutor_question(r, card, given)
 
 
+def _follow_up(reply, unmarked) -> dict | None:
+    """The grader's one question about an asked idea the answer left out: {unit, question,
+    expects, prompt_version}. None when it wrote none that can be asked."""
+    r = reply.get("probe")
+    if not isinstance(r, dict):
+        return None
+    name, question = _norm(_text(r.get("unit"))), _text(r.get("question")).strip()
+    unit = next((u for u in unmarked if _norm(u) == name), None)
+    if unit is None or not question:
+        return None
+    return {
+        "unit": unit,
+        "question": question,
+        "expects": _text(r.get("expects")),
+        "prompt_version": PROBE_VERSION,
+    }
+
+
 def grade(card, given: str) -> dict:
     """Propose a grade for an answer to `card` (a cards row).
 
-    Returns {proposed: Rating|None, reason, idea_units, model, prompt_version,
-    other_reading}, optional clarity feedback and a possible follow-up for `probe` to check.
+    Returns {proposed: Good|Again|None, reason, idea_units, model, prompt_version,
+    other_reading, probe} and optional clarity feedback.
     `proposed` is None when the grader failed, so a person must grade.
-    `result` is set for a close answer: almost, or incorrect when it gives nothing asked for.
+    `probe` is set for an unclear answer: one follow-up question. `proposed` is then Again,
+    the grade if it goes unanswered. An unclear answer without a usable one passes.
     `reading_checked` is true for a match or a conclusive check of another reading.
     `other_reading` is set when the answer misses but is right under another reasonable
-    reading of the question: the question's fault, so Hard, not Again.
+    reading of the question: the question's fault, so Good, not Again.
     """
     out = {
         "idea_units": None,
@@ -439,6 +399,7 @@ def grade(card, given: str) -> dict:
         "prompt_version": PROMPT_VERSION,
         "other_reading": None,
         "reading_checked": False,
+        "probe": None,
     }
     given = given.strip()
     if not given:
@@ -460,134 +421,53 @@ def grade(card, given: str) -> dict:
         )
         marks = _marks(r1, units)
         out |= {"idea_units": marks, "model": model}
-        # Required means required: a pass with a required unit absent, or never marked (a
-        # mark is matched to its unit by name), is only close, whatever the model concluded.
-        # A near miss is Hard, so a roughly right answer isn't shown as wrong. An unknown
-        # verdict is a KeyError: no proposal.
-        # With no units listed, the ideas the grader named are the required ones.
-        unmarked = _unmarked(_required(units, marks), marks)
         verdict = str(r1["verdict"]).strip().lower()
+        if verdict not in ("pass", "unclear", "fail"):
+            raise ValueError(f"unknown verdict {verdict!r}")
+        # With no units listed, the ideas the grader named are the ones asked for.
+        unmarked = _unmarked(_required(units, marks), marks)
         reason = _text(r1.get("note"))
-        # A close answer that lacks only details has every idea the question asks for. A note
-        # is a correction the marks don't show, so then it stays close.
-        if (
-            verdict == "close"
-            and not unmarked
-            and not reason.strip()
-            and missing_details(units, marks)
-        ):
-            verdict = "pass"
-        missed = {
-            "pass": Rating.Hard if unmarked else None,
-            "close": Rating.Hard,
-            "fail": Rating.Again,
-        }[verdict]
-        # A pass, even one lowered to Hard for a missing unit, has no second reading.
+        out["reading_checked"] = _reading_checked(r1, verdict == "pass")
         if other := verdict != "pass" and _reading(r1):
-            out["other_reading"], missed = other, Rating.Hard
-            reason = _another(other, reason)["reason"]
-        elif missed == Rating.Hard:
-            if unmarked:
-                out["result"] = _near(r1, units, marks)
-            elif reason.strip():
-                out["result"] = "almost"
-            if isinstance(r1.get("probe"), dict):
-                out["probe"] = r1["probe"]
-        out["reading_checked"] = _reading_checked(
-            r1, missed is None, out["other_reading"]
-        )
+            return out | _another(other, reason)
     except Exception as e:  # noqa: BLE001 -- a failed proposal should not end the session
         return out | {"proposed": None, "reason": f"(no proposal: {e})"}
-    out |= _wording_advice(r1, verdict, out["other_reading"], given, card["answer"])
+    # A pass whose own marks say a part is missing is unclear too.
+    if verdict != "fail":
+        out["probe"] = _follow_up(r1, unmarked)
+    missed = verdict == "fail" or out["probe"]
+    out["proposed"] = Rating.Again if missed else Rating.Good
+    out["reason"] = reason
     if missed:
-        if not out["other_reading"] and (missed == Rating.Again or unmarked):
-            out |= _tutor_question(r1, card, given)
-        got, of = _credit(units, marks)
-        # A lowered pass: his note says why it passed, so it gives way to the units unmarked.
-        # Otherwise partial credit: the ideas he did state count, though the card misses.
-        reason = (
-            f"{got} of {of} ideas; not marked as stated: {'; '.join(unmarked)}."
-            if verdict == "pass"
-            else f"{got} of {of} ideas. {reason}".strip()
-            if got
-            else reason
-        )
-        return out | {"proposed": missed, "reason": reason}
-    proposed = PASS_GRADES.get(_text(r1.get("grade")).strip().lower(), Rating.Good)
-    if proposed == Rating.Hard and not _doubted(r1, given):
-        proposed = Rating.Good
-    why = " ".join(_text(r1.get("reason")).split())
-    if proposed != Rating.Good and why:  # Good is the default; any other pick says why
-        reason = f"{reason} {proposed.name}, not Good: {why}".strip()
-    return out | {"proposed": proposed, "reason": reason}
+        out |= _tutor_question(r1, card, given)
+    if verdict != "fail":
+        out |= _wording_advice(r1, given, card["answer"])
+    return out
 
 
-PROBE_VERSION = "probe-v2"
+PROBE_VERSION = "probe-v3"
 
 PROBE_CHECK = """A learner was asked a follow-up question to see whether he knows one idea unit
 his answer left out. Does his reply show he knows it? Judge meaning, not wording: a short or
-plain reply that gets it right counts. A wrong, hedged or blank reply ("maybe", "I don't
-know") doesn't.
-Read the original answer and reply together. If the reply is right, list any other
-missing ideas the two answers clearly show in also_shown. Copy each name exactly
-from Other missing ideas. An explanation can show both a concept and how it works
-without naming it. Require the name if the card asks for it. Don't infer unrelated
-facts or count what the question or reference alone says. Otherwise return [].
+plain reply that gets it right counts, even said with "prob" or "I think". A wrong or blank
+reply, or one that gives no answer ("maybe", "I don't know"), doesn't.
 Card question: {prompt}
 Reference answer: {answer}
-Required ideas: {required}
 Original answer: {given}
 Idea unit: {unit}
-Other missing ideas: {missing}
 Follow-up question: {question}
 A reply that knows it says: {expects}
 His reply: {reply}
-Reply with only a JSON object: {{"knows": true or false, "also_shown": [], "reason": "one line"}}"""
+Reply with only a JSON object: {{"knows": true or false, "reason": "one line"}}"""
 
 
-def probe(card, given: str, g: dict) -> dict | None:
-    """One follow-up question for a close answer that seems to imply a missing unit:
-    {unit, question, expects, prompt_version}. None for any other grade (a fail, a pass, a
-    second reading), when no missing unit seems implied, or when the model fails: the grade
-    then stands as it is. Only a mark named as a required unit is asked about: a right reply
-    on a renamed one could not count."""
-    r = g.get("probe")
-    if (
-        not isinstance(r, dict)
-        or g["proposed"] != Rating.Hard
-        or g.get("other_reading")
-    ):
-        return None
-    marks = g.get("idea_units") or []
-    required = {_norm(u) for u in _required(json.loads(card["idea_units"]), marks)}
-    missing = [
-        m["unit"] for m in marks if not m["present"] and _norm(m["unit"]) in required
-    ]
-    name = _norm(_text(r.get("unit")))
-    unit = next((u for u in missing if _norm(u) == name), None)
-    question = _text(r.get("question")).strip()
-    if not name or unit is None or not question:
-        return None
-    return {
-        "unit": unit,
-        "question": question,
-        "expects": _text(r.get("expects")),
-        "prompt_version": PROBE_VERSION,
-    }
-
-
-def check_probe(card, p: dict, reply: str) -> tuple[str, ...]:
-    """Return the ideas the reply establishes, or none for a wrong reply."""
-    marks = p.get("marks", [])
-    required = p["required"] if "required" in p else json.loads(card["idea_units"])
-    missing = [u for u in _unmarked(required, marks) if _norm(u) != _norm(p["unit"])]
+def check_probe(card, p: dict, given: str, reply: str) -> bool:
+    """Whether his reply to the follow-up shows the idea the answer `given` left out."""
     r, _ = llm.ask(
         PROBE_CHECK.format(
             prompt=card["prompt"],
             answer=card["answer"],
-            required=json.dumps(required, ensure_ascii=False),
-            given=p.get("given", ""),
-            missing=json.dumps(missing, ensure_ascii=False),
+            given=given,
             unit=p["unit"],
             question=p["question"],
             expects=p["expects"],
@@ -596,32 +476,4 @@ def check_probe(card, p: dict, reply: str) -> tuple[str, ...]:
     )
     if not isinstance(r.get("knows"), bool):
         raise TypeError("the follow-up check's knows is not true or false")
-    extra = r.get("also_shown", [])
-    if not isinstance(extra, list) or any(u not in missing for u in extra):
-        raise ValueError("invalid additional follow-up ideas")
-    return (p["unit"], *extra) if r["knows"] else ()
-
-
-def probed(units, marks, unit: str, *also_shown: str) -> tuple[list, Rating, str]:
-    """A right follow-up: `unit` counts. The marks with it present, the grade they earn
-    (every required unit present: Good, a pass's default; else still Hard), and the note
-    that says so. Every mark that names `unit` turns present, however it spells it, so a
-    unit the grader marked absent twice is not left half missing."""
-    shown = {_norm(u) for u in (unit, *also_shown)}
-    marks = [m | {"present": True} if _norm(m["unit"]) in shown else m for m in marks]
-    got, of = _credit(units, marks)
-    if got == of:
-        return (
-            marks,
-            Rating.Good,
-            f'Your follow-up showed "{unit}", so every idea is there.',
-        )
-    left = "; ".join(_unmarked(_required(units, marks), marks))
-    return (
-        marks,
-        Rating.Hard,
-        (
-            f'Your follow-up showed "{unit}", so it counts. {got} of {of}'
-            f" ideas; still missing: {left}."
-        ),
-    )
+    return r["knows"]

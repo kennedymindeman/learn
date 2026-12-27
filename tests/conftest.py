@@ -236,13 +236,12 @@ def follow_up_json(pieces):
 
 class FakeLLM:
     """Answers lesson, repair and grading prompts. A free answer containing "right"
-    passes with rating `stage2`, "close" misses one unit and the rest fail."""
+    passes, "close" is unclear and misses one unit, and the rest fail."""
 
     def __init__(
         self,
         lesson=None,
         repairs=(),
-        stage2="good",
         urls=(DOCS,),
         fixes=(),
         solved=(),
@@ -261,7 +260,6 @@ class FakeLLM:
         )  # item lists for uncovered pieces, in order
         # Fix lists for successive critique calls, in order; None: `fixes` every time.
         self.critiques = None if critiques is None else list(critiques)
-        self.stage2 = stage2
         # "I don't know the answer": the background card offered, if any; "This is obvious
         # to me": the contrast card.
         self.background = None
@@ -276,8 +274,8 @@ class FakeLLM:
         self.unasked = []  # units the atomicity check calls unasked, beyond the mechanical flags
         self.other_reading = None  # a failed answer's second reading, from stage one
         self.has_other_reading = None  # the flag sent with it; None: whether it is set
-        # A close answer (one containing "close") implies its first missing unit: the
-        # follow-up asked, or None for no unit implied. A reply containing "right" knows it.
+        # An unclear answer (one containing "close") gets this follow-up about its first
+        # unit, or None: the model wrote none. A reply containing "right" knows it.
         self.probe = "Is peak value per item type easy or hard in that tree?"
         self.prompts, self.search = [], []
 
@@ -337,8 +335,7 @@ class FakeLLM:
                     "idea_units": [
                         {"unit": u, "present": k > 0} for k, u in enumerate(units)
                     ],
-                    "answers_some": True,
-                    "verdict": "close",
+                    "verdict": "unclear",
                     "note": "Right idea, but it misses one.",
                     "has_other_reading": False,
                     "other_reading": None,
@@ -346,16 +343,12 @@ class FakeLLM:
                 }
             return {
                 "idea_units": [{"unit": u, "present": ok} for u in units],
-                "answers_some": ok,
                 "verdict": "pass" if ok else "fail",
                 "note": "ok" if ok else "missing the mechanism",
             } | (
                 {
                     "has_other_reading": False,
                     "other_reading": None,
-                    "grade": self.stage2,
-                    "doubt": "right",
-                    "reason": "fine",
                 }
                 if ok
                 else self.reading()

@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     idea_units TEXT,                        -- JSON: grader's present/absent marks
     proposed INTEGER, final INTEGER, reason TEXT,
     other_reading TEXT,                     -- the reading it was right under (grading.grade)
-    result TEXT,                            -- almost | incorrect for a close answer, else null
+    result TEXT,                            -- unused: almost | incorrect in rows from before pass/fail
     clarity TEXT,                           -- optional JSON {rewrite, tip} for this answer
     tutor_question TEXT,                    -- optional practice after grading, never scored
     repair TEXT,                            -- JSON diagnosis, practice and decision for this attempt
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS attempts (
     moved_on_at TEXT,                       -- the grade applies once he has moved on
     -- Effects of applying the grade, so an override can undo them.
     review_log_id INTEGER, retry_step_id INTEGER, settled INTEGER NOT NULL DEFAULT 0,
-    -- A follow-up on a close answer that seems to imply a missing unit (session.answer_probe).
+    -- A follow-up on an unclear answer (session.answer_probe).
     probe TEXT,                             -- JSON {unit, question, expects, prompt_version}
     probe_answer TEXT,                      -- his reply, set once
     probe_result TEXT                       -- right | wrong | failed | skipped (left unanswered)
@@ -493,16 +493,23 @@ def record_review(
     origin: str = "review",
     attempt_id: int | None = None,
     commit: bool = True,
+    next_day: bool = False,
 ) -> tuple[Card, int]:
-    """Apply one FSRS review. A card not yet in the queue starts as a new FSRS card,
-    so its first review (a graduation, an import) lets FSRS set the first interval. So
-    does a never-answered card: the Good its import made up has no effect on the interval."""
+    """Apply one FSRS review: a pass (Good) or a fail (Again), nothing else (#159). With
+    `next_day` the card is due within a day, whatever FSRS says. A card not yet in the queue
+    starts as a new FSRS card, so its first review (a graduation, an import) lets FSRS set
+    the first interval. So does a never-answered card: the Good its import made up has no
+    effect on the interval."""
+    if rating not in (Rating.Again, Rating.Good):
+        raise ValueError(f"a review is Again or Good, not {rating!r}")
     at = at or now()
     row = get_card(conn, card_id)
     prev = row["fsrs_card"]
     new = not prev or card_id in never_answered(conn)
     card = Card(due=at) if new else Card.from_json(prev)
     card, log = scheduler.review_card(card, rating, at)
+    if next_day:
+        card.due = min(card.due, at + timedelta(days=1))
     with _tx(conn, commit):
         conn.execute(
             "UPDATE cards SET fsrs_card = ?, due = ? WHERE id = ?",

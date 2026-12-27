@@ -86,7 +86,7 @@ def test_unusable_suggestion_does_not_change_grade(conn, monkeypatch, bad):
     [
         {"verdict": "fail"},
         {
-            "verdict": "close",
+            "verdict": "unclear",
             "has_other_reading": True,
             "other_reading": "a different use",
         },
@@ -102,7 +102,7 @@ def test_follow_up_hides_rewording_until_resolved(conn, monkeypatch):
     scheduled(conn)
     reply = dict(
         PASS,
-        verdict="close",
+        verdict="unclear",
         idea_units=[{"unit": UNIT, "present": False}],
         probe={
             "unit": UNIT,
