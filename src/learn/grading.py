@@ -25,6 +25,8 @@ NO_READING = {
     "no other reasonable reading",
 }
 
+# docs/grading-rule.md is the rule, and only Kennedy can change it. After editing any prompt,
+# run scripts/grade_examples.py and commit the saved run, or CI fails.
 RULES = (
     """Rules:
 - Pass means the answer gives the main point the question asks for, in any wording.

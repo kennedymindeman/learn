@@ -48,8 +48,7 @@ You answer every card in the browser; the terminal only starts the session. The 
 During review, open the command palette with Ctrl+K or Command+K, or tap **Commands** at the top. Type a command and press Enter to run it. Escape returns to the card.
 
 - Type your answer and press Enter to submit it. Shift+Enter adds a line. You can also choose **Dictate** or select a multiple-choice answer.
-- Each answer shows **Correct** or **Incorrect**. An answer passes when it gives the main point the question asks for, in any wording. A detail it leaves out is shown as an addition. A wrong claim about the main point, or a true remark that doesn't answer the question, is Incorrect.
-- If an answer is unclear, say it gives one part of a two-part question, Learn asks one follow-up before it shows a result. A right reply passes. A wrong reply, or moving on without one, fails. If you move on before Learn can ask, the answer passes.
+- Each answer shows **Correct** or **Incorrect**. If an answer is unclear, Learn asks one follow-up before it shows a result. [The grading rule](docs/grading-rule.md) says what passes and what fails.
 - Read the correction on the card. Choose **Grading notes** for more detail when available, or **Ask tutor** to ask a question. Press Enter to advance. Missed cards come back later.
 - If you mix up two ideas or miss the same card twice in a row, you may see a practice question below the correction. Choose **Reply to tutor** or press Enter for **Next card**. Your reply leaves the grade and review schedule alone.
 - Choose **Back** to reread an earlier card and **Next card** to return. **End review** asks for confirmation. Unsent text can be lost.
