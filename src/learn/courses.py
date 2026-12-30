@@ -34,7 +34,7 @@ def _progress(course) -> dict:
             and bool(datetime.fromisoformat(saved["finishedAt"])),
             "days": {date.fromisoformat(d) for d in saved["days"]},
         }
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return {"lessons_done": 0, "finished": False, "days": set()}
 
 

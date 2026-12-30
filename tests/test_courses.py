@@ -95,7 +95,10 @@ def test_finishing_moves_to_the_next_ready_course_and_then_to_none(base):
         "[]",
         '{"values": {}, "versions": {}}',
         '{"values": {"course-progress": {"lessonsDone": 7, "finishedAt": "soon"}}}',
+        '{"values": {"other": ' + "[" * 100_000 + "]" * 100_000 + "}}",
+        '{"values": {"course-progress": ' + '{"a": ' * 100_000 + "1" + "}" * 100_002,
     ],
+    ids=["empty", "cut off", "a list", "no progress", "wrong types", "deep", "deeper"],
 )
 def test_an_unreadable_file_means_not_started(base, text):
     write("charts", text)

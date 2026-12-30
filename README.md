@@ -85,7 +85,7 @@ A day counts toward the streak when any course has a step done that day (`days`)
 
 ## Pausing cards you haven't answered yet
 
-`learn pause-cards 2027-01-12` keeps cards you have never answered in Learn out of due reviews through that day, cards from the old app included. `learn pause-cards --off` ends the pause early. Both change one setting: every card keeps its history and schedule, and comes back when the pause ends. No restart is needed. Cards you have answered in Learn, and lessons, carry on as usual.
+`learn pause-cards 2027-01-12` keeps cards you have never answered in Learn out of due reviews through that day: cards from the old app, the earlier parts of a book you joined partway, words you looked up, and any other card you haven't tried yet. `learn pause-cards --off` ends the pause early. Both change one setting: every card keeps its history and schedule, and comes back when the pause ends. No restart is needed. Cards you have answered in Learn, lessons and book breaks carry on as usual. A book card that gives away a paused card's answer doesn't wait for that card until the pause ends.
 
 `GET /today` reports the last day as `cards_paused_until`, or null when nothing is paused. A job or skill that posts cards on its own should skip them while a date is set.
 
