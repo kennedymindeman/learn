@@ -281,9 +281,14 @@ def _reviews_served_today(conn) -> int:
     ).fetchone()[0]
 
 
+def _paused_cards(conn) -> set[int]:
+    """The cards a card pause keeps out of reviews today."""
+    return store.no_answer_in_learn(conn) if store.cards_paused_until(conn) else set()
+
+
 def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     """Due cards not already shown in a session nor waiting on a grade to take effect, nor
-    queued for repair practice or revealing a card that must be answered first. With `at`,
+    queued for repair practice, paused or revealing a card to be answered first. With `at`,
     the cards due by then, held back or not as of now. With `restarting`, a card shown in
     a session that ended or went idle counts as recover() will leave it."""
     shown, params = "", ()
@@ -304,7 +309,7 @@ def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
             params,
         )
     }
-    busy |= reading.held_back(conn)
+    busy |= reading.held_back(conn) | _paused_cards(conn)
     return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
 
 
@@ -375,9 +380,9 @@ def upcoming(conn, until: datetime, limit: int) -> list[dict]:
 def _reviews_on_restart(conn) -> tuple[int, int, int]:
     """Preview what recover() will return to the queue without changing any session."""
     unanswered = slots = retries = 0
-    midnight = store.midnight(conn)
+    midnight, paused = store.midnight(conn), _paused_cards(conn)
     for row in conn.execute(
-        "SELECT s.served_at, s.retry, a.id AS attempt_id, a.final, a.settled"
+        "SELECT s.card_id, s.served_at, s.retry, a.id AS attempt_id, a.final, a.settled"
         " FROM steps s LEFT JOIN attempts a ON a.step_id = s.id"
         " WHERE s.served_at IS NOT NULL AND s.done_at IS NULL"
         " AND s.lesson_id IS NULL AND s.item_id IS NULL AND s.card_id IS NOT NULL"
@@ -392,7 +397,7 @@ def _reviews_on_restart(conn) -> tuple[int, int, int]:
         elif row["retry"]:
             retries += 1
         else:
-            unanswered += 1
+            unanswered += row["card_id"] not in paused
             if row["served_at"] >= midnight:
                 slots += 1
     return unanswered, slots, retries

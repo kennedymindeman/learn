@@ -717,9 +717,12 @@ def get_progress(conn, body):
 
 @route("GET", "/today")
 def get_today(conn, body):
-    """{reviewed_today, streak, freezes}: the daily streak (streak.daily), for the app and
-    the now widget. A day ends at 04:00 local."""
-    return 200, streak.today_status(conn)
+    """{reviewed_today, streak, freezes, cards_paused_until}: the daily streak (streak.daily), for the app and
+    the now widget. A day ends at 04:00 local. cards_paused_until is the card pause's last
+    day, null when it is off: while it is set, no job or agent posts cards on its own."""
+    return 200, streak.today_status(conn) | {
+        "cards_paused_until": store.cards_paused_until(conn)
+    }
 
 
 @route("POST", "/timezone")

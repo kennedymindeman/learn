@@ -685,6 +685,41 @@ def never_answered(conn) -> set[int]:
     }
 
 
+def no_answer_in_learn(conn) -> set[int]:
+    """Imported and ported cards without a review here. never_answered leaves out the ported
+    ones, which he answered in the old app."""
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT card_id FROM review_logs GROUP BY card_id"
+            " HAVING min(origin IN ('import', 'port'))"
+        )
+    }
+
+
+def set_card_pause(conn, until: date | None) -> None:
+    """Keep cards with no answer in Learn out of reviews through `until`; None ends it now.
+    Only this setting changes, so a card's history and schedule stay as they are."""
+    if until and until < today(conn):
+        raise ValueError("a card pause can't end in the past")
+    with conn:
+        if until:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings VALUES ('cards_paused_until', ?)",
+                (until.isoformat(),),
+            )
+        else:
+            conn.execute("DELETE FROM settings WHERE key = 'cards_paused_until'")
+
+
+def cards_paused_until(conn) -> str | None:
+    """The card pause's last day (ISO date), or None when it is off or over."""
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key = 'cards_paused_until'"
+    ).fetchone()
+    return row[0] if row and row[0] >= today(conn).isoformat() else None
+
+
 def due_cards(
     conn, at: datetime | None = None, limit: int | None = None
 ) -> list[sqlite3.Row]:

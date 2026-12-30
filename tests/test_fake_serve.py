@@ -112,7 +112,12 @@ def polish_prompts(db):
 )
 def test_seeded_streak_is_six_days_one_freeze_at_any_hour(serve, now):
     port = serve("--seed", now=now)
-    assert get(port, "/today") == {"reviewed_today": False, "streak": 6, "freezes": 1}
+    assert get(port, "/today") == {
+        "reviewed_today": False,
+        "streak": 6,
+        "freezes": 1,
+        "cards_paused_until": None,
+    }
 
 
 def test_review_cards_adds_two_due_cards_per_call(serve, tmp_path):
