@@ -61,6 +61,26 @@ A card shows its own diagram beside it when it has one, else its item's. To atta
 
 `learn serve` (port 8765 unless you pass `--port`) serves the JSON API on localhost with no auth. To reach it from a phone, put it behind a reverse proxy on a private network and pass that hostname with `--allow-host NAME`. Run it under launchd or systemd to keep it up.
 
+## Courses
+
+`learn serve` has a course page at `/course/page`: the active course, how many of its lessons are finished, one **Continue** button to it, and the courses you have finished. The active course is the first ready one in `src/learn/courses.json` that isn't finished. The rest wait out of sight.
+
+Each entry has an `id`, `title`, `url`, results `slug` and `lessons` (their titles), in the order to take them. Set `ready` to true once the course's page is built and `url` and `slug` are filled in.
+
+A course's page saves its progress to `~/.local/state/results/<slug>.json` (`LEARN_RESULTS_DIR` changes the folder), under `course-progress` in `values`. Learn only reads it. A missing or unreadable file counts as not started.
+
+```json
+{
+  "lesson": 1,
+  "step": 4,
+  "lessonsDone": [],
+  "finishedAt": null,
+  "days": ["2026-12-30"]
+}
+```
+
+`GET /course` is the short form for a button elsewhere: `{"course": {"title", "lessons_done", "lessons_total", "path"}}`, or `{"course": null}` when no course is active. `path` is the course page's path on this server.
+
 ## Pausing cards you haven't answered yet
 
 `learn pause-cards 2027-01-12` keeps cards you have never answered in Learn out of due reviews through that day, cards from the old app included. `learn pause-cards --off` ends the pause early. Both change one setting: every card keeps its history and schedule, and comes back when the pause ends. No restart is needed. Cards you have answered in Learn, and lessons, carry on as usual.

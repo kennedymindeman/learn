@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
+    />
+    <title>Courses | Learn</title>
+    <style>
+      /* The home page's warm surfaces and sage controls (.study in lesson_page.html). */
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f3ee;
+        --surface: #fffdf9;
+        --glow: #e3eedf;
+        --edge: #2f733c47;
+        --line: #2a1f141f;
+        --ink: #26211b;
+        --muted: #675e53;
+        --accent: #2f733c;
+        --on-accent: #fff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f0e0d;
+          --surface: #1b1917;
+          --glow: #22281f;
+          --edge: #8bcf9447;
+          --line: #ffeedc1f;
+          --ink: #f3eee7;
+          --muted: #b4aba0;
+          --accent: #8bcf94;
+          --on-accent: #10200f;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        width: min(43rem, 100% - 2rem);
+        margin: 0 auto;
+        padding: clamp(0.5rem, 10vh, 6rem) 0 2rem;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          1.0625rem/1.55 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.75rem 0;
+        font-size: 1.5rem;
+        font-weight: 680;
+        letter-spacing: -0.03em;
+      }
+      header svg {
+        color: var(--accent);
+        width: 2rem;
+      }
+      article {
+        padding: clamp(1rem, 4vw, 2rem);
+        background: linear-gradient(125deg, var(--glow), var(--surface) 55%);
+        border: 1px solid var(--edge);
+        border-radius: 22px;
+      }
+      h1 {
+        margin: 0 0 0.4rem;
+        font-size: clamp(1.7rem, 5vw, 2.4rem);
+        line-height: 1.2;
+        letter-spacing: -0.035em;
+      }
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+      #continue:not([hidden]) {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.6rem;
+        min-height: 50px;
+        margin-top: 1.5rem;
+        background: var(--accent);
+        color: var(--on-accent);
+        border-radius: 16px;
+        font-weight: 650;
+        text-decoration: none;
+        touch-action: manipulation;
+      }
+      #continue:hover {
+        filter: brightness(1.08);
+      }
+      #continue:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      section {
+        padding: 1.5rem clamp(1rem, 4vw, 2rem);
+      }
+      h2 {
+        margin: 0 0 0.25rem;
+        font-size: 1rem;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      li {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        padding: 0.6rem 0;
+      }
+      li + li {
+        border-top: 1px solid var(--line);
+      }
+      li svg {
+        flex: none;
+        color: var(--accent);
+      }
+      @media (max-width: 600px) {
+        body {
+          padding-top: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <svg
+        aria-hidden="true"
+        width="40"
+        height="34"
+        viewBox="0 0 40 34"
+        fill="currentColor"
+      >
+        <path
+          d="M1 9Q10 9 18 19L19 31Q12 24 1 24ZM39 9Q30 9 22 19L21 31Q28 24 39 24Z"
+        />
+        <path
+          d="M7 3Q15 5 19 13V17Q14 10 7 8ZM33 3Q25 5 21 13V17Q26 10 33 8Z"
+        />
+        <path d="M20 0L22 5 20 10 18 5Z" />
+      </svg>
+      Learn
+    </header>
+    <main>
+      <article>
+        <h1 id="title"></h1>
+        <p id="detail"></p>
+        <a id="continue" hidden>
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="currentColor"
+          >
+            <path d="M3 2Q3 0 5 1L15 7Q16 8 15 9L5 15Q3 16 3 14Z" />
+          </svg>
+          Continue
+        </a>
+      </article>
+      <section id="done" hidden>
+        <h2>Finished</h2>
+        <ul id="finished"></ul>
+      </section>
+    </main>
+    <template id="check">
+      <svg
+        aria-hidden="true"
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M5 13l4 4L19 7" />
+      </svg>
+    </template>
+    <script type="application/json" id="data">
+      /*DATA*/
+    </script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const { active, finished } = JSON.parse($("data").textContent);
+      if (active) {
+        const total = active.lessons_total;
+        $("title").textContent = active.title;
+        $("detail").textContent =
+          `${active.lessons_done} of ${total} ${total === 1 ? "lesson" : "lessons"} finished`;
+        $("continue").href = active.url;
+        $("continue").hidden = false;
+      } else {
+        $("title").textContent = "No course right now";
+        $("detail").textContent = "The next one shows up here when it's ready.";
+      }
+      for (const title of finished) {
+        const row = document.createElement("li");
+        row.append($("check").content.cloneNode(true), title);
+        $("finished").append(row);
+      }
+      $("done").hidden = !finished.length;
+      // Back from a course can restore this page from memory, with the old count.
+      addEventListener("pageshow", (e) => e.persisted && location.reload());
+    </script>
+  </body>
+</html>

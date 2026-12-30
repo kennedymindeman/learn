@@ -1,0 +1,46 @@
+[
+  {
+    "id": "chart-design",
+    "title": "Chart design",
+    "ready": true,
+    "url": "https://demo.kennedymindeman.dev/p/chart-rules-quiz/index.html",
+    "slug": "chart-rules-quiz",
+    "lessons": [
+      "Reading a fair chart",
+      "Taming a crowded chart",
+      "Dates, words and a repair"
+    ]
+  },
+  {
+    "id": "six-sigma-basics",
+    "title": "Six Sigma: The basics",
+    "ready": false,
+    "url": null,
+    "slug": null,
+    "lessons": ["The big picture", "Counting defects"]
+  },
+  {
+    "id": "six-sigma-find",
+    "title": "Six Sigma: Find the problem",
+    "ready": false,
+    "url": null,
+    "slug": null,
+    "lessons": ["Define", "Measure", "The seven basic charts"]
+  },
+  {
+    "id": "six-sigma-fix",
+    "title": "Six Sigma: Fix it",
+    "ready": false,
+    "url": null,
+    "slug": null,
+    "lessons": ["Analyze", "Improve", "Control"]
+  },
+  {
+    "id": "city-map-quiz",
+    "title": "City map quiz",
+    "ready": false,
+    "url": "https://demo.kennedymindeman.dev/p/metro-map-quiz/",
+    "slug": "metro-map-quiz",
+    "lessons": []
+  }
+]

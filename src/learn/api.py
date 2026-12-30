@@ -14,6 +14,7 @@ from importlib import resources
 from importlib.metadata import version
 
 from learn import (
+    courses,
     drafts,
     lessons,
     llm,
@@ -211,12 +212,18 @@ def run_review_page(conn, body):
     )
 
 
-def _page(data):
-    page = (
-        resources.files("learn")
-        .joinpath("lesson_page.html")
-        .read_text(encoding="utf-8")
-    )
+@route("GET", "/course", table=HOME_ROUTES)
+def get_course(conn, body):
+    return 200, courses.button()
+
+
+@route("GET", courses.PAGE, table=HOME_ROUTES)
+def course_page(conn, body):
+    return _page(courses.overview(), "course_page.html")
+
+
+def _page(data, name="lesson_page.html"):
+    page = resources.files("learn").joinpath(name).read_text(encoding="utf-8")
     return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
@@ -869,7 +876,7 @@ def make_handler(path, allowed_hosts, token=None):
             )
             self.send_header("Content-Length", str(len(data)))
             path = urllib.parse.urlsplit(self.path).path
-            if (html and path == "/") or path.startswith("/drafts/"):
+            if (html and path in ("/", courses.PAGE)) or path.startswith("/drafts/"):
                 self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()
