@@ -101,6 +101,13 @@
         outline: 2px solid var(--accent);
         outline-offset: 2px;
       }
+      #streak {
+        margin-top: 1rem;
+      }
+      #streak strong {
+        color: var(--ink);
+        font-weight: 600;
+      }
       section {
         padding: 1.5rem clamp(1rem, 4vw, 2rem);
       }
@@ -170,6 +177,7 @@
           </svg>
           Continue
         </a>
+        <p id="streak" hidden></p>
       </article>
       <section id="done" hidden>
         <h2>Finished</h2>
@@ -196,7 +204,7 @@
     </script>
     <script>
       const $ = (id) => document.getElementById(id);
-      const { active, finished } = JSON.parse($("data").textContent);
+      const { active, finished, streak } = JSON.parse($("data").textContent);
       if (active) {
         const total = active.lessons_total;
         $("title").textContent = active.title;
@@ -207,6 +215,15 @@
       } else {
         $("title").textContent = "No course right now";
         $("detail").textContent = "The next one shows up here when it's ready.";
+      }
+      if (streak) {
+        const count = document.createElement("strong");
+        count.textContent = `${streak}-day streak.`;
+        $("streak").append(
+          count,
+          " A day or two off each week won't break it.",
+        );
+        $("streak").hidden = false;
       }
       for (const title of finished) {
         const row = document.createElement("li");

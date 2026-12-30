@@ -214,12 +214,12 @@ def run_review_page(conn, body):
 
 @route("GET", "/course", table=HOME_ROUTES)
 def get_course(conn, body):
-    return 200, courses.button()
+    return 200, courses.button(store.today(conn))
 
 
 @route("GET", courses.PAGE, table=HOME_ROUTES)
 def course_page(conn, body):
-    return _page(courses.overview(), "course_page.html")
+    return _page(courses.overview(store.today(conn)), "course_page.html")
 
 
 def _page(data, name="lesson_page.html"):

@@ -3,11 +3,12 @@
 import json
 import threading
 import urllib.request
+from datetime import date, timedelta
 
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
-from learn import api, courses
+from learn import api, courses, store
 
 LIST = [
     {
@@ -102,6 +103,40 @@ def test_an_unreadable_file_means_not_started(base, text):
     assert (out["title"], out["lessons_done"]) == ("Chart design", 0)
 
 
+MONDAY = date(2027, 1, 4)
+
+
+def streak(marks):
+    """The streak on the day after `marks`, one character a day from a Monday: x is done."""
+    done = {MONDAY + timedelta(days=n) for n, c in enumerate(marks) if c == "x"}
+    return courses.streak(done, MONDAY + timedelta(days=len(marks)))
+
+
+@pytest.mark.parametrize(
+    "marks, days",
+    [
+        ("", 0),
+        ("xxx", 3),
+        ("xx.x", 3),  # one missed day
+        ("x..x", 2),  # two in a row
+        ("x.x.x", 3),  # two apart
+        ("x...", 0),  # a third in one week
+        ("x...x", 1),  # and it starts over
+        ("x...x.x", 2),  # with a fresh allowance
+        ("x.xx.xx" * 3, 15),  # two off every week, for three weeks
+        ("...x..", 1),  # days before the first don't count
+    ],
+)
+def test_streak_survives_one_or_two_missed_days_a_week(marks, days):
+    assert streak(marks) == days
+
+
+def test_a_missed_today_is_not_over_yet():
+    done = {MONDAY}
+    assert courses.streak(done, MONDAY + timedelta(days=3)) == 1  # two missed so far
+    assert courses.streak(done, MONDAY + timedelta(days=4)) == 0
+
+
 def test_the_checked_in_list():
     ids = [c["id"] for c in courses.COURSES]
     slugs = [c["slug"] for c in courses.COURSES if c["slug"]]
@@ -128,6 +163,7 @@ def page():
 def test_page_continues_the_course_and_counts_again_on_return(base, page):
     save("charts", done=[1])
     page.goto(base + "/course/page")
+    expect(page.get_by_text("streak")).to_be_hidden()
     expect(page.get_by_role("heading", name="Chart design")).to_be_visible()
     expect(page.get_by_text("1 of 3 lessons finished")).to_be_visible()
     expect(page.get_by_text("Finished", exact=True)).to_be_hidden()
@@ -152,3 +188,13 @@ def test_page_lists_finished_courses_below(base, page):
     expect(page.get_by_role("heading", name="No course right now")).to_be_visible()
     expect(page.get_by_role("link")).to_have_count(0)
     expect(page.get_by_role("listitem")).to_have_text(["Chart design", "City maps"])
+
+
+def test_page_counts_the_streak_across_courses(base, page, conn):
+    today = store.today(conn)
+    # Two missed days at most since the first, whichever weekday the test runs on.
+    first, second = ((today - timedelta(days=n)).isoformat() for n in (3, 1))
+    save("charts", [1, 2, 3], "2026-12-31T18:00:00.000Z", days=[first, second])
+    save("maps", days=[second, today.isoformat()])
+    page.goto(base + "/course/page")
+    expect(page.get_by_text("3-day streak.")).to_be_visible()

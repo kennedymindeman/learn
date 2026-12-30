@@ -63,7 +63,7 @@ A card shows its own diagram beside it when it has one, else its item's. To atta
 
 ## Courses
 
-`learn serve` has a course page at `/course/page`: the active course, how many of its lessons are finished, one **Continue** button to it, and the courses you have finished. The active course is the first ready one in `src/learn/courses.json` that isn't finished. The rest wait out of sight.
+`learn serve` has a course page at `/course/page`: the active course, how many of its lessons are finished, one **Continue** button to it, your streak, and the courses you have finished. The active course is the first ready one in `src/learn/courses.json` that isn't finished. The rest wait out of sight.
 
 Each entry has an `id`, `title`, `url`, results `slug` and `lessons` (their titles), in the order to take them. Set `ready` to true once the course's page is built and `url` and `slug` are filled in.
 
@@ -78,6 +78,8 @@ A course's page saves its progress to `~/.local/state/results/<slug>.json` (`LEA
   "days": ["2026-12-30"]
 }
 ```
+
+A day counts toward the streak when any course has a step done that day (`days`). Missing one or two days in a week, Monday to Sunday, doesn't reset it. A third does.
 
 `GET /course` is the short form for a button elsewhere: `{"course": {"title", "lessons_done", "lessons_total", "path"}}`, or `{"course": null}` when no course is active. `path` is the course page's path on this server.
 
