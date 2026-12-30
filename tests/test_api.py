@@ -243,13 +243,22 @@ def test_progress_and_pauses(call, monkeypatch):
 
 def test_today(call, conn):
     status, out = call("GET", "/today")
-    assert (status, out) == (200, {"reviewed_today": False, "streak": 0, "freezes": 2})
+    assert (status, out) == (
+        200,
+        {
+            "reviewed_today": False,
+            "streak": 0,
+            "freezes": 2,
+            "cards_paused_until": None,
+        },
+    )
     cid = store.add_card(conn, "Q", "A", "s")
     store.record_review(conn, cid, Rating.Good, "", at=store.now(), origin="lesson")
     assert call("GET", "/today")[1] == {
         "reviewed_today": True,
         "streak": 1,
         "freezes": 2,
+        "cards_paused_until": None,
     }
 
 

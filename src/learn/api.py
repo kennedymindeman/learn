@@ -14,6 +14,7 @@ from importlib import resources
 from importlib.metadata import version
 
 from learn import (
+    courses,
     drafts,
     lessons,
     llm,
@@ -211,12 +212,18 @@ def run_review_page(conn, body):
     )
 
 
-def _page(data):
-    page = (
-        resources.files("learn")
-        .joinpath("lesson_page.html")
-        .read_text(encoding="utf-8")
-    )
+@route("GET", "/course", table=HOME_ROUTES)
+def get_course(conn, body):
+    return 200, courses.button(store.today(conn))
+
+
+@route("GET", courses.PAGE, table=HOME_ROUTES)
+def course_page(conn, body):
+    return _page(courses.overview(store.today(conn)), "course_page.html")
+
+
+def _page(data, name="lesson_page.html"):
+    page = resources.files("learn").joinpath(name).read_text(encoding="utf-8")
     return 200, page.replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c"))
 
 
@@ -717,9 +724,12 @@ def get_progress(conn, body):
 
 @route("GET", "/today")
 def get_today(conn, body):
-    """{reviewed_today, streak, freezes}: the daily streak (streak.daily), for the app and
-    the now widget. A day ends at 04:00 local."""
-    return 200, streak.today_status(conn)
+    """{reviewed_today, streak, freezes, cards_paused_until}: the daily streak (streak.daily), for the app and
+    the now widget. A day ends at 04:00 local. cards_paused_until is the card pause's last
+    day, null when it is off: while it is set, no job or agent posts cards on its own."""
+    return 200, streak.today_status(conn) | {
+        "cards_paused_until": store.cards_paused_until(conn)
+    }
 
 
 @route("POST", "/timezone")
@@ -866,7 +876,7 @@ def make_handler(path, allowed_hosts, token=None):
             )
             self.send_header("Content-Length", str(len(data)))
             path = urllib.parse.urlsplit(self.path).path
-            if (html and path == "/") or path.startswith("/drafts/"):
+            if (html and path in ("/", courses.PAGE)) or path.startswith("/drafts/"):
                 self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
             self.end_headers()

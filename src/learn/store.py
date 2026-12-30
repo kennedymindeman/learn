@@ -685,6 +685,48 @@ def never_answered(conn) -> set[int]:
     }
 
 
+def paused_cards(conn, at: datetime | None = None) -> set[int]:
+    """The cards a card pause keeps out of reviews at `at`: those in reviews that he has
+    never answered in Learn, with or without a log. An answer counts once it arrives, its
+    grade pending or not, but not a book's guess, which is never graded. never_answered
+    is narrower: it leaves out ported cards and those with no log."""
+    if cards_paused_until(conn, at) is None:
+        return set()
+    return {
+        r[0]
+        for r in conn.execute(
+            "SELECT id FROM cards WHERE due IS NOT NULL"
+            " EXCEPT SELECT card_id FROM review_logs WHERE origin NOT IN ('import', 'port')"
+            " EXCEPT SELECT card_id FROM attempts"
+            " WHERE final IS NOT NULL OR grade_status != 'done'"
+        )
+    }
+
+
+def set_card_pause(conn, until: date | None) -> None:
+    """Keep cards with no answer in Learn out of reviews through `until`; None ends it now.
+    Only this setting changes, so a card's history and schedule stay as they are."""
+    if until and until < today(conn):
+        raise ValueError("a card pause can't end in the past")
+    with conn:
+        if until:
+            conn.execute(
+                "INSERT OR REPLACE INTO settings VALUES ('cards_paused_until', ?)",
+                (until.isoformat(),),
+            )
+        else:
+            conn.execute("DELETE FROM settings WHERE key = 'cards_paused_until'")
+
+
+def cards_paused_until(conn, at: datetime | None = None) -> str | None:
+    """The card pause's last day (ISO date), or None when it is off or over by `at`."""
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key = 'cards_paused_until'"
+    ).fetchone()
+    day = local_day(at or now(), conn).isoformat()
+    return row[0] if row and row[0] >= day else None
+
+
 def due_cards(
     conn, at: datetime | None = None, limit: int | None = None
 ) -> list[sqlite3.Row]:
@@ -703,8 +745,12 @@ def due_cards(
 
 def midnight(conn, at: datetime | None = None) -> str:
     """Local midnight of `at`'s day, as a UTC ISO string comparable with stored times."""
+    return day_begins(conn, local_day(at or now(), conn))
+
+
+def day_begins(conn, day: date) -> str:
+    """Local midnight starting `day`, as midnight() gives it."""
     zone = _zone(conn)
-    day = local_day(at or now(), conn)
     start = (
         datetime.combine(day, datetime.min.time(), zone)
         if zone

@@ -61,6 +61,34 @@ A card shows its own diagram beside it when it has one, else its item's. To atta
 
 `learn serve` (port 8765 unless you pass `--port`) serves the JSON API on localhost with no auth. To reach it from a phone, put it behind a reverse proxy on a private network and pass that hostname with `--allow-host NAME`. Run it under launchd or systemd to keep it up.
 
+## Courses
+
+`learn serve` has a course page at `/course/page`: the active course, how many of its lessons are finished, one **Continue** button to it, your streak, and the courses you have finished. The active course is the first ready one in `src/learn/courses.json` that isn't finished. The rest wait out of sight.
+
+Each entry has an `id`, `title`, `url`, results `slug` and `lessons` (their titles), in the order to take them. Set `ready` to true once the course's page is built and `url` and `slug` are filled in.
+
+A course's page saves its progress to `~/.local/state/results/<slug>.json` (`LEARN_RESULTS_DIR` changes the folder), under `course-progress` in `values`. Learn only reads it. A missing or unreadable file counts as not started.
+
+```json
+{
+  "lesson": 1,
+  "step": 4,
+  "lessonsDone": [],
+  "finishedAt": null,
+  "days": ["2026-12-30"]
+}
+```
+
+A day counts toward the streak when any course has a step done that day (`days`). Missing one or two days in a week, Monday to Sunday, doesn't reset it. A third does.
+
+`GET /course` is the short form for a button elsewhere: `{"course": {"title", "lessons_done", "lessons_total", "path"}}`, or `{"course": null}` when no course is active. `path` is the course page's path on this server.
+
+## Pausing cards you haven't answered yet
+
+`learn pause-cards 2027-01-12` keeps cards you have never answered in Learn out of due reviews through that day: cards from the old app, the earlier parts of a book you joined partway, words you looked up, and any other card you haven't tried yet. `learn pause-cards --off` ends the pause early. Both change one setting: every card keeps its history and schedule, and comes back when the pause ends. No restart is needed. Cards you have answered in Learn, lessons and book breaks carry on as usual. A book card that gives away a paused card's answer doesn't wait for that card until the pause ends.
+
+`GET /today` reports the last day as `cards_paused_until`, or null when nothing is paused. A job or skill that posts cards on its own should skip them while a date is set.
+
 ## Adding an approved card (for agents)
 
 Once the learner has approved a card, post it to the running API (`http://127.0.0.1:8765` by default). `prompt`, `answer` and `source` are required. `notes` is optional. The API returns `201 {"card_id": N}`, or an error if a card with that source and prompt already exists.

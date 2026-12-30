@@ -283,9 +283,10 @@ def _reviews_served_today(conn) -> int:
 
 def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
     """Due cards not already shown in a session nor waiting on a grade to take effect, nor
-    queued for repair practice or revealing a card that must be answered first. With `at`,
-    the cards due by then, held back or not as of now. With `restarting`, a card shown in
-    a session that ended or went idle counts as recover() will leave it."""
+    queued for repair practice, paused or revealing a card to be answered first. With `at`,
+    the cards due by then, with the card pause as of then and all else as of now. With
+    `restarting`, a card shown in a session that ended or went idle counts as recover()
+    will leave it."""
     shown, params = "", ()
     if restarting:  # an answer not yet applied, or a repair, still holds its card
         shown = (
@@ -304,7 +305,8 @@ def _due(conn, at: datetime | None = None, *, restarting=False) -> list:
             params,
         )
     }
-    busy |= reading.held_back(conn)
+    busy |= reading.held_back(conn) if at is None else reading.held_back(conn, at)
+    busy |= store.paused_cards(conn, at)
     return [c for c in store.due_cards(conn, at) if c["id"] not in busy]
 
 
@@ -352,15 +354,24 @@ def _askable(conn, due) -> list:
 
 def upcoming(conn, until: datetime, limit: int) -> list[dict]:
     """Up to `limit` reviews a new single session could serve by `until`: the ones due now,
-    in serving order, then the rest as they come due. Changes nothing, and gives the question
-    alone. Today's review cap doesn't count: `until` may be another day."""
+    in serving order, then the rest as they come due, a paused card once the card pause is
+    over. Changes nothing, and gives the question alone. Today's review cap doesn't count:
+    `until` may be another day."""
+    until = until.astimezone(UTC)
     now = _askable(conn, _due(conn, restarting=True))
     seen = {c["id"] for c in now}
-    later = [
-        c
-        for c in _askable(conn, _due(conn, until.astimezone(UTC), restarting=True))
-        if c["id"] not in seen
-    ]
+    later, spans = [], [("", until)]  # each span's start and end
+    last = store.cards_paused_until(conn)
+    if last and not store.cards_paused_until(conn, until):  # over by then
+        over = store.day_begins(conn, date.fromisoformat(last) + timedelta(days=1))
+        # The pause's last moment too: a card due by then may be held back after it.
+        end = datetime.fromisoformat(over) - timedelta(microseconds=1)
+        spans = [("", end), (over, until)]
+    for start, by in spans:
+        for c in _askable(conn, _due(conn, by, restarting=True)):
+            if c["id"] not in seen:
+                seen.add(c["id"])
+                later.append(dict(c) | {"due": max(c["due"], start)})
     later.sort(key=lambda c: (c["due"], c["id"]))
     return [
         {
@@ -375,9 +386,9 @@ def upcoming(conn, until: datetime, limit: int) -> list[dict]:
 def _reviews_on_restart(conn) -> tuple[int, int, int]:
     """Preview what recover() will return to the queue without changing any session."""
     unanswered = slots = retries = 0
-    midnight = store.midnight(conn)
+    midnight, paused = store.midnight(conn), store.paused_cards(conn)
     for row in conn.execute(
-        "SELECT s.served_at, s.retry, a.id AS attempt_id, a.final, a.settled"
+        "SELECT s.card_id, s.served_at, s.retry, a.id AS attempt_id, a.final, a.settled"
         " FROM steps s LEFT JOIN attempts a ON a.step_id = s.id"
         " WHERE s.served_at IS NOT NULL AND s.done_at IS NULL"
         " AND s.lesson_id IS NULL AND s.item_id IS NULL AND s.card_id IS NOT NULL"
@@ -392,7 +403,7 @@ def _reviews_on_restart(conn) -> tuple[int, int, int]:
         elif row["retry"]:
             retries += 1
         else:
-            unanswered += 1
+            unanswered += row["card_id"] not in paused
             if row["served_at"] >= midnight:
                 slots += 1
     return unanswered, slots, retries

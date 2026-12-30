@@ -503,6 +503,12 @@ def main(argv=None):
     p = sub.add_parser("pause", help="pause the streak for a date range")
     p.add_argument("start", type=date.fromisoformat)
     p.add_argument("end", type=date.fromisoformat, nargs="?")
+    pause_cards_p = p = sub.add_parser(
+        "pause-cards",
+        help="keep cards never answered in Learn out of reviews through a date",
+    )
+    p.add_argument("until", type=date.fromisoformat, nargs="?", metavar="YYYY-MM-DD")
+    p.add_argument("--off", action="store_true", help="end the pause now")
     p = sub.add_parser("serve", help="run the JSON HTTP API")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
@@ -575,6 +581,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "attach-diagram":  # needs no model backend
         sys.exit(attach_diagram(args.svg.expanduser(), args.step, args.item))
+    if args.command == "pause-cards":  # needs no model backend
+        if bool(args.until) == args.off:
+            pause_cards_p.error("give the pause's last day or --off")
+        conn = store.connect()
+        try:
+            store.set_card_pause(conn, args.until)
+        except ValueError as e:
+            pause_cards_p.error(str(e))
+        until = store.cards_paused_until(conn)
+        print(f"Cards paused through {until}." if until else "Card pause is off.")
+        return
     if args.command == "mcp":  # talks to the API, which has the model backend
         from learn.mcp_server import server
 
