@@ -160,8 +160,9 @@ def post(port, path, body=None):
 
 def answer(port, sid, step, text):
     """Answer and wait for the grade; one the synthetic grader gives up on is graded Good."""
-    aid = post(port, f"/sessions/{sid}/attempts",
-               {"step_id": step["step_id"], "answer": text})["attempt_id"]
+    aid = post(
+        port, f"/sessions/{sid}/attempts", {"step_id": step["step_id"], "answer": text}
+    )["attempt_id"]
     while (fb := get(port, f"/attempts/{aid}"))["grade_status"] == "pending":
         time.sleep(0.1)
     if fb["needs_grade"]:
@@ -178,7 +179,9 @@ def test_the_reason_picker_flow_runs_on_the_real_server(serve, monkeypatch):
     assert post(port, "/test/reason-cards") == {"batch": 1}
     sid = post(port, "/sessions")["session_id"]
     seen = {}
-    while len(seen) < 3:  # wrong answers come back as retries: stop once all three are seen
+    while (
+        len(seen) < 3
+    ):  # wrong answers come back as retries: stop once all three are seen
         step = post(port, f"/sessions/{sid}/next")
         prompt, path = step["prompt"], f"/steps/{step['step_id']}/confusing"
         if prompt.startswith("Reason card 1.1"):
@@ -196,8 +199,10 @@ def test_the_reason_picker_flow_runs_on_the_real_server(serve, monkeypatch):
             wrong = answer(port, sid, step, "x")
             continue
         answer(port, sid, step, "x")
-    assert seen["unclear"][0]["text"] == ("Put plainly: After `from clock import now` in"
-                                          " billing, which name should the test patch?")
+    assert seen["unclear"][0]["text"] == (
+        "Put plainly: After `from clock import now` in"
+        " billing, which name should the test patch?"
+    )
     assert seen["obvious"][0]["kind"] == "contrast"
     assert seen["book"] == "Pride and Prejudice"
     # Free recall graded by fake_serve's grader gets a proposal, not a grade to give.
