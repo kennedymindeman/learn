@@ -230,6 +230,7 @@ def test_the_course_is_a_stand_in(serve):
     lesson = f"http://127.0.0.1:{port}/test/lesson"
     assert lesson.encode() in page("/course/page")
     assert b"Stand-in lesson" in page("/test/lesson")
+    assert b"An embedded link elsewhere" in page("/test/embedded")
     with pytest.raises(urllib.error.HTTPError, match="503"):
         page("/test/flaky")
     assert b"It loaded this time" in page("/test/flaky")

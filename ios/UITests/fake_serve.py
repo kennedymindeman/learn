@@ -29,6 +29,7 @@ reasons; POST /test/reasons answers with the reasons logged, the cards flagged u
 the cards added from a reply.
 No course is active until POST /test/course starts a stand-in one, whose lesson is GET /test/lesson;
 its Finish button, POST /test/lesson-done, finishes lesson 1. GET /test/flaky fails every other time.
+GET /test/embedded is the page in the lesson's frame.
 """
 
 import json
@@ -855,6 +856,9 @@ LESSON_PAGE = f"""<!doctype html>
 <a href="/test/lesson/more" target="_blank">More in a new window</a>
 <a href="/test/flaky">A page that fails once</a>
 <a href="http://localhost:{port}/test/outside" target="_blank">A page elsewhere</a>
+<iframe src="/test/embedded" title="Embedded page" height="80"></iframe>
+<button id="over">Start over</button>
+<p id="answered"></p>
 <button id="finish">Finish lesson 1</button>
 <p id="saved"></p>
 <script>
@@ -868,12 +872,21 @@ LESSON_PAGE = f"""<!doctype html>
       setTimeout(() => {{ rec.stop(); got.getTracks().forEach((t) => t.stop()); }}, 1500);
     }} catch (e) {{ $("heard").textContent = "Refused: " + e.name; }}
   }};
+  $("over").onclick = () => {{
+    const sure = confirm("Start this lesson over?");
+    if (sure) alert("Your answers are cleared.");
+    $("answered").textContent = sure ? "Started over" : "Kept going";
+  }};
   $("finish").onclick = async () => {{
     const r = await fetch("/test/lesson-done", {{
       method: "POST", headers: {{ "Content-Type": "application/json" }}, body: "{{}}" }});
     $("saved").textContent = r.ok ? "Lesson 1 saved" : "Not saved";
   }};
 </script>"""
+# No target="_blank": that one would open from the main page's rule.
+EMBEDDED_PAGE = (
+    f'<a href="http://localhost:{port}/test/outside">An embedded link elsewhere</a>'
+)
 flaky = False
 
 
@@ -903,6 +916,7 @@ for method, path, fn in [
     ("POST", "lesson-done", lesson_done),
     ("GET", "lesson", lambda conn, body: (200, LESSON_PAGE)),
     ("GET", "lesson/more", lambda conn, body: (200, "<h1>The new window's page</h1>")),
+    ("GET", "embedded", lambda conn, body: (200, EMBEDDED_PAGE)),
     ("GET", "outside", lambda conn, body: (200, "<h1>Outside the app</h1>")),
     ("GET", "flaky", flaky_page),
 ]:

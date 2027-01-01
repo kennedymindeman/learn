@@ -49,7 +49,8 @@ final class CourseTests: XCTestCase {
       XCTAssertTrue(site.loads(try url(s)), s)
     }
     for s in [
-      "http://demo.kennedymindeman.dev/", "https://example.com/", "https://notkennedymindeman.dev/",
+      "http://demo.kennedymindeman.dev/", "http://learn.kennedymindeman.dev/course/page",
+      "https://example.com/", "https://notkennedymindeman.dev/",
       "https://kennedymindeman.dev.example.com/", "https://kennedymindeman.dev@example.com/",
       "https://example.com/?u=https://demo.kennedymindeman.dev/", "http://192.168.1.4:8791/",
       "mailto:someone@kennedymindeman.dev", "kennedylearn://course", "about:blank",
