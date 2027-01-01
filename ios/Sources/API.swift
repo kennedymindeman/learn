@@ -106,6 +106,13 @@ struct Step: Codable, Equatable {
 
   var isQuestion: Bool { kind == "question" }
   var isGuess: Bool { isQuestion && guess == true }
+
+  /// The same question served again as another step, so an answer to one answers the other.
+  func asksAgain(_ old: Step) -> Bool {
+    isQuestion && cardId != nil && cardId == old.cardId && prompt == old.prompt
+      && type == old.type && options == old.options && !isGuess && !old.isGuess
+  }
+
   var isReading: Bool { ["explain", "example", "synthesis"].contains(kind ?? "") }
 }
 

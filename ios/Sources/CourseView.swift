@@ -33,8 +33,8 @@ struct CourseSite {
 
   func loads(scheme: String?, host: String?) -> Bool {
     guard let scheme = scheme?.lowercased(), let host = host?.lowercased() else { return false }
-    if scheme == "https", host == "kennedymindeman.dev" || host.hasSuffix(".kennedymindeman.dev") {
-      return true
+    if host == "kennedymindeman.dev" || host.hasSuffix(".kennedymindeman.dev") {
+      return scheme == "https"
     }
     return ["http", "https"].contains(scheme) && host == server.host()?.lowercased()
   }
@@ -142,7 +142,10 @@ final class CoursePage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
     guard let frame = action.targetFrame else { return .allow }
     guard let url = action.request.url else { return .cancel }
     guard frame.isMainFrame else {
-      return site.loads(url) || url.scheme == "about" ? .allow : .cancel
+      if site.loads(url) || url.scheme == "about" { return .allow }
+      // Only a tapped link leaves the app: a frame can't open Safari by loading.
+      if action.navigationType == .linkActivated { _ = await UIApplication.shared.open(url) }
+      return .cancel
     }
     guard site.loads(url) else {
       _ = await UIApplication.shared.open(url)
@@ -193,6 +196,39 @@ final class CoursePage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDe
 
   /// iOS can end the page's process to free memory while the app is away.
   func webViewWebContentProcessDidTerminate(_ web: WKWebView) { web.reload() }
+
+  // MARK: A page's dialogs
+
+  func webView(
+    _ web: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo
+  ) async {
+    _ = await ask(message, canCancel: false)
+  }
+
+  func webView(
+    _ web: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+    initiatedByFrame frame: WKFrameInfo
+  ) async -> Bool {
+    await ask(message, canCancel: true)
+  }
+
+  /// The page waits for the answer, so with nowhere to show the dialog the answer is no.
+  private func ask(_ message: String, canCancel: Bool) async -> Bool {
+    guard var top = web.window?.rootViewController else { return false }
+    while let next = top.presentedViewController { top = next }
+    guard !top.isBeingDismissed else { return false }
+    return await withCheckedContinuation { answer in
+      let dialog = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+      if canCancel {
+        dialog.addAction(
+          UIAlertAction(title: "Cancel", style: .cancel) { _ in answer.resume(returning: false) })
+      }
+      dialog.addAction(
+        UIAlertAction(title: "OK", style: .default) { _ in answer.resume(returning: true) })
+      top.present(dialog, animated: true)
+    }
+  }
 
   // MARK: The microphone
 

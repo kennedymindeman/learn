@@ -73,11 +73,16 @@ final class FakeAPI: SessionAPI {
     return try nexts.removeFirst().get()
   }
   var lastClient: [String: Any] = [:]
+  /// Every answer that reached the server, with the step it was for.
+  var sent: [String] = []
+  var beforeSubmitReply: (() async -> Void)?
   func submit(_ session: Int, step: Int, answer: String, client: [String: Any]) async throws
     -> Submitted
   {
     calls.append("submit")
+    sent.append("\(step) \(answer)")
     lastClient = client
+    await beforeSubmitReply?()
     return try submits.removeFirst().get()
   }
   var beforeFeedbackReply: (() async -> Void)?
@@ -409,26 +414,189 @@ final class SessionModelTests: XCTestCase {
     XCTAssertFalse(api.calls.contains { $0.hasPrefix("feedback") })
   }
 
-  /// The question went back to the queue (an idle session after a restart): serve it
-  /// again and keep the draft.
+  static let refused = APIError.status(409, "no open question with that id in this session")
+  static let taken = Submitted(attemptId: 8, reference: "R", explanation: "E")
+
+  /// The question went back to the queue and is served again as another step: the answer goes
+  /// there by itself, once, and nothing is said about it.
+  func testARefusedAnswerIsSentToTheSameQuestion() async {
+    for type in ["free", "mc"] {
+      clear()
+      let api = FakeAPI()
+      var (old, new) = (question(step: 3, card: 5), question(step: 9, card: 5))
+      (old.type, new.type) = (type, type)
+      if type == "mc" { (old.options, new.options) = (["my answer", "b"], ["my answer", "b"]) }
+      api.submits = [.failure(Self.refused), .success(Self.taken)]
+      api.nexts = [.success(new)]
+      api.feedbacks[8] = feedback(8)
+      let m = model(api, on: old)
+      m.setDraft("my answer")
+      var notices: [String?] = []
+      var kept: [String?] = []
+      api.beforeNextReply = {
+        notices.append(m.notice)
+        kept.append(SessionModel.saved()?.drafts[5])
+      }
+      api.beforeSubmitReply = {
+        notices.append(m.notice)
+        kept.append(SessionModel.saved()?.drafts[5])
+      }
+      await m.submit("my answer")
+      XCTAssertEqual(api.sent, ["3 my answer", "9 my answer"])
+      XCTAssertEqual(api.lastClient["input_mode"] as? String, type == "mc" ? "tap" : "keyboard")
+      XCTAssertEqual(notices, [nil, nil, nil])
+      XCTAssertEqual(kept, ["my answer", "my answer", "my answer"], "lost if the app dies here")
+      XCTAssertNil(m.error)
+      XCTAssertNil(m.notice)
+      XCTAssertFalse(m.busy)
+      XCTAssertEqual(m.step?.stepId, 9)
+      XCTAssertEqual(m.snap?.submitted?.attemptId, 8)
+      XCTAssertEqual(m.snap?.answer, "my answer")
+      XCTAssertEqual(m.snap?.drafts, [:])
+      XCTAssertNil(m.snap?.lastRejectedCard)
+    }
+  }
+
+  /// Another card, or the same one asking something else, never gets the answer.
+  func testARefusedAnswerIsNotSentToAnotherQuestion() async {
+    var reworded = question(step: 9, card: 5)
+    reworded.prompt = "Why not?"
+    var tapped = question(step: 9, card: 5)
+    tapped.type = "mc"
+    tapped.options = ["a", "b"]
+    var guess = question(step: 9, card: 5)
+    guess.guess = true
+    let taught = Step(
+      sessionId: 1, stepId: 9, kind: "explain", body: "Why", cardId: 5, prompt: "Why?",
+      type: "free", reviewMinutes: 0, lessonMinutes: 1)
+    let done = Step(done: true, reviewMinutes: 0, lessonMinutes: 0)
+    for next in [question(step: 9, card: 6), reworded, tapped, guess, taught, done] {
+      clear()
+      let api = FakeAPI()
+      api.submits = [.failure(Self.refused)]
+      api.nexts = [.success(next)]
+      let m = model(api, on: question(step: 3, card: 5))
+      m.setDraft("my answer")
+      await m.submit("my answer")
+      XCTAssertEqual(api.sent, ["3 my answer"], "\(next)")
+      XCTAssertEqual(m.step, next)
+      XCTAssertNil(m.snap?.submitted)
+      XCTAssertEqual(m.snap?.drafts[5], "my answer")
+      XCTAssertTrue(m.notice?.contains("wasn't checked") == true, "\(next)")
+    }
+  }
+
+  /// A guess isn't sent again, to another guess or to the card's real question.
+  func testARefusedGuessIsNotSentAgain() async {
+    var guess = question(step: 3, card: 5)
+    guess.guess = true
+    var again = guess
+    again.stepId = 9
+    for next in [again, question(step: 9, card: 5)] {
+      clear()
+      let api = FakeAPI()
+      api.submits = [.failure(Self.refused)]
+      api.nexts = [.success(next)]
+      let m = model(api, on: guess)
+      await m.submit("a guess")
+      XCTAssertEqual(api.sent, ["3 a guess"])
+      XCTAssertEqual(m.step?.stepId, 9)
+      XCTAssertNil(m.snap?.submitted)
+    }
+  }
+
+  /// Only a refusal says the answer wasn't recorded. After a lost reply, or any other error,
+  /// it waits for his tap, and goes to the same step, where the server takes it once.
+  func testALostReplyIsNotSentAgain() async {
+    for error in [URLError(.timedOut), APIError.status(500, "x")] as [Error] {
+      clear()
+      let api = FakeAPI()
+      api.submits = [.failure(error), .failure(APIError.answered(8))]
+      api.feedbacks[8] = feedback(8)
+      let m = model(api, on: question(step: 3, card: 5))
+      m.setDraft("my answer")
+      await m.submit("my answer")
+      XCTAssertEqual(api.calls, ["submit"])
+      XCTAssertNotNil(m.error)
+      XCTAssertEqual(m.snap?.maybeSent, [5: 3])
+      await m.submit("my answer")
+      XCTAssertEqual(api.sent, ["3 my answer", "3 my answer"])
+      XCTAssertEqual(m.snap?.submitted?.attemptId, 8)
+    }
+  }
+
+  /// The reply to the second send is lost: the same rule, for the step it went to.
+  func testALostReplyToTheSecondSend() async {
+    let api = FakeAPI()
+    api.submits = [
+      .failure(Self.refused), .failure(URLError(.timedOut)), .failure(APIError.answered(8)),
+    ]
+    api.nexts = [.success(question(step: 9, card: 5))]
+    api.feedbacks[8] = feedback(8)
+    let m = model(api, on: question(step: 3, card: 5))
+    m.setDraft("my answer")
+    await m.submit("my answer")
+    XCTAssertEqual(api.calls, ["submit", "next", "submit"])
+    XCTAssertNotNil(m.error)
+    XCTAssertEqual(SessionModel.saved()?.maybeSent, [5: 9])
+    XCTAssertEqual(SessionModel.saved()?.draft, "my answer")
+    let restored = SessionModel(client: api, recorder: FakeRecorder())
+    await restored.begin()
+    await restored.submit("my answer")
+    XCTAssertEqual(api.sent, ["3 my answer", "9 my answer", "9 my answer"])
+    XCTAssertEqual(restored.snap?.submitted?.attemptId, 8)
+  }
+
+  /// The reply to the same text, sent for an earlier step, was lost: it may be recorded, and a
+  /// refusal of this step doesn't say. It waits for his tap.
+  func testAnAnswerThatMayBeSavedIsNotSentAgain() async {
+    let api = FakeAPI()
+    api.submits = [.failure(Self.refused)]
+    api.nexts = [.success(question(step: 9, card: 5))]
+    let m = model(api, on: question(step: 3, card: 5))
+    m.setDraft("my answer")
+    m.snap?.maybeSent = [5: 1]
+    await m.submit("my answer")
+    XCTAssertEqual(api.sent, ["3 my answer"])
+    XCTAssertEqual(m.snap?.draft, "my answer")
+  }
+
+  /// He typed more while the answer was on its way: the edit stays, unsent.
+  func testAnEditWhileTheAnswerIsSentStays() async {
+    let api = FakeAPI()
+    api.submits = [.failure(Self.refused)]
+    api.nexts = [.success(question(step: 9, card: 5))]
+    let m = model(api, on: question(step: 3, card: 5))
+    m.setDraft("my answer")
+    api.beforeSubmitReply = { m.setDraft("my answer, and more") }
+    await m.submit("my answer")
+    XCTAssertEqual(api.sent, ["3 my answer"])
+    XCTAssertEqual(m.snap?.draft, "my answer, and more")
+    XCTAssertTrue(m.notice?.contains("Tap Check answer") == true)
+  }
+
+  /// Refused twice: the question is served again with the draft, and he sends it.
   func testUnservedQuestionIsServedAgainWithTheDraft() async {
     let api = FakeAPI()
-    api.submits = [.failure(APIError.status(409, "no open question with that id in this session"))]
-    api.nexts = [.success(question(step: 9, card: 5))]
+    api.submits = [.failure(Self.refused), .failure(Self.refused)]
+    api.nexts = [.success(question(step: 7, card: 5)), .success(question(step: 9, card: 5))]
     let m = model(api, on: question(step: 3, card: 5), draft: "half typed")
     await m.submit("half typed")
     XCTAssertNil(m.error)
     XCTAssertEqual(m.step?.stepId, 9)
     XCTAssertEqual(m.snap?.draft, "half typed")
     XCTAssertNil(m.snap?.submitted)
-    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't graded") == true)
+    XCTAssertEqual(
+      m.notice,
+      "This question was from an earlier session, so your answer wasn't checked. It's still here. Tap Check answer."
+    )
 
     let restored = SessionModel(client: api)
     await restored.begin()
     XCTAssertEqual(restored.snap?.draft, "half typed")
     XCTAssertTrue(restored.snap?.draftNotice?.contains("Check answer") == true)
     XCTAssertNil(restored.snap?.feedback)
-    XCTAssertEqual(api.calls, ["submit", "next", "needsGrade"])
+    XCTAssertEqual(api.calls, ["submit", "next", "submit", "next", "needsGrade"])
 
     // A lost response to the retry: the server's recorded answer wins.
     api.submits = [.failure(URLError(.timedOut)), .failure(APIError.answered(7))]
@@ -456,7 +624,7 @@ final class SessionModelTests: XCTestCase {
     XCTAssertNotNil(m.error)
     XCTAssertNil(m.step)
     XCTAssertEqual(m.snap?.drafts[5], "my answer")
-    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't graded") == true)
+    XCTAssertTrue(m.notice?.contains("wasn't checked") == true)
 
     let restored = SessionModel(client: api)
     await restored.begin()
@@ -488,7 +656,7 @@ final class SessionModelTests: XCTestCase {
     api.nexts = [.success(question(step: 9, card: 6)), .success(question(step: 10, card: 5))]
     let m = model(api, on: question(step: 3, card: 5), draft: "half typed")
     await m.submit("half typed")
-    XCTAssertTrue(m.snap?.draftNotice?.contains("previous") == true)
+    XCTAssertTrue(m.snap?.draftNotice?.contains("last question") == true)
     XCTAssertFalse(m.snap?.draftNotice?.contains("Check answer") == true)
     m.setDraft("import requests")
     let restored = SessionModel(client: api)
@@ -519,7 +687,7 @@ final class SessionModelTests: XCTestCase {
     await m.submit("my answer")
     XCTAssertTrue(m.done)
     XCTAssertEqual(SessionModel.saved()?.drafts[5], "my answer")
-    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't graded") == true)
+    XCTAssertTrue(m.snap?.draftNotice?.contains("wasn't checked") == true)
     XCTAssertFalse(m.snap?.draftNotice?.contains("Check answer") == true)
     XCTAssertEqual(m.snap?.gradesPending, [])
     XCTAssertEqual(api.calls, ["submit", "next"])

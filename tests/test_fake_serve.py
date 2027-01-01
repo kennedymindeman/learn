@@ -214,6 +214,32 @@ def test_the_reason_picker_flow_runs_on_the_real_server(serve, monkeypatch):
     assert log["added"] == [seen["obvious"][0]["text"]]
 
 
+def test_an_idle_sessions_card_comes_back_as_another_step(serve, tmp_path):
+    """What the app relies on to send a refused answer again (#171): the refusal is a 409 that
+    names no attempt, the same card comes back as a new step, and one answer is recorded."""
+    port = serve()
+    add_review_cards(port)
+    sid = post(port, "/sessions")["session_id"]
+    old = post(port, f"/sessions/{sid}/next", {"leaving": None})
+    assert post(port, "/test/idle-sessions") == {"idle": 1}
+    with pytest.raises(urllib.error.HTTPError) as refused:
+        answer(port, sid, old, "x")
+    assert refused.value.code == 409
+    assert json.loads(refused.value.read()) == {
+        "error": "no open question with that id in this session"
+    }
+    new = post(port, f"/sessions/{sid}/next", {"leaving": old["step_id"]})
+    assert new["step_id"] != old["step_id"]
+    assert [new[k] for k in ("card_id", "prompt", "type")] == [
+        old[k] for k in ("card_id", "prompt", "type")
+    ]
+    answer(port, sid, new, "x")
+    with sqlite3.connect(tmp_path / "learn.db") as c:
+        assert c.execute("SELECT step_id, answer FROM attempts").fetchall() == [
+            (new["step_id"], "x")
+        ]
+
+
 def test_the_course_is_a_stand_in(serve):
     """WebCourseTests' course: never a real one, and its progress is beside the scratch database."""
     port = serve()
@@ -230,6 +256,7 @@ def test_the_course_is_a_stand_in(serve):
     lesson = f"http://127.0.0.1:{port}/test/lesson"
     assert lesson.encode() in page("/course/page")
     assert b"Stand-in lesson" in page("/test/lesson")
+    assert b"An embedded link elsewhere" in page("/test/embedded")
     with pytest.raises(urllib.error.HTTPError, match="503"):
         page("/test/flaky")
     assert b"It loaded this time" in page("/test/flaky")

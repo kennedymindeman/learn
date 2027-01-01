@@ -50,7 +50,8 @@ final class WebCourseTests: XCTestCase {
   }
 
   /// Today, the course page, its lesson and back: the microphone, a new window, a link out of
-  /// the app, a page that fails, and the new count after closing.
+  /// the app, one in an embedded page, the page's dialogs, a page that fails, and the new count
+  /// after closing.
   func testACourse() {
     app.launch()
     wait(el("streakPill"))
@@ -105,6 +106,28 @@ final class WebCourseTests: XCTestCase {
     shot("c08-safari")
     app.activate()
     wait(text("Stand-in lesson"))
+
+    // XCUITest doesn't list what is inside a frame: its link is right above this button.
+    app.webViews.buttons["Start over"].coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: 40, dy: -90)).tap()
+    XCTAssertTrue(
+      safari.wait(for: .runningForeground, timeout: 20), "the embedded link did nothing")
+    app.activate()
+    wait(text("Stand-in lesson"))
+
+    app.webViews.buttons["Start over"].tap()
+    wait(app.alerts.staticTexts["Start this lesson over?"])
+    shot("c14-confirm")
+    app.alerts.buttons["Cancel"].tap()
+    wait(text("Kept going"))
+    app.webViews.buttons["Start over"].tap()
+    wait(app.alerts.staticTexts["Start this lesson over?"])
+    app.alerts.buttons["OK"].tap()
+    wait(app.alerts.staticTexts["Your answers are cleared."])
+    XCTAssertFalse(app.alerts.buttons["Cancel"].exists)
+    shot("c15-alert")
+    app.alerts.buttons["OK"].tap()
+    wait(text("Started over"))
 
     app.webViews.links["A page that fails once"].tap()
     wait(el("courseFailed"))
