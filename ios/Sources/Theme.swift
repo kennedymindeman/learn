@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// Mockup A, "warm and friendly": warm near-blacks, soft 20–22 pt corners, sage green for
 /// progress and correct, coral only for wrong, amber on the streak flame and guesses.
@@ -119,11 +120,15 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
 
   @objc private func tapped(_ tap: UITapGestureRecognizer) { tap.view?.endEditing(true) }
 
-  /// Not on a text field. Checked by position within the touched screen, not by the touched
-  /// view: near a scroll view's top edge the touch lands on the system's edge-effect overlay,
-  /// which passes it through to the field underneath.
+  /// Not in a web page, which handles its own keyboard, nor on a text field. That is checked by
+  /// position within the touched screen, not by the touched view: near a scroll view's top edge
+  /// the touch lands on the system's edge-effect overlay, which passes it through to the field
+  /// underneath.
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
     guard let window = g.view, var screen = touch.view else { return true }
+    if sequence(first: screen, next: \.superview).contains(where: { $0 is WKWebView }) {
+      return false
+    }
     while !(screen.next is UIViewController), let up = screen.superview { screen = up }
     return !Self.textInput(in: screen, at: touch.location(in: window), within: .infinite)
   }

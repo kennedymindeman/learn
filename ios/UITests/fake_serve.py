@@ -27,6 +27,8 @@ POST /test/quit stops the server.
 POST /test/reason-cards adds two due review cards and a due book card for "I don't get this"'s
 reasons; POST /test/reasons answers with the reasons logged, the cards flagged unclear and
 the cards added from a reply.
+No course is active until POST /test/course starts a stand-in one, whose lesson is GET /test/lesson;
+its Finish button, POST /test/lesson-done, finishes lesson 1. GET /test/flaky fails every other time.
 """
 
 import json
@@ -44,7 +46,7 @@ port = int(sys.argv[1])
 # The mini has a real local correction model. A path that isn't absolute turns it off.
 os.environ["LEARN_CORRECTION_MODEL"] = "off"
 from fsrs import Rating  # noqa: E402
-from learn import api, checks, lessons, llm, session, speech, store, streak  # noqa: E402
+from learn import api, checks, courses, lessons, llm, session, speech, store, streak  # noqa: E402
 import fake_book  # noqa: E402
 
 if os.environ.get("FAKE_NOW"):  # a fixed clock: tests of the seed at any hour
@@ -824,6 +826,89 @@ api.ROUTES.insert(
 api.ROUTES.insert(
     0, ("GET", re.compile(r"^/reviews/upcoming$"), upcoming, "application/json")
 )
+
+
+# Never the real courses or the progress saved on this machine.
+courses.COURSES = []
+os.environ["LEARN_RESULTS_DIR"] = str(store.db_path().parent / "results")
+COURSE = {
+    "id": "sample",
+    "title": "Chart design",
+    "ready": True,
+    "url": f"http://127.0.0.1:{port}/test/lesson",
+    "slug": "sample",
+    "lessons": ["One", "Two", "Three"],
+}
+# localhost is another host than the app's server, 127.0.0.1, so its link leaves the app.
+LESSON_PAGE = f"""<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stand-in lesson</title>
+<style>
+  :root {{ color-scheme: light dark }}
+  body {{ font: 17px system-ui; margin: 20px; background: Canvas; color: CanvasText }}
+  button, a, textarea {{ display: block; margin: 20px 0; font: inherit; padding: 10px }}
+</style>
+<h1>Stand-in lesson</h1>
+<textarea aria-label="Your answer" rows="2"></textarea>
+<button id="mic">Use the microphone</button>
+<p id="heard">Microphone off</p>
+<a href="/test/lesson/more" target="_blank">More in a new window</a>
+<a href="/test/flaky">A page that fails once</a>
+<a href="http://localhost:{port}/test/outside" target="_blank">A page elsewhere</a>
+<button id="finish">Finish lesson 1</button>
+<p id="saved"></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $("mic").onclick = async () => {{
+    try {{
+      const got = await navigator.mediaDevices.getUserMedia({{ audio: {{ channelCount: 1 }} }});
+      const rec = new MediaRecorder(got, {{ mimeType: "audio/mp4" }});
+      rec.ondataavailable = (e) => {{ $("heard").textContent = "Recorded " + (e.data.size > 0); }};
+      rec.start();
+      setTimeout(() => {{ rec.stop(); got.getTracks().forEach((t) => t.stop()); }}, 1500);
+    }} catch (e) {{ $("heard").textContent = "Refused: " + e.name; }}
+  }};
+  $("finish").onclick = async () => {{
+    const r = await fetch("/test/lesson-done", {{
+      method: "POST", headers: {{ "Content-Type": "application/json" }}, body: "{{}}" }});
+    $("saved").textContent = r.ok ? "Lesson 1 saved" : "Not saved";
+  }};
+</script>"""
+flaky = False
+
+
+def start_course(conn, body):
+    courses.COURSES = [COURSE]
+    (courses.results_dir() / "sample.json").unlink(missing_ok=True)
+    return 200, {"started": True}
+
+
+def lesson_done(conn, body):
+    courses.results_dir().mkdir(exist_ok=True)
+    progress = {"lessonsDone": [1], "finishedAt": None, "days": []}
+    (courses.results_dir() / "sample.json").write_text(
+        json.dumps({"values": {"course-progress": progress}})
+    )
+    return 200, {"done": 1}
+
+
+def flaky_page(conn, body):
+    global flaky
+    flaky = not flaky
+    return (503 if flaky else 200), "<h1>It loaded this time</h1>"
+
+
+for method, path, fn in [
+    ("POST", "course", start_course),
+    ("POST", "lesson-done", lesson_done),
+    ("GET", "lesson", lambda conn, body: (200, LESSON_PAGE)),
+    ("GET", "lesson/more", lambda conn, body: (200, "<h1>The new window's page</h1>")),
+    ("GET", "outside", lambda conn, body: (200, "<h1>Outside the app</h1>")),
+    ("GET", "flaky", flaky_page),
+]:
+    api.ROUTES.insert(
+        0, (method, re.compile(rf"^/test/{path}$"), fn, "application/json")
+    )
 
 
 def quit_server(conn, body):

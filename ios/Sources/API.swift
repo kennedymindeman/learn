@@ -368,6 +368,13 @@ struct APIClient {
 
   func today() async throws -> TodayStatus { try await call("GET", "today") }
 
+  /// Nil when no course is active.
+  func course() async throws -> Course? {
+    struct Active: Decodable { var course: Course? }
+    let a: Active = try await call("GET", "course")
+    return a.course
+  }
+
   /// The phone's timezone, in call()'s X-Timezone header: the server stores it from a
   /// POST only, so this goes first when only GETs follow, as on Today after a trip.
   func sendTimezone() async throws {

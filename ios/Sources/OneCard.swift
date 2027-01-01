@@ -212,16 +212,27 @@ enum OneCard {
   }
 }
 
-/// A tapped ping, held until RootView opens its card: the tap can launch the app, before
-/// there is any screen.
+/// A tapped ping or an opened course link, held until RootView opens it: the tap can launch
+/// the app, before there is any screen.
 @MainActor
 final class Taps: ObservableObject {
   static let shared = Taps()
   @Published var card: Int?
+  @Published private(set) var course = false
 
   /// Only a one-card ping names a card; the evening reminder just opens the app.
   func tapped(_ userInfo: [AnyHashable: Any]) {
     if let id = userInfo["card_id"] as? Int { card = id }
+  }
+
+  func opened(_ url: URL) { if CourseSite.isLink(url) { course = true } }
+
+  /// Whether to open the course now. An open session keeps the link until it closes; an open
+  /// course is what the link asked for.
+  func takeCourse(over cover: Cover?) -> Bool {
+    if case .session = cover { return false }
+    defer { course = false }
+    return course && cover == nil
   }
 }
 

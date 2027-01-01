@@ -212,3 +212,28 @@ def test_the_reason_picker_flow_runs_on_the_real_server(serve, monkeypatch):
     assert log["modes"] == ["unclear", "obvious"]
     assert [p[:15] for p in log["unclear"]] == ["Reason card 1.1"]
     assert log["added"] == [seen["obvious"][0]["text"]]
+
+
+def test_the_course_is_a_stand_in(serve):
+    """WebCourseTests' course: never a real one, and its progress is beside the scratch database."""
+    port = serve()
+
+    def page(path):
+        url = f"http://127.0.0.1:{port}{path}"
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return r.read()
+
+    assert get(port, "/course") == {"course": None}
+    post(port, "/test/course")
+    active = {"title": "Chart design", "lessons_total": 3, "path": "/course/page"}
+    assert get(port, "/course") == {"course": {**active, "lessons_done": 0}}
+    lesson = f"http://127.0.0.1:{port}/test/lesson"
+    assert lesson.encode() in page("/course/page")
+    assert b"Stand-in lesson" in page("/test/lesson")
+    with pytest.raises(urllib.error.HTTPError, match="503"):
+        page("/test/flaky")
+    assert b"It loaded this time" in page("/test/flaky")
+    post(port, "/test/lesson-done")
+    assert get(port, "/course") == {"course": {**active, "lessons_done": 1}}
+    post(port, "/test/course")  # starts over
+    assert get(port, "/course") == {"course": {**active, "lessons_done": 0}}
