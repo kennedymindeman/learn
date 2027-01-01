@@ -959,6 +959,21 @@ final class PolishTests: XCTestCase {
     endSession()
   }
 
+  /// The server took the question back while it sat on screen (#171): one tap still checks the
+  /// answer, with nothing said about it.
+  func testAnOldQuestionIsChecked() {
+    openReview()
+    answer("billing holds its own reference to the function")
+    shot("o01-old-question")
+    post("idle-sessions")
+    el("checkAnswer").tap()
+    wait(app.staticTexts["Correct"])
+    XCTAssertFalse(el("draftNotice").exists)
+    XCTAssertTrue(text("billing holds its own reference to the function").exists)
+    shot("o02-checked")
+    endSession()
+  }
+
   func testLongQuestion() { longQuestion("l", reduce: false) }
 
   func testLongQuestionReduceMotion() { longQuestion("lm", reduce: true) }

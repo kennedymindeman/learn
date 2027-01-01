@@ -174,22 +174,22 @@ struct Snapshot: Codable, Equatable {
     }
     if let card = step?.cardId, rejectedCards?.contains(card) == true, step?.isGuess != true {
       return
-        "The question expired. Your answer wasn't graded. Review your draft and tap Check answer."
+        "This question was from an earlier session, so your answer wasn't checked. It's still here. Tap Check answer."
     }
     guard lastRejectedCard != nil else { return nil }
     if step?.done == true {
       return
-        "The question expired. Your answer wasn't graded. Your draft is kept for when its card comes back."
+        "That question was from an earlier session, so your answer wasn't checked. It's kept for when its card comes back."
     }
     if step == nil {
       return
-        "The question expired. Your answer wasn't graded. Your draft is kept."
+        "That question was from an earlier session, so your answer wasn't checked. It's kept."
     }
     return
-      "The previous question expired. Your answer wasn't graded. Your draft is kept for when that card comes back."
+      "The last question was from an earlier session, so your answer wasn't checked. It's kept for when that card comes back."
   }
 
-  /// Refresh from the same session, even after a relaunch. Never retry the expired step.
+  /// Refresh from the same session, even after a relaunch. Never retry the refused step.
   mutating func rejectAnswer(_ answer: String) {
     guard let card = step?.cardId, step?.isGuess != true else { return }
     keep(draft.isEmpty ? answer : draft, for: card)
@@ -353,6 +353,11 @@ final class SessionModel: ObservableObject {
 
   var step: Step? { snap?.step }
   var done: Bool { snap?.step?.done == true }
+
+  /// Above the card. Not while the next one loads: a refused answer may be about to go to it.
+  var notice: String? {
+    step == nil && busy ? nil : snap?.draftNotice ?? snap?.tapNotice
+  }
 
   /// The verdict once a grade exists: "again" is wrong, anything else passed.
   var final: String? { snap?.feedback?.final }
@@ -633,56 +638,68 @@ final class SessionModel: ObservableObject {
   }
 
   func submit(_ answer: String) async {
-    guard !busy, mic == .idle, let s = snap, s.submitted == nil, let stepId = s.step?.stepId else {
+    guard !busy, mic == .idle, let s = snap, s.submitted == nil, s.step?.stepId != nil else {
       return
     }
     let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
     let client = answerTiming(s, text: text)
-    await run {
-      // A retry may be accepted even if the reply is lost. Keep the draft, but
-      // don't claim this new submission wasn't graded.
-      if let card = s.step?.cardId, s.rejectedCards?.contains(card) == true {
-        self.update {
-          $0.rejectedCards?.remove(card)
-          $0.lastRejectedCard = nil
-        }
+    await run { try await self.send(answer, client) }
+  }
+
+  /// Send `answer` to the step on screen. When the server refuses it because it took the
+  /// question back, and serves the same question again, send it there, once.
+  private func send(_ answer: String, _ client: [String: Any], again: Bool = false) async throws {
+    guard let s = snap, let stepId = s.step?.stepId else { return }
+    let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+    // A retry may be accepted even if the reply is lost. Keep the draft, but
+    // don't claim this new submission wasn't graded.
+    if let card = s.step?.cardId, s.rejectedCards?.contains(card) == true {
+      update {
+        $0.rejectedCards?.remove(card)
+        $0.lastRejectedCard = nil
       }
-      if let card = s.step?.cardId, s.step?.isGuess != true {
-        self.update { $0.maybeSent = ($0.maybeSent ?? [:]).merging([card: stepId]) { $1 } }
+    }
+    if let card = s.step?.cardId, s.step?.isGuess != true {
+      update { $0.maybeSent = ($0.maybeSent ?? [:]).merging([card: stepId]) { $1 } }
+    }
+    do {
+      let out = try await self.client.submit(
+        s.sessionId, step: stepId, answer: text, client: client)
+      if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: out.attemptId) }
+      update {
+        $0.answer = text
+        $0.submitted = out
+        $0.tapNotice = nil
+        $0.retellings = nil  // after the grade, it explains the answer instead
+        $0.asked = nil
+        if let card = $0.step?.cardId { $0.clearDraft(for: card) }
       }
-      do {
-        let out = try await self.client.submit(
-          s.sessionId, step: stepId, answer: text, client: client)
-        if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: out.attemptId) }
-        self.update {
-          $0.answer = text
-          $0.submitted = out
-          $0.tapNotice = nil
-          $0.retellings = nil  // after the grade, it explains the answer instead
-          $0.asked = nil
-          if let card = $0.step?.cardId { $0.clearDraft(for: card) }
-        }
-        if s.step?.isGuess != true { self.poll(out.attemptId) }
-      } catch APIError.answered(let aid) {
-        // Saved already; the first response was lost (timeout, relaunch). Show it.
-        if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: aid) }
-        let fb = try await self.client.feedback(aid)
-        self.update {
-          $0.answer = fb.answer ?? text  // what was recorded, not what was resent
-          $0.tapNotice = nil
-          $0.submitted = Submitted(
-            attemptId: aid, reference: fb.reference, explanation: fb.explanation)
-          $0.feedback = fb
-          if let card = $0.step?.cardId { $0.clearDraft(for: card) }
-        }
-        if fb.settling { self.poll(aid) }
-      } catch APIError.status(409, _) {
-        self.update { $0.rejectAnswer(answer) }
-        try await self.advance()
-      } catch APIError.status(404, let text) {
-        try await self.lost(s.sessionId, APIError.status(404, text), answer: answer)
+      if s.step?.isGuess != true { poll(out.attemptId) }
+    } catch APIError.answered(let aid) {
+      // Saved already; the first response was lost (timeout, relaunch). Show it.
+      if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: aid) }
+      let fb = try await self.client.feedback(aid)
+      update {
+        $0.answer = fb.answer ?? text  // what was recorded, not what was resent
+        $0.tapNotice = nil
+        $0.submitted = Submitted(
+          attemptId: aid, reference: fb.reference, explanation: fb.explanation)
+        $0.feedback = fb
+        if let card = $0.step?.cardId { $0.clearDraft(for: card) }
       }
+      if fb.settling { poll(aid) }
+    } catch APIError.status(409, _) {
+      update { $0.rejectAnswer(answer) }
+      try await advance()
+      // His tap decides when he edited it on its way, or when it may be saved from an earlier step.
+      if !again, !closing, let old = s.step, step?.asksAgain(old) == true, snap?.draft == answer,
+        let card = old.cardId, [nil, stepId].contains(s.maybeSent?[card])
+      {
+        try await send(answer, client, again: true)
+      }
+    } catch APIError.status(404, let text) {
+      try await lost(s.sessionId, APIError.status(404, text), answer: answer)
     }
   }
 

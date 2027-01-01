@@ -14,6 +14,8 @@ second database whose book has no bookmark yet, for joining mid-book.
 A word lookup waits LOOKUP_DELAY seconds (default 2; four times that for "entail") and knows the words in MEANINGS; any
 other word fails, so the error shows. A word said with no question step is heard as SAID.
 POST /test/lose-sessions forgets every session, as a reset database would.
+POST /test/idle-sessions leaves every session idle for an hour, so the server takes back the card
+on screen.
 POST /test/budget sets the review budget; POST /test/lesson-ahead adds or removes a stand-in lesson.
 POST /test/review-cards adds two due review cards whose Why is long.
 POST /test/long-card adds a due review card whose question is 60 words long.
@@ -488,6 +490,21 @@ def lose_sessions(conn, body):
 
 api.ROUTES.insert(
     0, ("POST", re.compile(r"^/test/lose-sessions$"), lose_sessions, "application/json")
+)
+
+
+def idle_sessions(conn, body):
+    """Every session last seen an hour ago, and its open card taken back, as when a session
+    starts on another device."""
+    ago = (store.now() - timedelta(hours=1)).isoformat()
+    with conn:
+        n = conn.execute("UPDATE sessions SET last_seen_at = ?", (ago,)).rowcount
+    session.recover(conn)
+    return 200, {"idle": n}
+
+
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/idle-sessions$"), idle_sessions, "application/json")
 )
 
 

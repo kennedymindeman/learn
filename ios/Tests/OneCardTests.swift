@@ -618,8 +618,9 @@ final class OneCardSessionTests: XCTestCase {
     XCTAssertEqual(m.snap?.draft, "half an answer")
   }
 
-  /// The question expired while the session sat idle: the same session serves again, and
-  /// the typed answer is there to send, whichever card comes or none.
+  /// The question was taken back while the session sat idle: the same session serves again,
+  /// and the typed answer is there to send, whichever card comes or none. For the same card
+  /// that takes a second refusal.
   func testARefusedAnswerKeepsItsDraft() async {
     let typed = "a long answer"
     for (reply, card) in [
@@ -629,8 +630,10 @@ final class OneCardSessionTests: XCTestCase {
     {
       clear()
       api.calls = []
-      api.nexts = [.success(question(step: 3, card: 7)), .success(reply)]
-      api.submits = [.failure(APIError.status(409, "expired"))]
+      api.nexts = [.success(question(step: 3, card: 7)), .success(reply), .success(reply)]
+      api.submits = [
+        .failure(APIError.status(409, "expired")), .failure(APIError.status(409, "expired")),
+      ]
       let m = tapped(7)
       await m.begin()
       m.setDraft(typed)
@@ -638,7 +641,7 @@ final class OneCardSessionTests: XCTestCase {
       // The pass before can still be polling for its grade.
       XCTAssertEqual(
         api.calls.filter { !$0.hasPrefix("feedback") },
-        ["startOne - card 7", "next", "submit", "next"])
+        ["startOne - card 7", "next", "submit", "next"] + (card == 7 ? ["submit", "next"] : []))
       XCTAssertEqual(m.step?.cardId, card)
       XCTAssertEqual(m.snap?.drafts[7], typed)
       XCTAssertEqual(SessionModel.saved()?.drafts[7], typed)
@@ -660,7 +663,8 @@ final class OneCardSessionTests: XCTestCase {
   }
 
   /// The session is gone, found out by the answer or by the `next` after a refusal: a new
-  /// one asks the same card with the draft kept, even when starting it fails once.
+  /// one asks the same card with the draft kept, even when starting it fails once. A refusal
+  /// (409) says the answer wasn't recorded, so the new session gets it at once.
   func testALostSessionStartsOverOnTheSameCard() async {
     let typed = "a long answer"
     for (code, offline) in [(404, false), (409, false), (404, true)] {
@@ -670,7 +674,12 @@ final class OneCardSessionTests: XCTestCase {
       api.nexts = [.success(question(step: 3, card: 7))]
       if code == 409 { api.nexts.append(.failure(gone)) }
       api.nexts.append(.success(question(step: 9, card: 7)))
-      api.submits = [.failure(APIError.status(code, "x"))]
+      api.submits = [
+        .failure(APIError.status(code, "x")),
+        .success(Submitted(attemptId: 8, reference: "R", explanation: "E")),
+      ]
+      api.feedbacks[8] = feedback(8)
+      api.sent = []
       api.unknownSessions = [1]
       let m = tapped(7)
       await m.begin()
@@ -687,7 +696,8 @@ final class OneCardSessionTests: XCTestCase {
       XCTAssertNil(m.error)
       XCTAssertEqual(m.step?.stepId, 9)
       XCTAssertEqual(m.snap?.single, true)
-      XCTAssertEqual(m.snap?.draft, typed)
+      XCTAssertEqual(api.sent, code == 409 ? ["3 \(typed)", "9 \(typed)"] : ["3 \(typed)"])
+      XCTAssertEqual(code == 409 ? m.snap?.answer : m.snap?.draft, typed)
     }
   }
 
