@@ -15,16 +15,17 @@ struct RootView: View {
   @AppStorage("baseURL") private var baseURL = APIClient.defaultBaseURL
   @Environment(\.scenePhase) private var scenePhase
   @ObservedObject private var taps = Taps.shared
-  @State private var model: SessionModel?
+  @State private var cover: Cover?
   @State private var tab = 0
-  @State private var closed = 0  // sessions closed: Today reloads after each
+  @State private var closed = 0  // sessions and courses closed: Today reloads after each
 
   var client: APIClient { APIClient(baseURL: baseURL) }
 
   var body: some View {
     TabView(selection: $tab) {
       TodayView(
-        client: client, openSession: { open() }, openBreak: { open(section: $0) }, closed: closed
+        client: client, openSession: { open() }, openBreak: { open(section: $0) },
+        openCourse: openCourse, closed: closed
       )
       .tabItem { Label("Today", systemImage: "sun.max") }.tag(0)
       LearnedView(client: client)
@@ -35,15 +36,15 @@ struct RootView: View {
     .tint(.sage)
     .id(baseURL)
     .fullScreenCover(
-      item: Binding(get: { model.map(Box.init) }, set: { if $0 == nil { model = nil } }),
-      onDismiss: openTapped  // a ping tapped as the last session closed
-    ) { box in
-      SessionView(model: box.model, lookups: client) {
-        model = nil
-        tab = 0
-        closed += 1
+      item: $cover,
+      onDismiss: openTapped  // a ping tapped as the last session closed, or a link held by it
+    ) { cover in
+      switch cover {
+      case .session(let model): SessionView(model: model, lookups: client, close: close)
+      case .course(let site): CourseView(site: site, close: close)
       }
     }
+    .onOpenURL { taps.opened($0) }
     .onChange(of: scenePhase) { _, phase in
       // A review the server recorded while the app wasn't looking: skip tonight's.
       // No answer to the timezone: the check's GET would only wait out a second timeout.
@@ -60,11 +61,12 @@ struct RootView: View {
       }
     }
     .onChange(of: taps.card) { _, _ in openTapped() }
+    .onChange(of: taps.course) { _, _ in openTapped() }
     .onAppear {
-      openTapped()
       // Relaunched mid-session: go straight back to the card he was on.
       // (Not as the unit tests' host: they own the saved session.)
-      if model == nil, !TestHost.active, SessionModel.saved() != nil { open() }
+      if cover == nil, taps.card == nil, !TestHost.active, SessionModel.saved() != nil { open() }
+      openTapped()
       KeyboardDismisser.install()
       UITabBar.appearance().backgroundColor = UIColor(
         red: 18 / 255, green: 17 / 255, blue: 16 / 255, alpha: 0.94)
@@ -72,25 +74,48 @@ struct RootView: View {
   }
 
   /// With `section`, that book section's break.
-  func open(section: BookBreak? = nil) { model = SessionModel(client: client, section: section) }
-
-  /// Open the tapped ping's card. An unfinished session wins, open or saved: SessionModel
-  /// goes back to it. One that is closing keeps the tap for onDismiss. As the unit tests'
-  /// host, their taps aren't for this app.
-  func openTapped() {
-    guard !TestHost.active, let card = taps.card else { return }
-    if let model {
-      guard !model.closing else { return }
-      Task { await model.one(card) }
-    } else {
-      model = SessionModel(client: client, one: .init(card: card))
-    }
-    taps.card = nil
+  func open(section: BookBreak? = nil) {
+    cover = .session(SessionModel(client: client, section: section))
   }
 
-  struct Box: Identifiable {
-    var model: SessionModel
-    var id: ObjectIdentifier { ObjectIdentifier(model) }
+  /// Nothing opens when the server in Settings isn't an address.
+  func openCourse() { cover = CourseSite(baseURL: baseURL).map(Cover.course) }
+
+  func close() {
+    cover = nil
+    tab = 0
+    closed += 1
+  }
+
+  /// Open the tapped ping's card. An unfinished session wins, open or saved: SessionModel
+  /// goes back to it. One that is closing, or an open course, keeps the tap for onDismiss.
+  /// Then the course, if its link was opened. As the unit tests' host, their taps aren't for
+  /// this app.
+  func openTapped() {
+    guard !TestHost.active else { return }
+    if let card = taps.card {
+      switch cover {
+      case .session(let model) where !model.closing:
+        taps.card = nil
+        Task { await model.one(card) }
+      case nil:
+        taps.card = nil
+        cover = .session(SessionModel(client: client, one: .init(card: card)))
+      default: break
+      }
+    }
+    if taps.takeCourse(over: cover) { openCourse() }
+  }
+}
+
+/// What covers the tabs.
+enum Cover: Identifiable {
+  case session(SessionModel)
+  case course(CourseSite)
+
+  var id: ObjectIdentifier? {
+    if case .session(let model) = self { return ObjectIdentifier(model) }
+    return nil
   }
 }
 

@@ -52,11 +52,13 @@ struct TodayView: View {
   var client: APIClient
   var openSession: () -> Void
   var openBreak: (BookBreak) -> Void = { _ in }
+  var openCourse: () -> Void = {}
   var closed = 0
   @AppStorage("showStreak") private var showStreak = true
   @AppStorage(Pending.key) private var pendingJSON = "[]"
   @State private var progress: Progress?
   @State private var today: TodayStatus?
+  @State private var course: Course?
   @AppStorage("reminder.on") private var reminderOn = true
   @AppStorage("onecard.on") private var oneCardOn = false
   @AppStorage(OneCard.cardsKey) private var oneCards: Data?
@@ -89,6 +91,7 @@ struct TodayView: View {
             header
             if let error { ErrorNote(text: error) }
             if ungraded { ungradedRow }
+            if let course { courseRow(course) }
             ForEach(books) { b in
               BookCard(
                 book: b, busy: moving,
@@ -107,6 +110,7 @@ struct TodayView: View {
                   .accessibilityIdentifier("reviewBudget")
               }
               if p.lessonBar == nil, p.reviewMinutes == 0, pending.isEmpty, !ungraded,
+                course == nil,
                 books.allSatisfy({ $0.offered == nil })
               {
                 caughtUp
@@ -272,6 +276,21 @@ struct TodayView: View {
     .accessibilityIdentifier("review")
   }
 
+  func courseRow(_ course: Course) -> some View {
+    Button(action: openCourse) {
+      HStack(spacing: 12) {
+        IconTile(symbol: "book", fg: .sage, fill: .sageBg)
+        Text(course.button).font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.text1)
+          .multilineTextAlignment(.leading)
+        Spacer()
+        Image(systemName: "chevron.right").foregroundStyle(Color.text3)
+      }
+      .padding(.horizontal, 14).padding(.vertical, 12).card()
+    }
+    .buttonStyle(CardButtonStyle())
+    .accessibilityIdentifier("continueCourse")
+  }
+
   /// Answers the grader gave up on; a session opens with them.
   var ungradedRow: some View {
     Button(action: openSession) {
@@ -427,11 +446,13 @@ struct TodayView: View {
       let waiting = !((try? await client.needsGrade()) ?? []).isEmpty
       let shelf = try? await client.books()  // a server without books: no book card
       let day = try? await client.today()  // optional: Today still loads without it
+      let active = try? await client.course()  // none, or no answer: no button
       // Together: one update, not two. Rows that come and go (answers to grade, the
       // lesson card) move into place.
       withAnimation(Motion.change(reduce)) {
         progress = p
         today = day
+        course = active
         ungraded = waiting
         if let shelf { books = shelf }
         error = nil
@@ -441,6 +462,7 @@ struct TodayView: View {
     } catch is CancellationError {
     } catch let e as URLError where e.code == .cancelled {
     } catch {
+      course = nil
       self.error = "Can't reach learn: \(error.localizedDescription)"
     }
   }

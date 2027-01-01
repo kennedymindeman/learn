@@ -25,6 +25,9 @@ targets:
           - UIInterfaceOrientationPortrait
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.kennedymindeman.learn
+            CFBundleURLSchemes: [kennedylearn]
         NSMicrophoneUsageDescription: Learn records a spoken answer so your server can turn it into text.
     settings:
       base:
