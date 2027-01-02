@@ -95,6 +95,7 @@ extension View {
         LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
           .frame(height: 28)
       }
+      .ignoresSafeArea()  // the fade belongs at the scroll area's foot, below any padding there
     }
   }
 }
@@ -172,16 +173,17 @@ private struct Pressed: ViewModifier {
   }
 }
 
-/// The 50 pt full-width button: sage when it can act, dim when it can't. `quiet`: plain, beside
-/// another that is the main thing to do.
+/// The full-width button, 50 pt unless told otherwise: sage when it can act, dim when it can't.
+/// `quiet`: plain, beside another that is the main thing to do.
 struct PrimaryButtonStyle: ButtonStyle {
   var quiet = false
+  var height: CGFloat = 50
   @Environment(\.isEnabled) private var enabled
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(size: 17, weight: .semibold))
-      .frame(maxWidth: .infinity, minHeight: 50)
+      .frame(maxWidth: .infinity, minHeight: height)
       .foregroundStyle(!enabled ? Color.text3 : quiet ? .text1 : .onSage)
       .background(
         enabled && !quiet ? Color.sage : .s2,

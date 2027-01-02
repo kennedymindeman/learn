@@ -436,11 +436,17 @@ def fake_whisper(samples, prompt):
                 "end": len(samples) / speech.RATE,
             }
         ]
-    if "Follow-up card" in prompt:  # the reply to its follow-up, outside the count too
+    # A spoken answer, or the reply to a follow-up: outside the count too.
+    said = {
+        "Follow-up card": "billing.now",
+        "Polish card": "billing.now, because billing holds its own reference.",
+        "Reason long card": "billing.now, the name billing looks up.",
+    }
+    if heard := next((h for card, h in said.items() if card in prompt), None):
         time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
         return [
             {
-                "text": " billing.now",
+                "text": " " + heard,
                 "no_speech_prob": 0.01,
                 "compression_ratio": 1.3,
                 "avg_logprob": -0.2,

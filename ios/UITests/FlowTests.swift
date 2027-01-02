@@ -31,6 +31,14 @@ final class FlowTests: XCTestCase {
 
   func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
+  /// A question waiting for its answer: the box, or the options. Check answer shows only once
+  /// there is something to check.
+  var unanswered: XCUIElement {
+    app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier IN {'answerField', 'option'}")
+    ).firstMatch
+  }
+
   func text(_ s: String) -> XCUIElement {
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
   }
@@ -572,7 +580,7 @@ final class FlowTests: XCTestCase {
     }
     wait(el("review"), 45)
     el("review").tap()
-    wait(el("checkAnswer"))
+    wait(unanswered)
     if el("answerField").exists { type("Half an answer") } else { el("option").tap() }
     shot("s01-question-before-loss")
     app.terminate()
@@ -588,7 +596,7 @@ final class FlowTests: XCTestCase {
     shot("s03-back-on-today")
     relaunch()
     wait(el("targetField"))
-    XCTAssertFalse(el("checkAnswer").waitForExistence(timeout: 3))  // nothing saved to resume
+    XCTAssertFalse(unanswered.waitForExistence(timeout: 3))  // nothing saved to resume
   }
 
   var breakShots: Set<String> = []
@@ -672,7 +680,7 @@ final class FlowTests: XCTestCase {
         el("continue").tap()  // feedback left over from a relaunch
         continue
       }
-      guard el("checkAnswer").exists else { continue }
+      guard unanswered.exists else { continue }
       guard let (key, answer) = breakAnswers.first(where: { text($0.0).exists }) else {
         XCTFail("unknown question")
         return
@@ -680,7 +688,7 @@ final class FlowTests: XCTestCase {
       if key.hasPrefix("Who says it"), !relaunched {
         relaunched = true  // mid-break, after the guesses
         relaunch()
-        wait(el("checkAnswer"))
+        wait(unanswered)
         XCTAssertTrue(el("sessionTitle").label.hasPrefix("Vol. I, ch. 1–7"))
         shot("b21-relaunched-mid-break")
       }
@@ -695,10 +703,10 @@ final class FlowTests: XCTestCase {
       case "knighthood":
         el("mic").tap()
         wait(el("micStop"))
-        el("micStop").tap()
-        waitForAnswer("knighted")
+        el("micStop").tap()  // and it's sent
+        wait(el("reference"))
+        XCTAssertTrue(text("knighted").exists)
         shot("b14-recall-spoken")
-        check()
       case "Darcy started to notice":
         type(answer)
         shot("b13-recall-typed")
@@ -825,7 +833,7 @@ final class FlowTests: XCTestCase {
         el("continue").tap()  // feedback left over from a relaunch
         continue
       }
-      guard el("checkAnswer").exists else { continue }
+      guard unanswered.exists else { continue }
       guard let (key, answer) = answers.first(where: { text($0.0).exists }) else {
         XCTFail("unknown question")
         return
@@ -851,9 +859,12 @@ final class FlowTests: XCTestCase {
   }
 
   /// Speak the rest of the answer: the first transcription fails (fake_serve.py) and
-  /// keeps the typed text, the second hears nothing, the third adds what Whisper heard.
+  /// keeps the typed text, the second hears nothing, the third adds what Whisper heard and
+  /// sends it.
   func speak() {
     type("Because")
+    XCTAssertFalse(el("mic").exists)  // aside while the keyboard is up
+    app.buttons["Done"].firstMatch.tap()
     wait(el("mic"))
     shot("90-mic-idle")
     el("mic").tap()
@@ -877,9 +888,10 @@ final class FlowTests: XCTestCase {
     wait(el("micStop"))
     XCTAssertFalse(el("micNote").exists)  // cleared by the tap
     el("micStop").tap()
-    waitForAnswer("restores the original attribute")
+    wait(text("Because the context manager restores the original attribute"))
+    wait(el("continue"))
     XCTAssertFalse(text("Couldn't write that out").exists)
-    shot("94-mic-text-filled")
+    shot("94-mic-sent")
   }
 
   func question(_ key: String, _ answer: String, first: Bool) {
@@ -1015,7 +1027,6 @@ final class FlowTests: XCTestCase {
       el("continue").tap()
     case ("Why prefer", true):
       speak()
-      check()
       wait(text("Correct"))
       el("continue").tap()
     case ("Which import style", _):
