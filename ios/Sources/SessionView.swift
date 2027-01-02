@@ -1016,7 +1016,11 @@ private struct AnswerNotes: View {
   /// Say here that he canceled it: the mic's own place for that isn't on screen.
   var canceled = true
 
-  var error: String? { model.retryReason == nil ? model.error : nil }
+  /// Not one that help's own Try again shows, nor what the recording's says below.
+  var error: String? {
+    model.retryReason != nil || (model.canRetryRecording && model.error == SessionModel.notWritten)
+      ? nil : model.error
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -1027,6 +1031,15 @@ private struct AnswerNotes: View {
           .accessibilityIdentifier("micNote")
       }
       if let error { ErrorNote(text: error) }
+      if model.canRetryRecording {
+        HStack(spacing: 8) {
+          ErrorNote(text: SessionModel.notWritten)
+          Button("Try again") { Task { await model.retryRecording() } }
+            .buttonStyle(QuietButtonStyle(color: .sage))
+            .accessibilityHint("Writes out the same recording and sends it")
+            .accessibilityIdentifier("micRetry")
+        }
+      }
     }
     .onChange(of: model.micNote ?? error) { _, said in
       if let said { Voice.say(said) }

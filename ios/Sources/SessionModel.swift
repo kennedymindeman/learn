@@ -271,6 +271,18 @@ final class SessionModel: ObservableObject {
   @Published var micNote: String?
   static let nothingHeard = "Didn't catch anything. Try again."
   static let canceled = "Recording canceled. Nothing was sent."
+  static let notWritten = "Couldn't write that out. Try again, or type it."
+  /// The last recording, kept until it's written out, he cancels it or the card changes.
+  private struct Recording {
+    /// For the follow-up, not the question.
+    var reply: Bool
+    var endedAt: Double
+  }
+  private var recording: Recording?
+  /// It couldn't be written out.
+  @Published private var unwritten = false
+  /// Try again can write it out.
+  var canRetryRecording: Bool { unwritten && mic == .idle && !busy && replying == nil }
   let recorder: AudioRecorder
   /// What "I don't get this" is waiting on for the card on screen: "first" (an explanation
   /// card), a question's reason, "deeper <n>" or "ask". Next still works; a wait begun on
@@ -354,6 +366,7 @@ final class SessionModel: ObservableObject {
     self.recorder = recorder
     self.section = section
     snap = Self.saved()
+    recorder.discard()  // left by an app that was closed
   }
 
   static func saved(_ key: String = key) -> Snapshot? {
@@ -364,6 +377,7 @@ final class SessionModel: ObservableObject {
 
   /// Leave the session, open or never started, and keep what he typed.
   private func drop() {
+    cancelMic()
     if let s = snap ?? last {
       UserDefaults.standard.set(try? JSONEncoder().encode(s.unsent), forKey: Self.unsentKey)
     }
@@ -711,6 +725,7 @@ final class SessionModel: ObservableObject {
       let out = try await self.client.submit(
         s.sessionId, step: stepId, answer: text, client: client)
       if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: out.attemptId) }
+      dropRecording()
       update {
         $0.answer = text
         $0.submitted = out
@@ -724,6 +739,7 @@ final class SessionModel: ObservableObject {
       // Saved already; the first response was lost (timeout, relaunch). Show it.
       if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: aid) }
       let fb = try await self.client.feedback(aid)
+      dropRecording()
       update {
         $0.answer = fb.answer ?? text  // what was recorded, not what was resent
         $0.tapNotice = nil
@@ -920,14 +936,17 @@ final class SessionModel: ObservableObject {
     switch mic {
     case .idle:
       error = nil
+      failed = nil  // its error is gone, so its Try again goes too
       mic = .starting
       do {
         try await recorder.start()
         // Ended (or moved on) while the permission prompt was up: stop at once.
         guard mic == .starting else {
           _ = recorder.stop()
+          recorder.discard()
           return
         }
+        unwritten = false  // the new recording took its place
         if timing["first_input_at"] == nil {
           timing["first_input_at"] = monotonic()
         } else {
@@ -939,23 +958,42 @@ final class SessionModel: ObservableObject {
         self.error = error.localizedDescription
       }
     case .recording:
-      let stopped = monotonic()
-      let recordedStep = step?.stepId
-      let reply = snap?.submitted != nil
-      guard await transcribe(recorder.stop()) else {
-        if recordedStep == step?.stepId { interrupted = true }
-        return
-      }
-      if reply { return await sendReply() }
-      recordingEndedAt = stopped
-      await submit(snap?.draft ?? "")
+      let r = Recording(reply: snap?.submitted != nil, endedAt: monotonic())
+      await writeOut(r, recorder.stop())
     case .starting, .transcribing:
       break
     }
   }
 
+  /// Write the recording out, and send it.
+  private func writeOut(_ r: Recording, _ wav: Data?) async {
+    recording = r
+    let recordedStep = step?.stepId
+    guard await transcribe(wav) else {
+      if recordedStep == step?.stepId { interrupted = true }
+      return
+    }
+    if r.reply { return await sendReply() }
+    recordingEndedAt = r.endedAt
+    await submit(snap?.draft ?? "")
+  }
+
+  /// Try again after the recording couldn't be written out: the same one, sent once it is.
+  func retryRecording() async {
+    guard canRetryRecording, let recording else { return }
+    micNote = nil
+    await writeOut(recording, recorder.kept())
+  }
+
+  private func dropRecording() {
+    recording = nil
+    if unwritten { unwritten = false }
+    recorder.discard()
+  }
+
   /// Throw the recording away, or the words being written out from it. Nothing is sent.
   func cancelMic() {
+    defer { dropRecording() }
     guard mic != .idle else { return }
     if mic != .transcribing { _ = recorder.stop() }
     mic = .idle
@@ -971,7 +1009,8 @@ final class SessionModel: ObservableObject {
   }
 
   /// What Whisper heard goes after the text already in the box; true when it got there.
-  /// On a failure the box keeps what it had. Once the answer is in, the box is the follow-up's.
+  /// On a failure the box keeps what it had, and the recording is kept for Try again. Once the
+  /// answer is in, the box is the follow-up's.
   @discardableResult
   func transcribe(_ wav: Data?) async -> Bool {
     guard let stepId = step?.stepId else {
@@ -979,6 +1018,7 @@ final class SessionModel: ObservableObject {
       return false
     }
     guard let wav else {
+      dropRecording()
       mic = .idle
       micNote = Self.nothingHeard
       return false
@@ -987,9 +1027,11 @@ final class SessionModel: ObservableObject {
     let dropped = droppedRecordings
     mic = .transcribing
     error = nil
+    failed = nil
     do {
       let text = try await client.transcribe(stepId, wav: wav)
       guard dropped == droppedRecordings else { return false }  // moved on meanwhile
+      dropRecording()
       mic = .idle
       guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
         micNote = Self.nothingHeard
@@ -1011,10 +1053,12 @@ final class SessionModel: ObservableObject {
       return true
     } catch {
       guard dropped == droppedRecordings else { return false }
+      unwritten = recording != nil
       mic = .idle
       Logger(subsystem: "dev.kennedymindeman.learn", category: "mic")
         .error("transcription failed: \(error.localizedDescription, privacy: .public)")
-      self.error = "Couldn't write that out. Try again, or type it."
+      // Help that failed meanwhile has its error beside its own Try again.
+      if retryReason == nil { self.error = Self.notWritten }
       return false
     }
   }

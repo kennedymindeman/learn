@@ -157,16 +157,23 @@ final class FakeRecorder: AudioRecorder {
   var startDelay: Duration?
   /// The recording came back with no file.
   var nothing = false
+  var startError: Error?
+  /// The recording in the temporary files.
+  var file: Data?
   func start() async throws {
     log.append("start")
     if let startDelay { try? await Task.sleep(for: startDelay) }
+    if let startError { throw startError }
     log.append("started")
   }
   func stop() -> Data? {
     stops += 1
     log.append("stop")
-    return nothing ? nil : Data(count: 4)
+    file = nothing ? nil : Data(count: 4)
+    return file
   }
+  func kept() -> Data? { file }
+  func discard() { file = nil }
 }
 func question(step: Int, card: Int) -> Step {
   Step(

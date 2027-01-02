@@ -138,6 +138,139 @@ final class SpeakToSendTests: XCTestCase {
     }
   }
 
+  /// Words that couldn't be written out aren't lost: Try again writes out the same recording,
+  /// and sends it as if nothing had gone wrong.
+  func testTryAgainWritesOutTheSameRecording() async {
+    for followUp in [false, true] {
+      api.calls = []
+      api.sent = []
+      rec.log = []
+      let m = asked(followUp: followUp, typed: "I think")
+      XCTAssertFalse(m.canRetryRecording)
+      api.transcribes = [
+        .failure(URLError(.timedOut)), .failure(APIError.status(500, "x")), .success("billing.now"),
+      ]
+      api.submits = [ok]
+      api.replies = [.success(checking("I think billing.now"))]
+      await m.toggleMic()
+      await m.toggleMic()
+      XCTAssertTrue(m.canRetryRecording)
+      await m.retryRecording()
+      XCTAssertTrue(m.canRetryRecording)
+      XCTAssertEqual(sent, [])
+      XCTAssertNotNil(rec.file)
+      await m.retryRecording()
+      XCTAssertEqual(sent, [followUp ? "reply 8 I think billing.now" : "3 I think billing.now"])
+      XCTAssertEqual(transcribed, 3)
+      XCTAssertEqual(rec.log.filter { $0 == "start" }.count, 1)  // he spoke once
+      XCTAssertNil(m.error)
+      XCTAssertFalse(m.canRetryRecording)
+      XCTAssertNil(rec.file)
+      await m.end()
+    }
+  }
+
+  /// The kept recording goes once it is written out, canceled, replaced, or its card is done.
+  func testAKeptRecordingIsDropped() async {
+    func failed(followUp: Bool = false) async -> SessionModel {
+      let m = asked(followUp: followUp)
+      api.transcribes = [.failure(URLError(.timedOut))]
+      await m.toggleMic()
+      await m.toggleMic()
+      XCTAssertTrue(m.canRetryRecording)
+      XCTAssertNotNil(rec.file)
+      return m
+    }
+    func dropped(_ m: SessionModel, line: UInt = #line) {
+      XCTAssertFalse(m.canRetryRecording, line: line)
+      XCTAssertNil(rec.file, line: line)
+    }
+    // Nothing heard: written out, so nothing is left to try.
+    var m = await failed()
+    api.transcribes = [.success("")]
+    await m.retryRecording()
+    dropped(m)
+    XCTAssertEqual(m.micNote, "Didn't catch anything. Try again.")
+    // Canceled as it's tried again.
+    m = await failed()
+    api.transcribes = [.success("too late")]
+    api.beforeTranscribeReply = { [m] in m.cancelRecording() }
+    await m.retryRecording()
+    api.beforeTranscribeReply = nil
+    dropped(m)
+    XCTAssertEqual(sent, [])
+    // Spoken again.
+    m = await failed()
+    await m.toggleMic()
+    XCTAssertFalse(m.canRetryRecording)
+    m.cancelRecording()
+    dropped(m)
+    // Typed instead.
+    m = await failed()
+    api.submits = [ok]
+    await m.submit("typed instead")
+    dropped(m)
+    await m.end()
+    // The card changes.
+    m = await failed(followUp: true)
+    api.nexts = [.success(question(step: 4, card: 6))]
+    await m.next()
+    XCTAssertEqual(m.step?.stepId, 4)
+    dropped(m)
+    // The session ends.
+    m = await failed()
+    await m.end()
+    dropped(m)
+  }
+
+  /// A new recording that can't start leaves the one before to try again.
+  func testAKeptRecordingOutlivesAFailedStart() async {
+    let m = asked()
+    api.transcribes = [.failure(URLError(.timedOut)), .success("billing.now")]
+    api.submits = [ok]
+    await m.toggleMic()
+    await m.toggleMic()
+    rec.startError = URLError(.unknown)
+    await m.toggleMic()
+    XCTAssertEqual(m.mic, .idle)
+    XCTAssertTrue(m.canRetryRecording)
+    await m.retryRecording()
+    XCTAssertEqual(sent, ["3 billing.now"])
+    await m.end()
+  }
+
+  /// Help that failed has a Try again of its own: each error stays beside the one that retries it.
+  func testARecordingsErrorIsNotHelps() async {
+    let m = asked()
+    api.confusingError = URLError(.timedOut)
+    await m.dontGetIt("unclear")
+    XCTAssertEqual(m.retryReason, "unclear")
+    api.transcribes = [.failure(APIError.status(500, "x")), .failure(APIError.status(500, "x"))]
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(m.error, "Couldn't write that out. Try again, or type it.")
+    XCTAssertNil(m.retryReason)
+    XCTAssertTrue(m.canRetryRecording)
+    // And when help fails while the words are written out.
+    api.beforeTranscribeReply = { await m.dontGetIt("unclear") }
+    await m.retryRecording()
+    XCTAssertEqual(m.retryReason, "unclear")
+    XCTAssertEqual(m.error, URLError(.timedOut).localizedDescription)
+    XCTAssertTrue(m.canRetryRecording)
+  }
+
+  /// The real recorder's file is there to read again, and then gone.
+  func testTheRecorderKeepsItsFileUntilToldNotTo() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("answer.wav")
+    try Data("spoken".utf8).write(to: url)
+    let r = Recorder()
+    XCTAssertEqual(r.kept(), Data("spoken".utf8))
+    XCTAssertEqual(r.kept(), Data("spoken".utf8))
+    r.discard()
+    XCTAssertNil(r.kept())
+    XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+  }
+
   func testARecordingThatCameBackEmptySaysSo() async {
     let m = asked()
     rec.nothing = true

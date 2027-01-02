@@ -5,6 +5,9 @@ protocol AudioRecorder {
   func start() async throws
   /// The recording, or nil if there was none. Frees the audio session for other apps.
   func stop() -> Data?
+  /// The last recording again: it stays in the temporary files until `discard` or the next one.
+  func kept() -> Data?
+  func discard()
   /// How loud the mic is right now, 0 to 1.
   var level: Double { get }
 }
@@ -55,13 +58,17 @@ final class Recorder: AudioRecorder {
   }
 
   func stop() -> Data? {
-    if let canned { return FileManager.default.contents(atPath: canned) }
+    if canned != nil { return kept() }
     guard let r = recorder else { return nil }
     r.stop()
     recorder = nil
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    return try? Data(contentsOf: url)
+    return kept()
   }
+
+  func kept() -> Data? { FileManager.default.contents(atPath: canned ?? url.path) }
+
+  func discard() { try? FileManager.default.removeItem(at: url) }
 
   var level: Double {
     if canned != nil { return 0.6 }
