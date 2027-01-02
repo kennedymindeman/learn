@@ -134,6 +134,32 @@ final class GradingTests: XCTestCase {
     }
   }
 
+  /// A reply that failed is sent again, before its 20 seconds ran out or after: each send has
+  /// 20 of its own, and the first one's can't end the second's early.
+  func testAReplySentAgainHasItsOwnLimit() async throws {
+    for wait in [300, 700] {
+      api.calls = []
+      let m = await answered(followUp: true)
+      m.gradeLimit = .milliseconds(500)
+      m.setReply("billing.now")
+      let checking = probed("checking", answer: "billing.now")
+      api.replies = [.failure(URLError(.notConnectedToInternet)), .success(checking)]
+      await m.sendReply()
+      XCTAssertEqual(m.snap?.followUp, .open)
+      try await Task.sleep(for: .milliseconds(wait))
+      XCTAssertEqual(m.late, wait > 500)
+      api.feedbacks[7] = checking
+      api.beforeReplyReply = { await self.refused(m) }
+      await m.sendReply()
+      await refused(m)
+      try await Task.sleep(for: .milliseconds(300))
+      await refused(m)
+      try await until { m.late }
+      await allowed(m)
+      api.beforeReplyReply = nil
+    }
+  }
+
   func testTwoQuickTapsMoveOnOnce() async {
     let m = await answered(followUp: true)
     api.nexts.append(.success(question(step: 9, card: 9)))

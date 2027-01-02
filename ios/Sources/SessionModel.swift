@@ -305,6 +305,7 @@ final class SessionModel: ObservableObject {
   /// That took too long: he can move on without it.
   @Published var late = false
   private var awaited: String?
+  private var limit: Task<Void, Never>?
 
   /// Moving on waits for the grade of the answer on screen, or of his reply: it is on its way.
   var grading: Bool { grading(snap) }
@@ -319,15 +320,16 @@ final class SessionModel: ObservableObject {
   }
 
   /// Start the limit for this attempt's grade or its reply's check, once for each: asking for
-  /// it again doesn't make him wait again.
-  private func startLimit(_ aid: Int, reply: Bool) {
+  /// it again doesn't make him wait again. A reply sent again (`anew`) gets a limit of its own.
+  private func startLimit(_ aid: Int, reply: Bool, anew: Bool = false) {
     let what = "\(aid) \(reply)"
-    guard awaited != what else { return }
+    guard anew || awaited != what else { return }
     awaited = what
     late = false
-    Task { [weak self, gradeLimit] in
+    limit?.cancel()
+    limit = Task { [weak self, gradeLimit] in
       try? await Task.sleep(for: gradeLimit)
-      if let self, self.awaited == what { self.late = true }
+      if !Task.isCancelled { self?.late = true }
     }
   }
 
@@ -762,7 +764,7 @@ final class SessionModel: ObservableObject {
     guard !text.isEmpty else { return }
     error = nil
     replying = aid
-    startLimit(aid, reply: true)
+    startLimit(aid, reply: true, anew: true)
     posting = true
     replies += 1
     var fb = try? await client.answerFollowUp(aid, text)
