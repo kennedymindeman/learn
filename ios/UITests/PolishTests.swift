@@ -1046,7 +1046,7 @@ final class PolishTests: XCTestCase {
     wait(el("transcribing"))
     XCTAssertEqual(el("transcribing").frame, place)
     XCTAssertEqual(el("transcribing").label, "Writing it out")
-    XCTAssertFalse(el("micCancel").exists)
+    XCTAssertEqual(el("micCancel").frame, cancel)
     shot("\(tag)3-writing-it-out")
     wait(app.staticTexts["Correct"])
     XCTAssertTrue(app.staticTexts[heard].exists, "the result doesn't show what was heard")
@@ -1089,9 +1089,12 @@ final class PolishTests: XCTestCase {
     shot("m21-typed")
     el("mic").tap()
     wait(el("micCancel"))
-    el("micCancel").tap()
+    let cancel = el("micCancel").frame
+    tap(cancel)
+    tap(cancel)
     wait(el("mic"))
     XCTAssertFalse(el("micCancel").exists)
+    XCTAssertTrue(el("micCanceled").frame.contains(CGPoint(x: cancel.midX, y: cancel.midY)))
     Thread.sleep(forTimeInterval: 4)  // longer than the words take
     XCTAssertEqual(el("answerField").value as? String, "It is ")
     XCTAssertTrue(el("checkAnswer").isEnabled)
@@ -1108,7 +1111,115 @@ final class PolishTests: XCTestCase {
     endSession()
   }
 
+  /// A tap on a place, whatever is there by now.
+  func tap(_ place: CGRect) {
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
+  }
+
+  /// On a follow-up, Continue is off from the first tap on the mic until the reply is checked.
+  /// Cancel works while the words are written out too, and a second tap on it does nothing.
+  func testFollowUpRecordingKeepsContinueOff() {
+    openFollowUp()
+    if keyboard.exists { tapEmptySpace() }
+    wait(el("mic"))
+    let button = el("continue")
+    let place = button.frame
+    for written in [false, true] {
+      el("mic").tap()
+      wait(el("micStop"))
+      if written {
+        el("micStop").tap()
+        wait(el("transcribing"))
+      }
+      XCTAssertFalse(button.isEnabled)
+      XCTAssertEqual(button.frame, place)
+      let cancel = el("micCancel").frame
+      XCTAssertFalse(cancel.intersects(place), "Cancel is where Continue is")
+      if written { shot("m13-follow-up-cancel") }
+      tap(place)  // nothing
+      tap(cancel)
+      tap(cancel)
+      wait(el("micCanceled"))
+      XCTAssertTrue(button.isEnabled)
+      XCTAssertEqual(button.frame, place)
+      Thread.sleep(forTimeInterval: 4)  // longer than the words take
+      XCTAssertTrue(el("followUpQuestion").exists, "moved on, or sent the reply")
+      XCTAssertFalse(el("sendReply").exists)
+    }
+    shot("m14-follow-up-canceled")
+    endSession()
+  }
+
+  /// He leaves the app while he speaks. The recording stops, its words wait in the box, and a
+  /// line says why they weren't sent.
+  func testARecordingCutShort() {
+    openReview()
+    if el("clearAnswer").exists { el("clearAnswer").tap() }
+    el("mic").tap()
+    wait(el("micStop"))
+    XCUIDevice.shared.press(.home)
+    Thread.sleep(forTimeInterval: 2)
+    app.activate()
+    wait(el("micNote"))
+    XCTAssertEqual(el("micNote").label, "Your recording was cut short, so it wasn't sent.")
+    XCTAssertEqual(el("answerField").value as? String, heard)
+    XCTAssertTrue(el("mic").exists)
+    shot("m30-cut-short")
+    Thread.sleep(forTimeInterval: 2)
+    XCTAssertFalse(el("continue").exists, "it was sent")
+    el("checkAnswer").tap()
+    wait(app.staticTexts["Correct"])
+    XCTAssertTrue(app.staticTexts[heard].exists)
+    endSession()
+  }
+
+  /// The words couldn't be written out: Try again sends the same recording, one tap.
+  func testTryAgainAfterAFailedWriteOut() {
+    openReview()
+    if el("clearAnswer").exists { el("clearAnswer").tap() }
+    let place = el("mic").frame
+    post("fail-transcription")
+    el("mic").tap()
+    wait(el("micStop"))
+    el("micStop").tap()
+    wait(el("micRetry"))
+    XCTAssertTrue(text("Couldn't write that out. Try again, or type it.").exists)
+    XCTAssertEqual(el("mic").frame, place)
+    XCTAssertGreaterThanOrEqual(el("micRetry").frame.height.rounded(), 44)
+    XCTAssertTrue(el("answerField").isEnabled)
+    shot("m31-not-written-out")
+    el("micRetry").tap()
+    wait(el("transcribing"))
+    XCTAssertTrue(el("micCancel").exists)
+    wait(app.staticTexts["Correct"])
+    XCTAssertTrue(app.staticTexts[heard].exists)
+    endSession()
+  }
+
   // MARK: - #176: Continue waits for the grade, and a tap on it shows at once
+
+  /// The next card is there before the second tap of a double tap, which lands on its mic.
+  func testADoubleTapOnContinueStartsNoRecording() {
+    openReview()
+    post("slow-next", #"{"seconds": 0.2}"#)
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(app.staticTexts["Incorrect"])
+    let asked = el("prompt").label
+    let place = el("continue").frame
+    tap(place)
+    tap(place)
+    wait(unanswered)
+    post("slow-next", #"{"seconds": 0}"#)
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertNotEqual(el("prompt").label, asked)
+    XCTAssertTrue(el("mic").exists, "the second tap started a recording")
+    el("mic").tap()  // and a later one does
+    wait(el("micStop"))
+    el("micCancel").tap()
+    endSession()
+  }
 
   /// Grading, in Continue's place and size, until the grade shows. Then one tap shows a spinner
   /// while the next card is on its way, and more taps do nothing.
