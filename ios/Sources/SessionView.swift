@@ -1547,7 +1547,7 @@ private struct FeedbackView: View {
     }
     if failed { return "The grader didn't finish. Continue to see this card again." }
     if asked { return "One quick check before your result." }
-    if final == "again" {
+    if final == "again", !checking {  // while it's checked, the reply can still turn it
       return step.lessonBar != nil
         ? "You'll see this one again before the lesson ends."
         : "You'll see this one again in a few cards."

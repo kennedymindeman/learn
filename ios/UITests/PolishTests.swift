@@ -682,6 +682,7 @@ final class PolishTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["clock.now"].exists)
     XCTAssertFalse(el("continue").isEnabled)
     XCTAssertEqual(el("continue").label, "Grading")
+    XCTAssertFalse(text("see this one again").exists)  // not settled yet
     shot("q03-follow-up-checking")
     settled("Incorrect", reply: "clock.now")
     XCTAssertFalse(text("Also worth knowing").exists)
