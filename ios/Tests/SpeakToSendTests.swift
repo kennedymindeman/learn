@@ -559,6 +559,28 @@ final class SpeakToSendTests: XCTestCase {
     await m.end()
   }
 
+  /// An earlier answer's failed grade loads while he speaks: it waits for the next card, and
+  /// doesn't cover the question and its Stop and Cancel.
+  func testAnEarlierFailedGradeWaitsForTheRecording() async {
+    let m = asked()
+    let item = Ungraded(
+      attemptId: 2, prompt: "Old?", answer: "a", reference: "R", explanation: "")
+    api.ungraded = [item]
+    await m.toggleMic()
+    await m.loadUngraded()
+    XCTAssertEqual(m.snap?.ungraded, [])
+    api.transcribes = [.success("billing.now")]
+    api.submits = [ok]
+    api.feedbacks[7] = feedback(7)
+    await m.toggleMic()
+    XCTAssertEqual(sent, ["3 billing.now"])
+    await m.refresh(7)
+    api.nexts = [.success(question(step: 4, card: 6))]
+    await m.next()
+    XCTAssertEqual(m.snap?.ungraded, [item])
+    await m.end()
+  }
+
   /// Silence draws short bars, close speech tall ones.
   func testTheMeterCoversSpeech() {
     XCTAssertEqual(Recorder.share(ofPower: -160), 0)

@@ -509,7 +509,10 @@ final class SessionModel: ObservableObject {
   /// one card leaves them to a later one.
   func loadUngraded() async {
     guard snap?.single != true, let list = try? await client.needsGrade(),
-      snap?.single != true  // a tap began one meanwhile
+      snap?.single != true,  // a tap began one meanwhile
+      // They would cover the question he is speaking an answer to. They're asked for again as
+      // he moves on.
+      mic == .idle
     else { return }
     let here = snap?.submitted?.attemptId
     update { $0.ungraded = list.filter { $0.attemptId != here } }
