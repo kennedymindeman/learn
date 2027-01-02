@@ -66,6 +66,14 @@ final class PolishTests: XCTestCase {
 
   var keyboard: XCUIElement { app.keyboards.firstMatch }
 
+  /// The keyboard's top, counting the Done bar that floats above it and takes taps
+  /// (isHittable doesn't see it: it is in the keyboard's window).
+  var keyboardEdge: CGFloat {
+    ([keyboard.frame.minY]
+      + app.toolbars.allElementsBoundByIndex
+      .map(\.frame).filter { $0.height < 100 && $0.minY > 100 }.map(\.minY)).min()!
+  }
+
   func keyboardUp(file: StaticString = #filePath, line: UInt = #line) {
     wait(keyboard, 10, file: file, line: line)
   }
@@ -907,6 +915,7 @@ final class PolishTests: XCTestCase {
     let field = el("answerField")
     let checkButton = el("checkAnswer")
     answer("b")  // Check answer shows once there's something to check
+    Thread.sleep(forTimeInterval: 1.2)  // typing a shortcut hides the keyboard for a moment
     app.buttons["Done"].firstMatch.tap()
     gone(keyboard)
     app.swipeDown()
@@ -914,12 +923,7 @@ final class PolishTests: XCTestCase {
     func above(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
       keyboardUp(file: file, line: line)
       Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
-      // The keyboard's top, counting the Done bar that floats above it and takes taps
-      // (isHittable doesn't see it: it is in the keyboard's window).
-      let top =
-        ([keyboard.frame.minY]
-        + app.toolbars.allElementsBoundByIndex
-        .map(\.frame).filter { $0.height < 100 && $0.minY > 100 }.map(\.minY)).min()!
+      let top = keyboardEdge
       XCTAssertTrue(
         checkButton.isHittable, "\(what): Check answer not hittable", file: file, line: line)
       XCTAssertLessThanOrEqual(
@@ -1072,8 +1076,12 @@ final class PolishTests: XCTestCase {
   func testCancelRecording() {
     openReview()
     answer("It is ")
+    Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
     shot("m20-typing")
     XCTAssertTrue(el("checkAnswer").isHittable)
+    XCTAssertLessThanOrEqual(
+      el("checkAnswer").frame.maxY, keyboardEdge, "Check answer under the keyboard")
+    XCTAssertGreaterThanOrEqual(el("checkAnswer").frame.height.rounded(), 50)  // not cut off
     XCTAssertFalse(el("mic").exists, el("mic").debugDescription)
     tapEmptySpace()
     gone(keyboard)

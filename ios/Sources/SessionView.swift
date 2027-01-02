@@ -780,7 +780,7 @@ private struct QuestionView: View {
         } action: {
           areaEnd = $0
         }
-        .onChange(of: fieldHeight + checkHeight) {
+        .onChange(of: fieldHeight) {
           // A growing answer pushes Check answer down: keep it above the keyboard.
           guard focused else { return }
           withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
@@ -793,9 +793,9 @@ private struct QuestionView: View {
           keyboardTop =
             ($0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY ?? .infinity
         }
-        .task(id: [focused ? 1 : 0, areaEnd, keyboardTop]) {
+        .task(id: [focused ? 1 : 0, areaEnd, keyboardTop, checkHeight]) {
           // A long question pushes Check answer under the keyboard: bring it up with the field
-          // once the keyboard is in and has stopped changing size.
+          // once the keyboard is in and has stopped changing size, and as it first shows.
           guard focused else { return }
           try? await Task.sleep(for: .milliseconds(200))
           guard !Task.isCancelled else { return }
