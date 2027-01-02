@@ -695,6 +695,12 @@ private struct QuestionView: View {
 
   @State private var fieldHeight: CGFloat = 0
   @State private var checkHeight: CGFloat = 0
+  /// Where SwiftUI ends the scroll area for the keyboard, and where the keyboard, with its Done
+  /// bar, really starts.
+  @State private var areaEnd: CGFloat = 0
+  @State private var keyboardTop = CGFloat.infinity
+  /// The strip kept clear at the area's foot while he types.
+  @State private var strip: CGFloat = 56
   var inWords: Bool { step.type != "mc" }
   var typing: Bool { focused || asking }
   var micShown: Bool { inWords && MicDock<EmptyView>.shows(typing: typing, mic: model.mic) }
@@ -768,20 +774,36 @@ private struct QuestionView: View {
         .scrollDismissesKeyboard(.interactively)
         // The keyboard's Done bar floats over the visible area's foot and takes taps there:
         // while typing, that strip is kept clear, so Check answer can scroll above it.
-        .safeAreaPadding(.bottom, focused ? 56 : 0)
+        .safeAreaPadding(.bottom, focused ? strip : 0)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.frame(in: .global).maxY
+        } action: {
+          areaEnd = $0
+        }
         .onChange(of: fieldHeight + checkHeight) {
           // A growing answer pushes Check answer down: keep it above the keyboard.
           guard focused else { return }
           withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
         }
-        .onChange(of: focused) { _, on in
-          guard on else { return }
-          // A long question pushes Check answer under the keyboard: bring it up with the
-          // field once the keyboard is in, as Today does for Start lesson.
-          Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
-          }
+        // A long question pushes Check answer under the keyboard: bring it up with the field once
+        // the keyboard is in, as Today does for Start lesson.
+        .onReceive(
+          NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)
+        ) {
+          keyboardTop =
+            ($0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY ?? .infinity
+        }
+        .task(id: [focused ? 1 : 0, areaEnd, keyboardTop]) {
+          // A long question pushes Check answer under the keyboard: bring it up with the field
+          // once the keyboard is in and has stopped changing size.
+          guard focused else { return }
+          try? await Task.sleep(for: .milliseconds(200))
+          guard !Task.isCancelled else { return }
+          // iOS 27 leaves the Done bar, and some of the time the word suggestions too, out of the
+          // safe area.
+          strip = max(0, areaEnd - keyboardTop) + 12
+          await Task.yield()
+          withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
         }
       }
       if inWords { MicDock(model: model, typing: typing, asking: asking) { EmptyView() } }
