@@ -1202,7 +1202,6 @@ final class PolishTests: XCTestCase {
   /// The next card is there before the second tap of a double tap, which lands on its mic.
   func testADoubleTapOnContinueStartsNoRecording() {
     openReview()
-    post("slow-next", #"{"seconds": 0.2}"#)
     answer("no idea")
     el("checkAnswer").tap()
     wait(app.staticTexts["Incorrect"])
@@ -1211,7 +1210,6 @@ final class PolishTests: XCTestCase {
     tap(place)
     tap(place)
     wait(unanswered)
-    post("slow-next", #"{"seconds": 0}"#)
     Thread.sleep(forTimeInterval: 1)
     XCTAssertNotEqual(el("prompt").label, asked)
     XCTAssertTrue(el("mic").exists, "the second tap started a recording")

@@ -443,7 +443,7 @@ final class SessionModel: ObservableObject {
     arriving = true
     arrival?.cancel()
     arrival = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(400))
+      try? await Task.sleep(for: .milliseconds(450))
       if !Task.isCancelled { self?.arriving = false }
     }
   }
