@@ -116,8 +116,10 @@ final class PolishTests: XCTestCase {
         "Why should a test patch",
         "billing holds its own reference to now, so patching clock.now doesn't change the name billing looks up."
       ),
+      // Left by tests before. Answered wrong, they would come back before the one wanted.
+      ("Polish card", "billing.now, because billing holds its own reference to the function."),
     ]
-    let deadline = Date().addingTimeInterval(180)
+    let deadline = Date().addingTimeInterval(300)  // each grade is waited for
     while Date() < deadline {
       if text("earlier answer").exists {
         XCTAssertFalse(el("correctVerdict").exists)
