@@ -1007,6 +1007,7 @@ final class PolishTests: XCTestCase {
   {
     openReview(seed: seed, until: until)
     wait(el("mic"))
+    if el("clearAnswer").exists { el("clearAnswer").tap() }  // left unsent by a test before
     let place = el("mic").frame
     let screen = app.windows.firstMatch.frame
     XCTAssertGreaterThanOrEqual(place.height, 64)

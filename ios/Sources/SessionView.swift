@@ -958,12 +958,14 @@ private struct MicDock<Above: View>: View {
       } else {
         above
       }
-      MicButton(model: model, asking: asking)
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
-        .frame(height: shown ? nil : 0)
-        .opacity(shown ? 1 : 0)
-        .allowsHitTesting(shown)
-        .accessibilityHidden(!shown)
+      if shown {
+        MicButton(model: model, asking: asking)
+          .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+      } else if !asking {
+        Button("") { Task { await model.toggleMic() } }
+          .keyboardShortcut(MicButton.shortcut)
+          .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+      }
     }
   }
 }
@@ -991,6 +993,7 @@ private struct AnswerNotes: View {
 private struct MicButton: View {
   @ObservedObject var model: SessionModel
   var asking: Bool
+  static let shortcut = KeyboardShortcut("m", modifiers: [.command, .shift])
 
   /// The answer is on its way, spoken or typed.
   var sending: Bool { model.mic == .idle && model.busy && model.snap?.submitted == nil }
@@ -1023,7 +1026,7 @@ private struct MicButton: View {
       .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
     .buttonStyle(PrimaryButtonStyle(height: 72))
-    .keyboardShortcut(asking ? nil : KeyboardShortcut("m", modifiers: [.command, .shift]))
+    .keyboardShortcut(asking ? nil : Self.shortcut)
     .disabled(model.mic == .starting || model.mic == .transcribing || model.busy)
     .accessibilityLabel(
       sending
