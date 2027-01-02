@@ -141,8 +141,10 @@ final class FakeAPI: SessionAPI {
   }
   func continueLesson(from id: Int) async throws -> LessonStatus { lessons[id]! }
   var transcribes: [Result<String, Error>] = []
+  var beforeTranscribeReply: (() async -> Void)?
   func transcribe(_ step: Int, wav: Data) async throws -> String {
     calls.append("transcribe \(step) \(wav.count)")
+    await beforeTranscribeReply?()
     return try transcribes.removeFirst().get()
   }
 }
@@ -151,6 +153,8 @@ final class FakeRecorder: AudioRecorder {
   var log: [String] = []
   /// A start that takes this long, as the permission prompt can.
   var startDelay: Duration?
+  /// The recording came back with no file.
+  var nothing = false
   func start() async throws {
     log.append("start")
     if let startDelay { try? await Task.sleep(for: startDelay) }
@@ -159,7 +163,7 @@ final class FakeRecorder: AudioRecorder {
   func stop() -> Data? {
     stops += 1
     log.append("stop")
-    return Data(count: 4)
+    return nothing ? nil : Data(count: 4)
   }
 }
 func question(step: Int, card: Int) -> Step {
@@ -1035,15 +1039,17 @@ final class SessionModelTests: XCTestCase {
       let api = FakeAPI()
       api.nexts = [.success(question(step: 3, card: 5))]
       api.transcribes = [.success("spoken answer")]
-      api.submits = [submitted()]
+      api.submits = edited ? [.failure(URLError(.timedOut)), submitted()] : [submitted()]
       let m = SessionModel(client: api, recorder: FakeRecorder())
       await m.begin()
       await m.toggleMic()
       let recording = monotonic()
       await m.toggleMic()
       let transcribed = monotonic()
-      if edited { m.setDraft("spoken answer edited") }
-      await m.submit(m.snap!.draft)
+      if edited {
+        m.setDraft("spoken answer edited")
+        await m.submit(m.snap!.draft)
+      }
       let end = try XCTUnwrap(api.lastClient["recall_end_at"] as? Double)
       if edited {
         XCTAssertNil(api.lastClient["first_input_at"])

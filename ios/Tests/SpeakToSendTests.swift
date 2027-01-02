@@ -1,0 +1,256 @@
+import XCTest
+
+@testable import Learn
+
+/// #175: stopping the recording sends what was heard, on a question and on its follow-up.
+@MainActor
+final class SpeakToSendTests: XCTestCase {
+  let api = FakeAPI()
+  let rec = FakeRecorder()
+
+  override func setUp() { clear() }
+  override func tearDown() { clear() }
+
+  func clear() {
+    for k in [SessionModel.key, SessionModel.unsentKey] {
+      UserDefaults.standard.removeObject(forKey: k)
+    }
+  }
+
+  /// A question on screen, and with `followUp` its follow-up, open.
+  func asked(followUp: Bool = false, typed: String = "") -> SessionModel {
+    var snap = Snapshot(sessionId: 1, step: question(step: 3, card: 5))
+    if followUp {
+      snap.answer = "first answer"
+      snap.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
+      var fb = feedback(8, final: "again")
+      fb.probe = FollowUp(question: "Which name?", answer: nil, status: "open")
+      snap.feedback = fb
+      snap.reply = typed
+      api.feedbacks[8] = fb
+    } else {
+      snap.draft = typed
+    }
+    UserDefaults.standard.set(try! JSONEncoder().encode(snap), forKey: SessionModel.key)
+    return SessionModel(client: api, recorder: rec)
+  }
+
+  func checking(_ reply: String) -> Feedback {
+    var fb = feedback(8, final: "again")
+    fb.probe = FollowUp(question: "Which name?", answer: reply, status: "checking")
+    return fb
+  }
+
+  /// What reached the server, an answer or a reply.
+  var sent: [String] { api.sent + api.calls.filter { $0.hasPrefix("reply") } }
+  var transcribed: Int { api.calls.filter { $0.hasPrefix("transcribe") }.count }
+
+  let ok = Result<Submitted, Error>.success(
+    Submitted(attemptId: 7, reference: "R", explanation: "E"))
+
+  func testStoppingSendsOnce() async {
+    let m = asked()
+    api.transcribes = [.success("billing.now")]
+    api.submits = [ok]
+    await m.toggleMic()
+    XCTAssertEqual(m.mic, .recording)
+    XCTAssertEqual(sent, [])
+    await m.toggleMic()
+    XCTAssertEqual(sent, ["3 billing.now"])
+    XCTAssertEqual(m.snap?.answer, "billing.now")
+    XCTAssertEqual(api.lastClient["input_mode"] as? String, "whisper")
+    XCTAssertEqual(m.mic, .idle)
+    await m.end()
+  }
+
+  func testStoppingSendsAReplyOnce() async {
+    let m = asked(followUp: true)
+    api.transcribes = [.success("billing.now")]
+    api.replies = [.success(checking("billing.now"))]
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(sent, ["reply 8 billing.now"])
+    XCTAssertEqual(m.snap?.followUp, .checking)
+    await m.end()
+  }
+
+  /// Both taps land before the words are back.
+  func testADoubleTapOnStopSendsOnce() async {
+    for followUp in [false, true] {
+      api.calls = []
+      api.sent = []
+      let m = asked(followUp: followUp)
+      api.transcribes = [.success("billing.now")]
+      api.submits = [ok]
+      api.replies = [.success(checking("billing.now"))]
+      await m.toggleMic()
+      async let first: Void = m.toggleMic()
+      async let second: Void = m.toggleMic()
+      _ = await (first, second)
+      XCTAssertEqual(sent.count, 1)
+      XCTAssertEqual(transcribed, 1)
+      await m.end()
+    }
+  }
+
+  func testTypedTextGoesFirst() async {
+    let m = asked(typed: "Because")
+    api.transcribes = [.success("billing.now")]
+    api.submits = [ok]
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(sent, ["3 Because billing.now"])
+    await m.end()
+
+    api.sent = []
+    let f = asked(followUp: true, typed: "I think")
+    api.transcribes = [.success("billing.now")]
+    api.replies = [.success(checking("I think billing.now"))]
+    await f.toggleMic()
+    await f.toggleMic()
+    XCTAssertEqual(sent, ["reply 8 I think billing.now"])
+    await f.end()
+  }
+
+  /// Nothing heard, or the words couldn't be written out: a note, nothing sent, even with typed
+  /// text in the box, and the mic is ready again.
+  func testNothingHeardOrWrittenOutSendsNothing() async {
+    for followUp in [false, true] {
+      for heard in [
+        Result<String, Error>.success(""), .success(" \n"), .failure(APIError.status(500, "x")),
+      ] {
+        let m = asked(followUp: followUp, typed: "I think")
+        api.transcribes = [heard]
+        await m.toggleMic()
+        await m.toggleMic()
+        XCTAssertEqual(sent, [])
+        XCTAssertEqual(followUp ? m.snap?.reply : m.snap?.draft, "I think")
+        XCTAssertEqual(m.mic, .idle)
+        if case .success = heard {
+          XCTAssertEqual(m.micNote, "Didn't catch anything. Try again.")
+        } else {
+          XCTAssertEqual(m.error, "Couldn't write that out. Try again, or type it.")
+        }
+        await m.toggleMic()
+        XCTAssertEqual(m.mic, .recording)
+        await m.end()
+      }
+    }
+  }
+
+  func testARecordingThatCameBackEmptySaysSo() async {
+    let m = asked()
+    rec.nothing = true
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(m.micNote, "Didn't catch anything. Try again.")
+    XCTAssertEqual(m.mic, .idle)
+    XCTAssertEqual(api.calls, [])
+  }
+
+  func testCancelThrowsTheRecordingAway() async {
+    for followUp in [false, true] {
+      rec.stops = 0
+      let m = asked(followUp: followUp, typed: "I think")
+      await m.toggleMic()
+      m.cancelMic()
+      XCTAssertEqual(rec.stops, 1)
+      XCTAssertEqual(m.mic, .idle)
+      XCTAssertEqual(transcribed, 0)
+      XCTAssertEqual(sent, [])
+      XCTAssertEqual(followUp ? m.snap?.reply : m.snap?.draft, "I think")
+      XCTAssertNil(m.micNote)
+      XCTAssertNil(m.error)
+    }
+  }
+
+  /// He moved on, or the answer was settled another way, while the words were written out.
+  func testWordsForACardHeLeftAreDropped() async {
+    for failed in [false, true] {
+      let m = asked(followUp: true)
+      api.nexts = [.success(question(step: 4, card: 6))]
+      api.transcribes = [failed ? .failure(APIError.status(500, "x")) : .success("too late")]
+      api.beforeTranscribeReply = { await m.next() }
+      await m.toggleMic()
+      await m.toggleMic()
+      XCTAssertEqual(m.step?.stepId, 4)
+      XCTAssertEqual(sent, [])
+      XCTAssertEqual(m.snap?.draft, "")
+      XCTAssertNil(m.snap?.reply)
+      XCTAssertNil(m.error)
+      await m.end()
+    }
+  }
+
+  func testAMissRecordedMeanwhileDropsTheWords() async {
+    let m = asked()
+    api.transcribes = [.success("too late")]
+    api.confusings = [[]]
+    api.missed = Submitted(attemptId: 7, reference: "R", explanation: "E")
+    api.feedbacks[7] = feedback(7, final: "again")
+    api.beforeTranscribeReply = { await m.dontGetIt("unknown") }
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(sent, [])
+    XCTAssertEqual(m.snap?.answer, "I don't know")
+    XCTAssertEqual(m.snap?.draft, "")
+    XCTAssertEqual(m.mic, .idle)
+  }
+
+  /// The follow-up was settled on another device: the recording stops with it.
+  func testAFollowUpSettledElsewhereStopsTheRecording() async {
+    let m = asked(followUp: true)
+    await m.toggleMic()
+    var fb = feedback(8, final: "good")
+    fb.probe = FollowUp(question: "Which name?", answer: "billing.now", status: "right")
+    api.feedbacks[8] = fb
+    await m.refresh(8)
+    XCTAssertEqual(rec.stops, 1)
+    XCTAssertEqual(m.mic, .idle)
+  }
+
+  /// The words stay, and Check answer sends them again with the time he stopped speaking.
+  func testAFailedSendKeepsTheWords() async throws {
+    let m = asked()
+    api.transcribes = [.success("billing.now")]
+    api.submits = [.failure(URLError(.notConnectedToInternet)), ok]
+    await m.begin()
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(m.snap?.draft, "billing.now")
+    XCTAssertNil(m.snap?.submitted)
+    XCTAssertNotNil(m.error)
+    XCTAssertEqual(m.mic, .idle)
+    await m.submit(m.snap!.draft)
+    XCTAssertEqual(sent, ["3 billing.now", "3 billing.now"])
+    XCTAssertEqual(transcribed, 1)
+    XCTAssertEqual(api.lastClient["input_mode"] as? String, "whisper")
+    XCTAssertNotNil(m.snap?.submitted)
+    await m.end()
+  }
+
+  func testAFailedReplyKeepsTheWords() async {
+    let m = asked(followUp: true)
+    api.transcribes = [.success("billing.now")]
+    api.replies = [
+      .failure(URLError(.notConnectedToInternet)), .success(checking("billing.now")),
+    ]
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(m.snap?.reply, "billing.now")
+    XCTAssertEqual(m.snap?.followUp, .open)
+    XCTAssertEqual(m.error, "Couldn't send your reply. Try again.")
+    await m.sendReply()
+    XCTAssertEqual(sent, ["reply 8 billing.now", "reply 8 billing.now"])
+    XCTAssertEqual(transcribed, 1)
+    await m.end()
+  }
+
+  /// Silence draws short bars, close speech tall ones.
+  func testTheMeterCoversSpeech() {
+    XCTAssertEqual(Recorder.share(ofPower: -160), 0)
+    XCTAssertEqual(Recorder.share(ofPower: -50), 0)
+    XCTAssertEqual(Recorder.share(ofPower: -30), 0.5)
+    XCTAssertEqual(Recorder.share(ofPower: 0), 1)
+  }
+}

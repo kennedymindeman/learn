@@ -5,6 +5,12 @@ protocol AudioRecorder {
     func start() async throws
     /// The recording, or nil if there was none. Frees the audio session for other apps.
     func stop() -> Data?
+    /// How loud the mic is right now, 0 to 1.
+    var level: Double { get }
+}
+
+extension AudioRecorder {
+    var level: Double { 0 }
 }
 
 /// Records a spoken answer as 16 kHz mono 16-bit WAV, what the server's Whisper takes.
@@ -35,6 +41,7 @@ final class Recorder: AudioRecorder {
             let r = try AVAudioRecorder(url: url, settings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
                 AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false])
+            r.isMeteringEnabled = true
             guard r.record() else { throw Failure.failed }
             recorder = r
         } catch {
@@ -51,4 +58,14 @@ final class Recorder: AudioRecorder {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         return try? Data(contentsOf: url)
     }
+
+    var level: Double {
+        if canned != nil { return 0.6 }
+        guard let r = recorder else { return 0 }
+        r.updateMeters()
+        return Self.share(ofPower: r.averagePower(forChannel: 0))
+    }
+
+    /// Decibels as the meter shows them: a quiet room sits near -50, close speech near -10.
+    static func share(ofPower db: Float) -> Double { min(max((Double(db) + 50) / 40, 0), 1) }
 }
