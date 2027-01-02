@@ -41,7 +41,7 @@ struct SessionView: View {
             .padding(.horizontal, 16).padding(.top, 12)
             .accessibilityIdentifier("draftNotice")
             .onChange(of: notice, initial: true) {
-              AccessibilityNotification.Announcement(notice).post()
+              Voice.say(notice)
             }
         }
         ZStack {
@@ -218,13 +218,16 @@ private struct BottomButton: View {
   var disabled = false
   var asking = false
   var quiet = false
+  /// Tapped, and what it does is on its way.
+  var working = false
   var action: () -> Void
 
   var body: some View {
     Button(title, action: action)
       .keyboardShortcut(asking ? nil : KeyboardShortcut(.rightArrow, modifiers: .command))
-      .buttonStyle(PrimaryButtonStyle(quiet: quiet))
-      .disabled(disabled)
+      .buttonStyle(PrimaryButtonStyle(quiet: quiet, working: working))
+      .disabled(disabled || working)
+      .accessibilityValue(working ? "Loading" : "")
       .accessibilityIdentifier(id)
       .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
   }
@@ -280,7 +283,9 @@ private struct ReadingView: View {
       .fadesAtBottom()
       if let error = model.error { ErrorNote(text: error) }
       if step.kind == "explain" { DontGetIt(model: model, snap: snap).padding(.top, 8) }
-      BottomButton(title: "Next", id: "next", disabled: model.busy, asking: asking) {
+      BottomButton(
+        title: "Next", id: "next", disabled: model.busy, asking: asking, working: model.movingOn
+      ) {
         Task { await model.next() }
       }
     }
@@ -985,7 +990,7 @@ private struct AnswerNotes: View {
       if let error { ErrorNote(text: error) }
     }
     .onChange(of: model.micNote ?? error) { _, said in
-      if let said { AccessibilityNotification.Announcement(said).post() }
+      if let said { Voice.say(said) }
     }
   }
 }
@@ -1040,11 +1045,12 @@ private struct MicButton: View {
         ? "mic"
         : model.mic == .starting
           ? "micStarting"
-          : model.mic == .recording ? "micStop" : "transcribing")
+          : model.mic == .recording ? "micStop" : "transcribing"
+    )
     .sensoryFeedback(.success, trigger: model.mic) { $0 == .recording && $1 == .transcribing }
     .onChange(of: model.mic) { _, mic in
       // Not as recording starts: it would be in the recording.
-      if mic == .transcribing { AccessibilityNotification.Announcement("Writing it out").post() }
+      if mic == .transcribing { Voice.say("Writing it out") }
     }
   }
 }
@@ -1113,7 +1119,9 @@ private struct GuessView: View {
       }
       .fadesAtBottom()
       if picked != nil {
-        BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+        BottomButton(
+          title: "Continue", id: "continue", disabled: model.busy, working: model.movingOn
+        ) {
           Task { await model.next() }
         }
       }
@@ -1189,7 +1197,9 @@ private struct HeldGuessView: View {
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
       }
       .fadesAtBottom()
-      BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+      BottomButton(
+        title: "Continue", id: "continue", disabled: model.busy, working: model.movingOn
+      ) {
         Task { await model.next() }
       }
     }
@@ -1215,7 +1225,9 @@ private struct GuessesView: View {
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 32)
       }
       .fadesAtBottom()
-      BottomButton(title: "Next", id: "next", disabled: model.busy) { Task { await model.next() } }
+      BottomButton(title: "Next", id: "next", disabled: model.busy, working: model.movingOn) {
+        Task { await model.next() }
+      }
     }
   }
 
@@ -1323,6 +1335,9 @@ private struct FeedbackView: View {
   var asked: Bool { snap?.followUp == .open && model.replying != snap?.submitted?.attemptId }
   var checking: Bool { snap?.followUp != nil && !asked }
   var unavailable: Bool { model.feedbackUnavailable && !asked }
+  var grading: Bool { model.grading(snap) }
+  /// The grade took too long to keep waiting for.
+  var slow: Bool { model.late && pending && !asked }
   var color: Color { shown == nil ? .text2 : wrong ? .coral : .sage }
   var fill: Color { shown == nil ? .s1 : wrong ? .coralBg : .sageBg }
   var stroke: Color { shown == nil ? .line : wrong ? .coralLine : .sageLine }
@@ -1364,9 +1379,9 @@ private struct FeedbackView: View {
 
   var next: some View {
     BottomButton(
-      title: "Continue", id: "continue",
-      disabled: model.busy || tutorOpen || model.explaining == "ask",
-      asking: asking || tutorOpen, quiet: asked
+      title: grading ? "Grading" : "Continue", id: "continue",
+      disabled: model.busy || grading || tutorOpen || model.explaining == "ask",
+      asking: asking || tutorOpen, quiet: asked, working: model.movingOn
     ) {
       Task { await model.next() }
     }
@@ -1437,6 +1452,11 @@ private struct FeedbackView: View {
     .scrollDismissesKeyboard(.interactively)
     .scrollIndicatorsFlash(onAppear: true)
     .sensoryFeedback(trigger: shown) { Feedback.haptic(from: $0, to: $1) }
+    .task(id: spoken) {
+      // What it settles on: one change can draw twice. Nothing as the card leaves.
+      try? await Task.sleep(for: .milliseconds(100))
+      if !Task.isCancelled, model.snap?.submitted != nil { Voice.say(spoken) }
+    }
   }
 
   /// The follow-up, asked in place of the result.
@@ -1500,19 +1520,34 @@ private struct FeedbackView: View {
   }
 
   var footnote: String? {
-    if unavailable { return "You can still move on. Your answer was saved." }
+    if unavailable || slow {
+      return "Your answer is saved. The grade will come later, so you can move on."
+    }
     if failed { return "The grader didn't finish. Continue to see this card again." }
     if asked { return "One quick check before your result." }
-    if checking { return "You can move on now. Your reply still counts." }
     if final == "again" {
       return step.lessonBar != nil
         ? "You'll see this one again before the lesson ends."
         : "You'll see this one again in a few cards."
     }
-    if pending {
-      return "Your grade arrives in a moment. You can move on now; it applies when it lands."
-    }
     return nil
+  }
+
+  var status: String {
+    asked
+      ? "One quick follow-up"
+      : unavailable
+        ? "Couldn't load your grade"
+        : failed
+          ? "Couldn't check this answer"
+          : shown ?? (checking ? "Checking your follow-up" : "Checking your answer")
+  }
+
+  /// Read out as it changes: that it's grading, then the result, or that he can move on without.
+  var spoken: String {
+    grading
+      ? "Grading. \(status)"
+      : unavailable || slow ? "\(status). \(footnote ?? "")" : status
   }
 
   @ViewBuilder var verdict: some View {
@@ -1538,16 +1573,7 @@ private struct FeedbackView: View {
       }
       .frame(width: 32, height: 32)
       // One label that swaps at once: two words fading over each other read as garble.
-      Text(
-        asked
-          ? "One quick follow-up"
-          : unavailable
-            ? "Couldn't load your grade"
-            : failed
-              ? "Couldn't check this answer"
-              : shown ?? (checking ? "Checking your follow-up" : "Checking your answer")
-      )
-      .contentTransition(.identity)
+      Text(status).contentTransition(.identity)
     }
     .font(.system(size: 20, weight: .bold))
     .foregroundStyle(asked ? Color.text1 : color)
@@ -1851,7 +1877,9 @@ private struct UngradedView: View {
         }
         .padding(.horizontal, 16).padding(.top, 10)
       }
-      BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+      BottomButton(
+        title: "Continue", id: "continue", disabled: model.busy, working: model.movingOn
+      ) {
         Task { await model.gradeLater(item.attemptId) }
       }
     }

@@ -255,7 +255,11 @@ final class SessionModel: ObservableObject {
 
   @Published var snap: Snapshot?
   @Published var error: String?
-  @Published var busy = false
+  @Published var busy = false {
+    didSet { if !busy, movingOn { movingOn = false } }
+  }
+  /// Continue was tapped, and the next card is on its way.
+  @Published private(set) var movingOn = false
   /// The server lost the session: the screen closes back to Today.
   @Published var gone = false
   /// The answer box's mic: recording, then waiting on the server's Whisper.
@@ -292,6 +296,39 @@ final class SessionModel: ObservableObject {
   private var replies = 0
   private var afterRead: [Int: () async -> Void] = [:]
   @Published private(set) var feedbackUnavailable = false
+  /// How long Continue waits for a grade, or for the check of a reply. `-gradeLimit <seconds>`
+  /// at launch shortens it for the UI tests.
+  var gradeLimit = Duration.seconds(
+    UserDefaults.standard.object(forKey: "gradeLimit") == nil
+      ? 20 : UserDefaults.standard.double(forKey: "gradeLimit"))
+  /// That took too long: he can move on without it.
+  @Published var late = false
+  private var awaited: String?
+
+  /// Moving on waits for the grade of the answer on screen, or of his reply: it is on its way.
+  var grading: Bool { grading(snap) }
+
+  /// The same for the card as a view last drew it.
+  func grading(_ drawn: Snapshot?) -> Bool {
+    guard !late, !feedbackUnavailable, let s = drawn, let aid = s.submitted?.attemptId,
+      s.step?.isGuess != true
+    else { return false }
+    return replying == aid
+      || (s.followUp != .open && s.verdict == nil && s.feedback?.needsGrade != true)
+  }
+
+  /// Start the limit for this attempt's grade or its reply's check, once for each: asking for
+  /// it again doesn't make him wait again.
+  private func startLimit(_ aid: Int, reply: Bool) {
+    let what = "\(aid) \(reply)"
+    guard awaited != what else { return }
+    awaited = what
+    late = false
+    Task { [weak self, gradeLimit] in
+      try? await Task.sleep(for: gradeLimit)
+      if let self, self.awaited == what { self.late = true }
+    }
+  }
 
   /// The book section whose break to start; nil for a normal session.
   private var section: BookBreak?
@@ -395,7 +432,7 @@ final class SessionModel: ObservableObject {
       snap = nil
     }
     if let s = snap, s.step != nil {
-      if let aid = s.submitted?.attemptId { poll(aid) }
+      if let aid = s.submitted?.attemptId { poll(aid, reply: s.followUp == .checking) }
       markRendered()
       interrupted = true  // restored card, original reading time unknown
     } else if snap != nil {
@@ -449,6 +486,7 @@ final class SessionModel: ObservableObject {
 
   func gradeLater(_ attempt: Int, _ grade: String? = nil) async {
     guard !busy else { return }
+    movingOn = true
     if deferUntilRead(attempt, { await self.gradeLater(attempt, grade) }) { return }
     await run {
       _ = try await self.saveGrade(attempt, grade)
@@ -484,10 +522,12 @@ final class SessionModel: ObservableObject {
     if done { await next() }
   }
 
-  /// Move on: the grade, pending or not, applies on the server once it exists.
+  /// Move on, once the grade is in or he has waited long enough for it: a late one applies
+  /// on the server when it lands.
   func next() async {
-    guard !busy else { return }  // a second tap while one is in flight
+    guard !busy, !grading else { return }  // busy: a second tap while one is in flight
     guard explaining != "ask" || snap?.submitted == nil else { return }
+    movingOn = true
     if posting {
       busy = true
       afterPost = { await self.next() }
@@ -689,7 +729,7 @@ final class SessionModel: ObservableObject {
         $0.feedback = fb
         if let card = $0.step?.cardId { $0.clearDraft(for: card) }
       }
-      if fb.settling { poll(aid) }
+      if fb.settling { poll(aid, reply: snap?.followUp == .checking) }
     } catch APIError.status(409, _) {
       update { $0.rejectAnswer(answer) }
       try await advance()
@@ -721,6 +761,7 @@ final class SessionModel: ObservableObject {
     guard !text.isEmpty else { return }
     error = nil
     replying = aid
+    startLimit(aid, reply: true)
     posting = true
     replies += 1
     var fb = try? await client.answerFollowUp(aid, text)
@@ -757,7 +798,7 @@ final class SessionModel: ObservableObject {
 
   /// The attempt on screen as the server has it, followed until it settles.
   private func show(_ fb: Feedback, for aid: Int) {
-    if fb.probe?.status == "checking" { poll(aid) }
+    if fb.probe?.status == "checking" { poll(aid, reply: true) }
     if fb.probe?.status != "open" { cancelMic() }  // answered or closed elsewhere
     update(animated: true) { $0.feedback = fb }
   }
@@ -770,8 +811,10 @@ final class SessionModel: ObservableObject {
     return max(.zero, .seconds(1) - elapsed)
   }
 
-  /// Fetch the grade at most once a second while this attempt is on screen.
-  private func poll(_ aid: Int) {
+  /// Fetch the grade, or with `reply` its check, at most once a second while this attempt is
+  /// on screen.
+  private func poll(_ aid: Int, reply: Bool = false) {
+    startLimit(aid, reply: reply)
     guard polling != aid else { return }
     polling = aid
     feedbackUnavailable = false
@@ -795,7 +838,7 @@ final class SessionModel: ObservableObject {
   }
 
   func retryFeedback() {
-    if let aid = snap?.submitted?.attemptId { poll(aid) }
+    if let aid = snap?.submitted?.attemptId { poll(aid, reply: snap?.followUp == .checking) }
   }
 
   /// Let a poll finish before changing the same attempt. A successful Continue on

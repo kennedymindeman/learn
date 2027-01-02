@@ -38,6 +38,15 @@ final class PolishTests: XCTestCase {
     ).firstMatch
   }
 
+  /// Tap Continue once the grade is in: until then it says Grading and takes no taps.
+  func moveOn(file: StaticString = #filePath, line: UInt = #line) {
+    let ready = NSPredicate(format: "label == 'Continue' AND enabled == true")
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: el("continue"))], timeout: 45),
+      .completed, "Continue never came", file: file, line: line)
+    el("continue").tap()
+  }
+
   func text(_ s: String) -> XCUIElement {
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
   }
@@ -78,11 +87,11 @@ final class PolishTests: XCTestCase {
 
   /// POST to one of fake_serve's /test/ switches; its JSON reply.
   @discardableResult
-  func post(_ path: String) -> [String: Any] {
+  func post(_ path: String, _ body: String = "{}") -> [String: Any] {
     var req = URLRequest(url: URL(string: "\(base)/test/\(path)")!)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.httpBody = Data("{}".utf8)
+    req.httpBody = Data(body.utf8)
     var out: [String: Any] = [:]
     let done = expectation(description: "POST /test/\(path)")
     URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -112,15 +121,14 @@ final class PolishTests: XCTestCase {
     while Date() < deadline {
       if text("earlier answer").exists {
         XCTAssertFalse(el("correctVerdict").exists)
-        el("continue").tap()
+        moveOn()
         continue
       }
       guard unanswered.waitForExistence(timeout: 2) else { continue }
       if text(until).exists { return }
       answer(seeded.first { text($0.0).exists }?.1 ?? "no idea")
       el("checkAnswer").tap()
-      wait(el("continue"))
-      el("continue").tap()
+      moveOn()
     }
     XCTFail("no \(until) came up")
   }
@@ -402,7 +410,7 @@ final class PolishTests: XCTestCase {
     answer("no idea")
     el("checkAnswer").tap()
     wait(text("Incorrect"))
-    el("continue").tap()
+    moveOn()
     wait(el("oneMore"))
     XCTAssertTrue(text("That was your one card.").exists)
     shot("p05-done")
@@ -670,12 +678,13 @@ final class PolishTests: XCTestCase {
     wait(text("Checking your follow-up"))
     XCTAssertFalse(el("reference").exists)
     XCTAssertTrue(app.staticTexts["clock.now"].exists)
-    XCTAssertTrue(el("continue").isEnabled)
+    XCTAssertFalse(el("continue").isEnabled)
+    XCTAssertEqual(el("continue").label, "Grading")
     shot("q03-follow-up-checking")
     settled("Incorrect", reply: "clock.now")
     XCTAssertFalse(text("Also worth knowing").exists)
     shot("q04-wrong-follow-up")
-    el("continue").tap()
+    moveOn()
     gone(el("reference"))
     endSession()
   }
@@ -699,7 +708,7 @@ final class PolishTests: XCTestCase {
     settled("Correct", reply: "billing.now")
     XCTAssertTrue(text("Also worth knowing: a from-import").exists)
     shot("q05-correct")
-    el("continue").tap()
+    moveOn()
     gone(el("reference"))
     endSession()
     openReview(seed: "follow-up-card", until: "Follow-up card")
@@ -709,7 +718,7 @@ final class PolishTests: XCTestCase {
     XCTAssertFalse(el("followUpQuestion").exists)
     XCTAssertEqual(el("reason").label, "Misses that the module holds its own name.")
     shot("q06-incorrect")
-    el("continue").tap()
+    moveOn()
     endSession()
   }
 
@@ -723,15 +732,16 @@ final class PolishTests: XCTestCase {
     app.launch()
     settled("Incorrect", reply: "Skipped")
     XCTAssertFalse(el("followUpQuestion").exists)
-    el("continue").tap()
+    moveOn()
     gone(el("reference"))
     endSession()
   }
 
-  /// Continue with the question open, then with the reply being checked.
+  /// Continue with the question open, then with the reply being checked, once that took too long.
   func testFollowUpContinue() {
+    app.launchArguments += ["-gradeLimit", "1"]
     openFollowUp()
-    el("continue").tap()
+    moveOn()
     gone(el("followUpQuestion"))
     endSession()
     openFollowUp()
@@ -739,7 +749,7 @@ final class PolishTests: XCTestCase {
     el("followUpField").typeText("billing.now")
     el("sendReply").tap()
     wait(text("Checking your follow-up"))
-    el("continue").tap()
+    moveOn()
     gone(text("Checking your follow-up"))
     endSession()
   }
@@ -763,11 +773,11 @@ final class PolishTests: XCTestCase {
     while !(reworded && contrast && book), Date() < deadline {
       if text("earlier answer").exists {
         XCTAssertFalse(el("correctVerdict").exists)
-        el("continue").tap()
+        moveOn()
         continue
       }
       guard unanswered.waitForExistence(timeout: 2) else {
-        if el("continue").exists { el("continue").tap() }
+        if el("continue").exists { moveOn() }
         continue
       }
       if text("Reason book card").exists, !book {
@@ -791,8 +801,7 @@ final class PolishTests: XCTestCase {
         answer("no idea")
       }
       el("checkAnswer").tap()
-      wait(el("continue"))
-      el("continue").tap()
+      moveOn()
     }
     XCTAssertTrue(
       reworded && contrast && book, "reworded \(reworded), contrast \(contrast), book \(book)")
@@ -828,7 +837,7 @@ final class PolishTests: XCTestCase {
     XCTAssertFalse(text("Put plainly").exists)
     el("originalWording").tap()
     wait(text("Put plainly"))
-    el("continue").tap()
+    moveOn()
   }
 
   func obviousAfterAnswering(_ tag: String, reduce: Bool) {
@@ -859,7 +868,7 @@ final class PolishTests: XCTestCase {
     wait(el("cardAdded"))
     XCTAssertFalse(el("addCard").exists)
     shot("\(tag)05-contrast-added")
-    el("continue").tap()
+    moveOn()
   }
 
   /// Asking the tutor after a miss keeps the original outcome and the background card.
@@ -882,7 +891,7 @@ final class PolishTests: XCTestCase {
     XCTAssertTrue(text("Incorrect").exists)
     XCTAssertTrue(el("offeredCard").exists)
     shot("\(tag)08-dont-know-tutor")
-    el("continue").tap()
+    moveOn()
   }
 
   /// A 60-word question: with the keyboard up, the answer box and Check answer sit above it,
@@ -1085,6 +1094,58 @@ final class PolishTests: XCTestCase {
     app.typeKey("m", modifierFlags: [.command, .shift])
     wait(app.staticTexts["Correct"])
     XCTAssertTrue(app.staticTexts["It is \(heard)"].exists)
+    endSession()
+  }
+
+  // MARK: - #176: Continue waits for the grade, and a tap on it shows at once
+
+  /// Grading, in Continue's place and size, until the grade shows. Then one tap shows a spinner
+  /// while the next card is on its way, and more taps do nothing.
+  func testContinueWaitsForTheGrade() {
+    openReview()
+    answer("no idea")
+    el("checkAnswer").tap()
+    let button = el("continue")
+    wait(button)
+    XCTAssertEqual(button.label, "Grading")
+    XCTAssertFalse(button.isEnabled)
+    XCTAssertFalse(text("move on").exists)
+    let place = button.frame
+    shot("g01-grading")
+    XCTAssertEqual(button.label, "Grading")
+    button.tap()  // nothing
+    wait(app.staticTexts["Incorrect"])
+    XCTAssertEqual(button.label, "Continue")
+    XCTAssertTrue(button.isEnabled)
+    XCTAssertEqual(button.frame, place)
+    shot("g02-graded")
+    let asked = el("prompt").label
+    post("slow-next", #"{"seconds": 4}"#)
+    button.tap()
+    XCTAssertEqual(button.value as? String, "Loading")
+    XCTAssertFalse(button.isEnabled)
+    XCTAssertEqual(el("prompt").label, asked)
+    shot("g03-continue-tapped")
+    button.tap()
+    wait(unanswered)
+    post("slow-next", #"{"seconds": 0}"#)
+    XCTAssertNotEqual(el("prompt").label, asked)
+    endSession()
+  }
+
+  /// A grade that takes too long gives Continue back, and says so.
+  func testContinueWithoutASlowGrade() {
+    app.launchArguments += ["-gradeLimit", "2"]
+    openReview()
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(el("continue"))
+    XCTAssertEqual(el("continue").label, "Grading")
+    wait(text("Your answer is saved. The grade will come later"), 10)
+    XCTAssertTrue(text("Checking your answer").exists)
+    shot("g04-slow-grade")
+    moveOn()
+    gone(text("Checking your answer"))
     endSession()
   }
 

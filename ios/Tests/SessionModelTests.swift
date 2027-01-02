@@ -3,6 +3,8 @@ import XCTest
 /// A scripted server: each call takes the next canned reply for its endpoint.
 @testable import Learn
 
+/// On the main actor, as the model is: off it, a poll and a test appended to `calls` at once.
+@MainActor
 final class FakeAPI: SessionAPI {
   var nexts: [Result<Step, Error>] = []
   var submits: [Result<Submitted, Error>] = []
@@ -392,6 +394,7 @@ final class SessionModelTests: XCTestCase {
     snap.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
     UserDefaults.standard.set(try! JSONEncoder().encode(snap), forKey: SessionModel.key)
     let m = SessionModel(client: api, recorder: FakeRecorder())
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertEqual(m.snap?.gradesPending, [8])
     XCTAssertFalse(m.checking)
@@ -751,6 +754,7 @@ final class SessionModelTests: XCTestCase {
     let m = model(api, on: question(step: 3, card: 5))
     m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
     m.snap?.feedback = feedback(8, final: nil)
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertEqual(m.step?.done, true)
     api.feedbacks[8] = feedback(8, final: nil)
@@ -902,6 +906,7 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(m.snap?.feedback?.gradeStatus, "pending")
     api.nexts = [.failure(APIError.needsGrade(7))]
     api.feedbacks[7] = nil
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertNotNil(m.error)
     XCTAssertTrue(m.feedbackUnavailable)
@@ -927,6 +932,7 @@ final class SessionModelTests: XCTestCase {
     api.nexts = [.failure(APIError.needsGrade(8)), .success(question(step: 7, card: 6))]
     api.beforeFeedbackReply = {
       api.beforeFeedbackReply = nil
+      m.late = true  // the 20-second way out
       await m.next()
       XCTAssertEqual(api.calls.filter { $0 == "feedback 8" }.count, 1)
       XCTAssertTrue(api.sentGrades.isEmpty)
@@ -1001,6 +1007,7 @@ final class SessionModelTests: XCTestCase {
       } else {
         api.nexts.insert(.failure(APIError.needsGrade(8)), at: 0)
       }
+      m.late = true  // the 20-second way out
       await m.next()
       XCTAssertNil(m.error)
       XCTAssertEqual(api.sentGrades, ["again"])
@@ -1290,6 +1297,7 @@ final class SessionModelTests: XCTestCase {
     await m.helped(m.snap!.reworded!)
     XCTAssertEqual(m.snap?.reworded?.helped, true)
     api.nexts = [.success(question(step: 4, card: 6))]
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertNil(m.snap?.reworded)
   }
@@ -1389,6 +1397,7 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(m.snap?.retellings?.map(\.text), ["A case"])
     XCTAssertEqual(m.snap?.reworded?.text, "Plainer?")
     api.nexts = [.success(question(step: 4, card: 6))]
+    await m.refresh(7)  // the grade arrives
     await m.next()
     XCTAssertNil(m.snap?.tried)
     XCTAssertNil(m.retryReason)

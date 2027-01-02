@@ -54,6 +54,9 @@ struct TodayView: View {
   var openBreak: (BookBreak) -> Void = { _ in }
   var openCourse: () -> Void = {}
   var closed = 0
+  /// A session or course is over it: no reloads, which would compete with his next card for
+  /// the server.
+  var covered = false
   @AppStorage("showStreak") private var showStreak = true
   @AppStorage(Pending.key) private var pendingJSON = "[]"
   @State private var progress: Progress?
@@ -142,7 +145,7 @@ struct TodayView: View {
     .onChange(of: reminderOn) { _, _ in
       Task { reminderDenied = !(await Reminder.refresh(client)) }
     }
-    .task { await pollPending() }
+    .task(id: covered) { if !covered { await pollPending() } }
     .sheet(item: $lookingUp) { b in LookupSheet(model: LookupModel(api: client, book: b.bookId)) }
   }
 
@@ -447,6 +450,7 @@ struct TodayView: View {
       let shelf = try? await client.books()  // a server without books: no book card
       let day = try? await client.today()  // optional: Today still loads without it
       let active = try? await client.course()  // none, or no answer: no button
+      try Task.checkCancellation()  // covered meanwhile: those are blanks, not answers
       // Together: one update, not two. Rows that come and go (answers to grade, the
       // lesson card) move into place.
       withAnimation(Motion.change(reduce)) {
@@ -515,8 +519,6 @@ struct TodayView: View {
     }
   }
 
-  /// Poll every lesson still being written; a ready one leaves the list and shows up
-  /// as the lesson card.
   /// Poll every lesson still being written, for as long as Today is on screen; a ready
   /// one leaves the list and shows up as the lesson card. One long-lived task: one keyed
   /// to the list would restart, and cancel its own reload, on every change.

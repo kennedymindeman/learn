@@ -25,6 +25,7 @@ of its two ideas and gets a follow-up question; a reply that says "billing.now" 
 the reply waits PROBE_DELAY seconds (default 4).
 POST /test/ping sends the simulator SIM_UDID a one-card notification for the newest of those cards.
 POST /test/upcoming-down makes GET /reviews/upcoming fail, or work again.
+POST /test/slow-next makes every POST /sessions/<id>/next take that many seconds longer.
 POST /test/quit stops the server.
 POST /test/reason-cards adds two due review cards and a due book card for "I don't get this"'s
 reasons; POST /test/reasons answers with the reasons logged, the cards flagged unclear and
@@ -849,6 +850,28 @@ api.ROUTES.insert(
 )
 api.ROUTES.insert(
     0, ("GET", re.compile(r"^/reviews/upcoming$"), upcoming, "application/json")
+)
+
+
+next_delay = 0
+
+
+def slow_next(conn, body):
+    global next_delay
+    next_delay = body["seconds"]
+    return 200, {"seconds": next_delay}
+
+
+def post_next(conn, body, sid):
+    time.sleep(next_delay)
+    return api.post_next(conn, body, sid)
+
+
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/slow-next$"), slow_next, "application/json")
+)
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/sessions/(\d+)/next$"), post_next, "application/json")
 )
 
 

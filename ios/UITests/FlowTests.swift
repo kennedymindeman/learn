@@ -39,6 +39,15 @@ final class FlowTests: XCTestCase {
     ).firstMatch
   }
 
+  /// Tap Continue once the grade is in: until then it says Grading and takes no taps.
+  func moveOn(file: StaticString = #filePath, line: UInt = #line) {
+    let ready = NSPredicate(format: "label == 'Continue' AND enabled == true")
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: el("continue"))], timeout: 45),
+      .completed, "Continue never came", file: file, line: line)
+    el("continue").tap()
+  }
+
   func text(_ s: String) -> XCUIElement {
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
   }
@@ -252,7 +261,7 @@ final class FlowTests: XCTestCase {
     shot("68-review-again")
     XCTAssertTrue(el("continue").isEnabled)
     XCTAssertFalse(el("correctVerdict").exists)
-    el("continue").tap()
+    moveOn()
     answerUntilDone()
     shot("69-after-grading")
     el("backToToday").tap()
@@ -334,8 +343,7 @@ final class FlowTests: XCTestCase {
     // Its recall and guesses, then "Any words you marked?", and the break is ended there.
     type("To nurse Jane, who fell ill after riding there in the rain.")
     check()
-    wait(el("continue"))
-    el("continue").tap()
+    moveOn()
     wait(el("guessesChecked"))
     el("next").tap()
     wait(el("wordsStep"))
@@ -394,13 +402,12 @@ final class FlowTests: XCTestCase {
     el("startBreak").tap()
     wait(el("guessOption"))
     pick("She catches a cold and has to stay there")
-    wait(el("continue"))
-    el("continue").tap()
+    moveOn()
     wait(el("answerField"))
     type("They sneer at her muddy petticoat")
     check()
     wait(el("guessNote"))
-    el("continue").tap()
+    moveOn()
     wait(el("done"))
     XCTAssertTrue(text("Guesses saved").exists)
     XCTAssertFalse(text("join your reviews").exists)
@@ -638,7 +645,7 @@ final class FlowTests: XCTestCase {
   func breakUntilDone() {
     var relaunched = false
     var whoWrong = false
-    let deadline = Date().addingTimeInterval(240)
+    let deadline = Date().addingTimeInterval(360)  // each grade is waited for
     while true {
       if el("done").waitForExistence(timeout: 2) { break }
       if Date() > deadline {
@@ -673,11 +680,11 @@ final class FlowTests: XCTestCase {
         wait(el("continue"))
         XCTAssertFalse(el("guessRight").exists)  // its answer is held
         shot("b41-next-guess-picked")
-        el("continue").tap()
+        moveOn()
         continue
       }
       if el("continue").exists {
-        el("continue").tap()  // feedback left over from a relaunch
+        moveOn()  // feedback left over from a relaunch
         continue
       }
       guard unanswered.exists else { continue }
@@ -748,8 +755,7 @@ final class FlowTests: XCTestCase {
         type(answer)
         check()
       }
-      wait(el("continue"))
-      el("continue").tap()
+      moveOn()
     }
   }
 
@@ -778,7 +784,7 @@ final class FlowTests: XCTestCase {
       XCTAssertTrue(el("guessRight").exists)
       shot("72-guess-relaunched")
     }
-    el("continue").tap()
+    moveOn()
     wait(el("next"))
     shot(first ? "75-guess-teaching-card" : "76-guess-teaching-card-2")
   }
@@ -830,7 +836,7 @@ final class FlowTests: XCTestCase {
         continue
       }
       if el("continue").exists {
-        el("continue").tap()  // feedback left over from a relaunch
+        moveOn()  // feedback left over from a relaunch
         continue
       }
       guard unanswered.exists else { continue }
@@ -905,7 +911,7 @@ final class FlowTests: XCTestCase {
       check()
       wait(text("Correct"))
       shot("13-review-graded")
-      el("continue").tap()
+      moveOn()
     case ("Why should a test patch", true):
       type(answer)
       check()
@@ -934,7 +940,7 @@ final class FlowTests: XCTestCase {
       XCTAssertTrue(el("continue").isEnabled)
       XCTAssertTrue(text("Correct").exists)
       shot("16-review-free-tutor")
-      el("continue").tap()
+      moveOn()
     case ("Your test does", true):
       shot("30-question-empty")
       el("answerField").tap()
@@ -966,13 +972,13 @@ final class FlowTests: XCTestCase {
       XCTAssertTrue(text("Incorrect").exists)
       wait(el("continue"))
       shot("37-relaunched-on-feedback")
-      el("continue").tap()
+      moveOn()
     case ("Your test does", false):
       type(answer)
       check()
       wait(text("Correct"))
       shot("40-retry-right")
-      el("continue").tap()
+      moveOn()
     case ("In one sentence", true):
       type("The name the code")
       shot("41-draft-before-relaunch")
@@ -982,7 +988,7 @@ final class FlowTests: XCTestCase {
       el("answerField").tap()
       el("answerField").typeText(" under test looks up when it runs.")
       check()
-      el("continue").tap()
+      moveOn()
     case ("A test patches", true):
       shot("84-question-dont-get-it-before")
       el("dontGetIt").tap()
@@ -1006,16 +1012,21 @@ final class FlowTests: XCTestCase {
       XCTAssertFalse(el("dontGetIt").exists)  // every reason tried
       app.swipeUp()
       shot("86-graded-contrast-offered")
-      el("continue").tap()
+      moveOn()
     case ("You hold a module", true):
       type(answer)
       check()
       wait(text("Correct"))
-      el("continue").tap()
+      moveOn()
     case ("A mock accepts", true):
+      // Its grade fails only after he moved on, without waiting for it.
+      app.launchArguments += ["-gradeLimit", "1"]
+      relaunch()
+      wait(el("answerField"))
       type("Honestly, " + answer)
       check()
-      el("continue").tap()
+      wait(text("The grade will come later"))
+      moveOn()
     case ("When is", true):
       type("Honestly: " + answer)
       check()
@@ -1024,11 +1035,11 @@ final class FlowTests: XCTestCase {
       XCTAssertTrue(el("continue").isEnabled)
       XCTAssertFalse(el("correctVerdict").exists)
       XCTAssertFalse(el("askTutor").exists)
-      el("continue").tap()
+      moveOn()
     case ("Why prefer", true):
       speak()
       wait(text("Correct"))
-      el("continue").tap()
+      moveOn()
     case ("Which import style", _):
       shot("44-mc-options")
       app.buttons.matching(NSPredicate(format: "label == %@", answer)).firstMatch.tap()
@@ -1036,11 +1047,11 @@ final class FlowTests: XCTestCase {
       check()
       wait(text("Your pick"))
       shot("46-mc-graded")
-      el("continue").tap()
+      moveOn()
     default:
       type(answer)
       check()
-      el("continue").tap()
+      moveOn()
     }
   }
 }
