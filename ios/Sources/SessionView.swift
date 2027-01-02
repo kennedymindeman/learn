@@ -1053,7 +1053,7 @@ private struct AnswerNotes: View {
           ErrorNote(text: SessionModel.notWritten)
           Button("Try again") { Task { await model.retryRecording() } }
             .buttonStyle(QuietButtonStyle(color: .sage))
-            .accessibilityHint("Writes out the same recording and sends it")
+            .accessibilityHint("Writes out the same recording")
             .accessibilityIdentifier("micRetry")
         }
       }
