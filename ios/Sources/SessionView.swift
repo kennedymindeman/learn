@@ -57,6 +57,13 @@ struct SessionView: View {
         }
         .clipped()
         .animation(Motion.card(reduce), value: screenKey)
+        .overlay(alignment: .bottom) {
+          Color.clear.frame(height: 80)  // over the mic, or another Continue
+            .contentShape(Rectangle())
+            .onTapGesture {}
+            .allowsHitTesting(model.arriving)
+            .accessibilityHidden(true)
+        }
       }
       .background(Color.bg.ignoresSafeArea())
       .toolbar(.hidden, for: .navigationBar)

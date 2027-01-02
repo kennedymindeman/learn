@@ -175,6 +175,20 @@ final class GradingTests: XCTestCase {
     XCTAssertFalse(m.movingOn)
   }
 
+  /// The next card's foot, where Continue was, takes no taps just as it arrives, and does within
+  /// half a second. PolishTests taps it.
+  func testTheNextCardsFootTakesNoTapsAtFirst() async throws {
+    let m = await answered(followUp: true)
+    XCTAssertFalse(m.arriving)
+    await m.next()
+    XCTAssertEqual(m.step?.stepId, 4)
+    XCTAssertTrue(m.arriving)
+    let start = ContinuousClock.now
+    while m.arriving { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertLessThan(start.duration(to: .now), .milliseconds(500))
+    await m.end()
+  }
+
   func testAFailedMoveCanBeTappedAgain() async {
     let m = await answered(followUp: true)
     api.nexts.insert(.failure(URLError(.timedOut)), at: 0)

@@ -260,6 +260,10 @@ final class SessionModel: ObservableObject {
   }
   /// Continue was tapped, and the next card is on its way.
   @Published private(set) var movingOn = false
+  /// A screen just took the place of the one whose Continue he tapped. Its foot takes no taps
+  /// for this moment, so that a quick second one doesn't start a recording or skip a card.
+  @Published private(set) var arriving = false
+  private var arrival: Task<Void, Never>?
   /// The server lost the session: the screen closes back to Today.
   @Published var gone = false
   /// The answer box's mic: recording, then waiting on the server's Whisper.
@@ -435,6 +439,15 @@ final class SessionModel: ObservableObject {
 
   // MARK: - Flow
 
+  private func arrive() {
+    arriving = true
+    arrival?.cancel()
+    arrival = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(400))
+      if !Task.isCancelled { self?.arriving = false }
+    }
+  }
+
   /// Ask one card, from a tapped ping or "One more". A session with a card on screen stays.
   func one(_ card: Int?) async {
     // Still opening: whether it has a card to show decides.
@@ -524,6 +537,7 @@ final class SessionModel: ObservableObject {
     if deferUntilRead(attempt, { await self.gradeLater(attempt, grade) }) { return }
     await run {
       _ = try await self.saveGrade(attempt, grade)
+      self.arrive()
       self.update { $0.ungraded.removeAll { $0.attemptId == attempt } }
       await Reminder.check(self.client)
       if self.done { try await self.advance() }  // an Again queued a retry
@@ -594,6 +608,7 @@ final class SessionModel: ObservableObject {
       feedbackUnavailable = false
       cancelMic()  // the recording belongs to the last card
       micNote = nil
+      arrive()
       // A guess has no grade to wait for.
       let left =
         (snap?.feedback?.final == nil || snap?.followUp != nil) && snap?.step?.isGuess != true
