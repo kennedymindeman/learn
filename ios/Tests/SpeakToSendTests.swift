@@ -539,6 +539,26 @@ final class SpeakToSendTests: XCTestCase {
     await m.end()
   }
 
+  /// Tapped, canceled while the recorder was still starting, and tapped again at once: the
+  /// second recording is the one that runs.
+  func testASecondStartOutlivesADroppedOne() async throws {
+    rec.startDelay = .milliseconds(200)
+    let m = asked()
+    api.transcribes = [.success("billing.now")]
+    api.submits = [ok]
+    let first = Task { await m.toggleMic() }
+    try await Task.sleep(for: .milliseconds(50))
+    m.cancelRecording()
+    let second = Task { await m.toggleMic() }
+    await first.value
+    await second.value
+    XCTAssertEqual(m.mic, .recording)
+    XCTAssertEqual(rec.log.last, "started", "says Recording, but the recorder was stopped")
+    await m.toggleMic()
+    XCTAssertEqual(sent, ["3 billing.now"])
+    await m.end()
+  }
+
   /// Silence draws short bars, close speech tall ones.
   func testTheMeterCoversSpeech() {
     XCTAssertEqual(Recorder.share(ofPower: -160), 0)

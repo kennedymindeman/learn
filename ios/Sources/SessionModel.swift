@@ -290,6 +290,8 @@ final class SessionModel: ObservableObject {
   /// that it can still be written out.
   var recordingLimit = Duration.seconds(300)
   private var backgroundTime = UIBackgroundTaskIdentifier.invalid
+  /// The recorder is starting, for this recording or one dropped meanwhile.
+  private var opening = false
   /// It couldn't be written out.
   @Published private var unwritten = false
   /// Try again can write it out.
@@ -950,10 +952,16 @@ final class SessionModel: ObservableObject {
       error = nil
       failed = nil  // its error is gone, so its Try again goes too
       mic = .starting
+      let dropped = droppedRecordings
+      // A dropped start still on its way stops the recorder when it's done: after that.
+      while opening { try? await Task.sleep(for: .milliseconds(20)) }
+      guard dropped == droppedRecordings else { return }
+      opening = true
+      defer { opening = false }
       do {
         try await recorder.start()
         // Ended (or moved on) while the permission prompt was up: stop at once.
-        guard mic == .starting else {
+        guard dropped == droppedRecordings else {
           _ = recorder.stop()
           recorder.discard()
           return
@@ -971,7 +979,8 @@ final class SessionModel: ObservableObject {
           if let self, self.recordings == recordings { await self.cutRecordingShort() }
         }
       } catch {
-        if mic == .starting { mic = .idle }
+        guard dropped == droppedRecordings else { return }
+        mic = .idle
         self.error = error.localizedDescription
       }
     case .recording:
