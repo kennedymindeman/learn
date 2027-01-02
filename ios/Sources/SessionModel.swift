@@ -267,9 +267,10 @@ final class SessionModel: ObservableObject {
   @Published var mic = Mic.idle
   /// Goes up when a recording is dropped, so its words, if still on their way, are too.
   private var droppedRecordings = 0
-  /// Under the box when Whisper heard nothing; the next mic tap or keystroke clears it.
+  /// What became of the last recording; the next mic tap or keystroke clears it.
   @Published var micNote: String?
   static let nothingHeard = "Didn't catch anything. Try again."
+  static let canceled = "Recording canceled. Nothing was sent."
   let recorder: AudioRecorder
   /// What "I don't get this" is waiting on for the card on screen: "first" (an explanation
   /// card), a question's reason, "deeper <n>" or "ask". Next still works; a wait begun on
@@ -523,9 +524,9 @@ final class SessionModel: ObservableObject {
   }
 
   /// Move on, once the grade is in or he has waited long enough for it: a late one applies
-  /// on the server when it lands.
+  /// on the server when it lands. Not while he speaks a reply or it is written out.
   func next() async {
-    guard !busy, !grading else { return }  // busy: a second tap while one is in flight
+    guard !busy, !grading, mic == .idle else { return }  // busy: a second tap while one is in flight
     guard explaining != "ask" || snap?.submitted == nil else { return }
     movingOn = true
     if posting {
@@ -958,6 +959,13 @@ final class SessionModel: ObservableObject {
     mic = .idle
     droppedRecordings += 1
     interrupted = true
+  }
+
+  /// Cancel was tapped, while he spoke or while the words were written out.
+  func cancelRecording() {
+    guard mic != .idle else { return }
+    cancelMic()
+    micNote = Self.canceled
   }
 
   /// What Whisper heard goes after the text already in the box; true when it got there.

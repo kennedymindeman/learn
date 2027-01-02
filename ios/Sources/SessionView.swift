@@ -954,8 +954,8 @@ private struct TypedAnswer: View {
 
 /// The mic at the foot of a question answered in words, the screen's main button: a tap starts
 /// recording, the next stops and sends, in the same place. What went wrong with a recording or
-/// its sending shows right above it. `above` keeps its place there, and gives it to Cancel
-/// while recording. While he types it steps aside, leaving only its shortcut.
+/// its sending shows right above it. `above` keeps its place there, under Cancel, which shows
+/// until the words are written out. While he types it steps aside, leaving only its shortcut.
 private struct MicDock<Above: View>: View {
   @ObservedObject var model: SessionModel
   /// The keyboard is up, for this box or another.
@@ -971,20 +971,26 @@ private struct MicDock<Above: View>: View {
   var body: some View {
     VStack(spacing: 0) {
       if shown {
-        AnswerNotes(model: model).frame(maxWidth: .infinity, alignment: .leading)
+        AnswerNotes(model: model, canceled: false).frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 16).padding(.top, 8)
       }
-      if model.mic == .recording {
-        Button("Cancel") { model.cancelMic() }
-          .buttonStyle(QuietButtonStyle())
-          .accessibilityLabel("Cancel recording")
-          .accessibilityHint("Throws it away and sends nothing")
-          .accessibilityIdentifier("micCancel")
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
-      } else {
-        above
+      if model.mic != .idle || (shown && model.micNote == SessionModel.canceled) {
+        Group {
+          if model.mic != .idle {
+            Button("Cancel") { model.cancelRecording() }
+              .buttonStyle(QuietButtonStyle())
+              .accessibilityLabel("Cancel recording")
+              .accessibilityHint("Throws it away and sends nothing")
+              .accessibilityIdentifier("micCancel")
+          } else {
+            // Right where Cancel was, so that a second tap there lands on nothing.
+            CanceledNote()
+          }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
       }
+      above
       if shown {
         MicButton(model: model, asking: asking)
           .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
@@ -997,15 +1003,26 @@ private struct MicDock<Above: View>: View {
   }
 }
 
+private struct CanceledNote: View {
+  var body: some View {
+    Text(SessionModel.canceled).font(.system(size: 15)).foregroundStyle(Color.text1)
+      .accessibilityIdentifier("micCanceled")
+  }
+}
+
 /// Why the last recording or answer wasn't sent, read out as it appears.
 private struct AnswerNotes: View {
   @ObservedObject var model: SessionModel
+  /// Say here that he canceled it: the mic's own place for that isn't on screen.
+  var canceled = true
 
   var error: String? { model.retryReason == nil ? model.error : nil }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let note = model.micNote {
+      if model.micNote == SessionModel.canceled {
+        if canceled { CanceledNote() }
+      } else if let note = model.micNote {
         Text(note).font(.system(size: 15)).foregroundStyle(Color.text1)
           .accessibilityIdentifier("micNote")
       }
@@ -1402,7 +1419,8 @@ private struct FeedbackView: View {
   var next: some View {
     BottomButton(
       title: grading ? "Grading" : "Continue", id: "continue",
-      disabled: model.busy || grading || tutorOpen || model.explaining == "ask",
+      disabled: model.busy || grading || model.mic != .idle || tutorOpen
+        || model.explaining == "ask",
       asking: asking || tutorOpen, quiet: asked, working: model.movingOn
     ) {
       Task { await model.next() }

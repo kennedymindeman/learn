@@ -164,13 +164,55 @@ final class SpeakToSendTests: XCTestCase {
     }
   }
 
-  /// He moved on, or the answer was settled another way, while the words were written out.
+  func testCancelWhileTheWordsAreWrittenOutSendsNothing() async {
+    for followUp in [false, true] {
+      for failed in [false, true] {
+        let m = asked(followUp: followUp, typed: "I think")
+        api.transcribes = [failed ? .failure(APIError.status(500, "x")) : .success("billing.now")]
+        api.beforeTranscribeReply = { m.cancelRecording() }
+        await m.toggleMic()
+        await m.toggleMic()
+        XCTAssertEqual(m.mic, .idle)
+        XCTAssertEqual(sent, [])
+        XCTAssertEqual(followUp ? m.snap?.reply : m.snap?.draft, "I think")
+        XCTAssertEqual(m.micNote, "Recording canceled. Nothing was sent.")
+        XCTAssertNil(m.error)
+        api.beforeTranscribeReply = nil
+      }
+    }
+  }
+
+  /// He can't leave the card while his reply is recorded or written out: Continue is off.
+  func testContinueWaitsForASpokenReply() async {
+    let m = asked(followUp: true)
+    api.nexts = [.success(question(step: 4, card: 6))]
+    api.transcribes = [.success("billing.now")]
+    api.replies = [.success(checking("billing.now"))]
+    await m.toggleMic()
+    await m.next()
+    XCTAssertEqual(m.step?.stepId, 3)
+    XCTAssertEqual(m.mic, .recording)
+    api.beforeTranscribeReply = { await m.next() }
+    await m.toggleMic()
+    XCTAssertEqual(m.step?.stepId, 3)
+    XCTAssertEqual(sent, ["reply 8 billing.now"])
+    XCTAssertFalse(api.calls.contains("next"))
+    await m.end()
+  }
+
+  /// The follow-up was settled another way while the words were written out.
   func testWordsForACardHeLeftAreDropped() async {
+    var settled = feedback(8, final: "good")
+    settled.probe = FollowUp(question: "Which name?", answer: "clock.now", status: "right")
     for failed in [false, true] {
       let m = asked(followUp: true)
       api.nexts = [.success(question(step: 4, card: 6))]
       api.transcribes = [failed ? .failure(APIError.status(500, "x")) : .success("too late")]
-      api.beforeTranscribeReply = { await m.next() }
+      api.beforeTranscribeReply = { [api] in
+        api.feedbacks[8] = settled
+        await m.refresh(8)
+        await m.next()
+      }
       await m.toggleMic()
       await m.toggleMic()
       XCTAssertEqual(m.step?.stepId, 4)
