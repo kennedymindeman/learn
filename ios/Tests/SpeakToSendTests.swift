@@ -1,4 +1,5 @@
 import AVFoundation
+import SwiftUI
 import XCTest
 
 @testable import Learn
@@ -578,6 +579,45 @@ final class SpeakToSendTests: XCTestCase {
     api.nexts = [.success(question(step: 4, card: 6))]
     await m.next()
     XCTAssertEqual(m.snap?.ungraded, [item])
+    await m.end()
+  }
+
+  /// VoiceOver hears that his reply didn't get through, though the mic's part of the screen was
+  /// away while it was sent; and why a recording wasn't sent, with what he can do.
+  func testVoiceOverHearsWhatWentWrong() async throws {
+    let say = Voice.say
+    defer { Voice.say = say }
+    var said: [String] = []
+    Voice.say = { said.append($0) }
+    let m = asked(followUp: true, typed: "billing.now")
+    let scene = try XCTUnwrap(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    window.rootViewController = UIHostingController(
+      rootView: SessionView(model: m, lookups: APIClient(baseURL: "http://stub.invalid")) {})
+    window.isHidden = false
+    defer { window.isHidden = true }
+    func heard(_ expected: [String], line: UInt = #line) async throws {
+      for _ in 0..<300 where said.count < expected.count {
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      XCTAssertEqual(said, expected, line: line)
+      said = []
+    }
+    try await heard(["One quick follow-up"])
+    api.replies = [.failure(URLError(.notConnectedToInternet))]
+    api.beforeReplyReply = { try? await Task.sleep(for: .milliseconds(300)) }
+    await m.sendReply()
+    try await heard([
+      "Grading. Checking your follow-up", "Couldn't send your reply. Try again.",
+    ])
+    api.transcribes = [.failure(APIError.status(500, "x"))]
+    await m.toggleMic()
+    await m.cutRecordingShort()
+    try await heard([
+      "Your recording was cut short, so it wasn't sent. Couldn't write that out. Try again, or type it."
+    ])
     await m.end()
   }
 

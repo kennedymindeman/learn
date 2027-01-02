@@ -808,6 +808,9 @@ private struct QuestionView: View {
       }
       if inWords { MicDock(model: model, typing: typing, asking: asking) { EmptyView() } }
     }
+    .onChange(of: AnswerNotes(model: model).spoken) { _, said in
+      if let said { Voice.say(said) }
+    }
     .toolbar {
       ToolbarItemGroup(placement: .keyboard) {
         Spacer()
@@ -1010,7 +1013,8 @@ private struct CanceledNote: View {
   }
 }
 
-/// Why the last recording or answer wasn't sent, read out as it appears.
+/// Why the last recording or answer wasn't sent. `spoken` is for the screen it's on to read out:
+/// these notes come and go, and one that is there as they appear would go unsaid.
 private struct AnswerNotes: View {
   @ObservedObject var model: SessionModel
   /// Say here that he canceled it: the mic's own place for that isn't on screen.
@@ -1020,6 +1024,12 @@ private struct AnswerNotes: View {
   var error: String? {
     model.retryReason != nil || (model.canRetryRecording && model.error == SessionModel.notWritten)
       ? nil : model.error
+  }
+
+  var spoken: String? {
+    let notes = [model.micNote, error, model.canRetryRecording ? SessionModel.notWritten : nil]
+      .compactMap { $0 }
+    return notes.isEmpty ? nil : notes.joined(separator: " ")
   }
 
   var body: some View {
@@ -1040,9 +1050,6 @@ private struct AnswerNotes: View {
             .accessibilityIdentifier("micRetry")
         }
       }
-    }
-    .onChange(of: model.micNote ?? error) { _, said in
-      if let said { Voice.say(said) }
     }
   }
 }
@@ -1425,7 +1432,12 @@ private struct FeedbackView: View {
         next
       }
     }
+    .onChange(of: note) { _, said in
+      if let said { Voice.say(said) }
+    }
   }
+
+  var note: String? { AnswerNotes(model: model).spoken }
 
   var micShown: Bool { asked && MicDock<EmptyView>.shows(typing: replyFocused, mic: model.mic) }
 
@@ -1508,7 +1520,11 @@ private struct FeedbackView: View {
     .task(id: spoken) {
       // What it settles on: one change can draw twice. Nothing as the card leaves.
       try? await Task.sleep(for: .milliseconds(100))
-      if !Task.isCancelled, model.snap?.submitted != nil { Voice.say(spoken) }
+      // Nor when the question is back because his reply didn't get through: the note says so,
+      // and would be cut off.
+      if !Task.isCancelled, model.snap?.submitted != nil, !asked || note == nil {
+        Voice.say(spoken)
+      }
     }
   }
 
