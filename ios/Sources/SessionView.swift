@@ -41,7 +41,7 @@ struct SessionView: View {
             .padding(.horizontal, 16).padding(.top, 12)
             .accessibilityIdentifier("draftNotice")
             .onChange(of: notice, initial: true) {
-              AccessibilityNotification.Announcement(notice).post()
+              Voice.say(notice)
             }
         }
         ZStack {
@@ -57,6 +57,13 @@ struct SessionView: View {
         }
         .clipped()
         .animation(Motion.card(reduce), value: screenKey)
+        .overlay(alignment: .bottom) {
+          Color.clear.frame(height: 80)  // over the mic, or another Continue
+            .contentShape(Rectangle())
+            .onTapGesture {}
+            .allowsHitTesting(model.arriving)
+            .accessibilityHidden(true)
+        }
       }
       .background(Color.bg.ignoresSafeArea())
       .toolbar(.hidden, for: .navigationBar)
@@ -218,13 +225,16 @@ private struct BottomButton: View {
   var disabled = false
   var asking = false
   var quiet = false
+  /// Tapped, and what it does is on its way.
+  var working = false
   var action: () -> Void
 
   var body: some View {
     Button(title, action: action)
       .keyboardShortcut(asking ? nil : KeyboardShortcut(.rightArrow, modifiers: .command))
-      .buttonStyle(PrimaryButtonStyle(quiet: quiet))
-      .disabled(disabled)
+      .buttonStyle(PrimaryButtonStyle(quiet: quiet, working: working))
+      .disabled(disabled || working)
+      .accessibilityValue(working ? "Loading" : "")
       .accessibilityIdentifier(id)
       .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
   }
@@ -280,7 +290,9 @@ private struct ReadingView: View {
       .fadesAtBottom()
       if let error = model.error { ErrorNote(text: error) }
       if step.kind == "explain" { DontGetIt(model: model, snap: snap).padding(.top, 8) }
-      BottomButton(title: "Next", id: "next", disabled: model.busy, asking: asking) {
+      BottomButton(
+        title: "Next", id: "next", disabled: model.busy, asking: asking, working: model.movingOn
+      ) {
         Task { await model.next() }
       }
     }
@@ -689,6 +701,16 @@ private struct QuestionView: View {
   @ReduceMotion private var reduce
 
   @State private var fieldHeight: CGFloat = 0
+  @State private var checkHeight: CGFloat = 0
+  /// Where SwiftUI ends the scroll area for the keyboard, and where the keyboard, with its Done
+  /// bar, really starts.
+  @State private var areaEnd: CGFloat = 0
+  @State private var keyboardTop = CGFloat.infinity
+  /// The strip kept clear at the area's foot while he types.
+  @State private var strip: CGFloat = 56
+  var inWords: Bool { step.type != "mc" }
+  var typing: Bool { focused || asking }
+  var micShown: Bool { inWords && MicDock<EmptyView>.shows(typing: typing, mic: model.mic) }
   var isReview: Bool { step.lessonBar == nil }
   var picked: String? {
     step.type == "mc" && !(model.snap?.draft ?? "").isEmpty ? model.snap?.draft : nil
@@ -737,55 +759,64 @@ private struct QuestionView: View {
               prompt.padding(.top, 8)
               answerArea.padding(.top, 16)
             }
-            if let note = model.micNote {
-              Text(note).font(.system(size: 13)).foregroundStyle(Color.text2)
-                .padding(.top, 8).padding(.horizontal, 4)
-                .accessibilityIdentifier("micNote")
+            if !micShown { AnswerNotes(model: model).padding(.top, 10) }
+            VStack(spacing: 0) {
+              if !inWords || !answer.isEmpty { check.padding(.top, 12) }
             }
-            if let error = model.error, model.retryReason == nil {
-              ErrorNote(text: error).padding(.top, 10)
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              checkHeight = $0
             }
-            Button("Check answer") {
-              Task {
-                guard model.step?.stepId == step.stepId else { return }
-                await model.submit(answer)
-              }
-            }
-            .keyboardShortcut(asking ? nil : KeyboardShortcut(.return, modifiers: .command))
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(
-              answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
-                || model.mic != .idle
-            )
-            .accessibilityIdentifier("checkAnswer")
-            .padding(.top, 12)
             .id("checkAnswer")
             // Below Check answer, which stays right under the field above the keyboard.
             DontGetIt(model: model, snap: model.snap).frame(maxWidth: .infinity).padding(.top, 4)
             OtherWays(model: model, snap: model.snap, focused: $asking, opened: .constant(false))
               .padding(.top, 8)
           }
-          .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 16)
+          .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, inWords ? 32 : 16)
         }
+        .fadesAtBottom()
         .scrollDismissesKeyboard(.interactively)
         // The keyboard's Done bar floats over the visible area's foot and takes taps there:
         // while typing, that strip is kept clear, so Check answer can scroll above it.
-        .safeAreaPadding(.bottom, focused ? 56 : 0)
+        .safeAreaPadding(.bottom, focused ? strip : 0)
+        .onGeometryChange(for: CGFloat.self) {
+          $0.frame(in: .global).maxY
+        } action: {
+          areaEnd = $0
+        }
         .onChange(of: fieldHeight) {
           // A growing answer pushes Check answer down: keep it above the keyboard.
           guard focused else { return }
           withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
         }
-        .onChange(of: focused) { _, on in
-          guard on else { return }
-          // A long question pushes Check answer under the keyboard: bring it up with the
-          // field once the keyboard is in, as Today does for Start lesson.
-          Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
-          }
+        // A long question pushes Check answer under the keyboard: bring it up with the field once
+        // the keyboard is in, as Today does for Start lesson.
+        .onReceive(
+          NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)
+        ) {
+          keyboardTop =
+            ($0.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY ?? .infinity
+        }
+        .task(id: [focused ? 1 : 0, areaEnd, keyboardTop, checkHeight]) {
+          // A long question pushes Check answer under the keyboard: bring it up with the field
+          // once the keyboard is in and has stopped changing size, and as it first shows.
+          guard focused else { return }
+          try? await Task.sleep(for: .milliseconds(200))
+          guard !Task.isCancelled else { return }
+          // iOS 27 leaves the Done bar, and some of the time the word suggestions too, out of the
+          // safe area.
+          strip = max(0, areaEnd - keyboardTop) + 12
+          await Task.yield()
+          withAnimation(Motion.change(reduce)) { proxy.scrollTo("checkAnswer", anchor: .bottom) }
         }
       }
+      if inWords { MicDock(model: model, typing: typing, asking: asking) { EmptyView() } }
+    }
+    .onChange(of: AnswerNotes(model: model).spoken) { _, said in
+      if let said { Voice.say(said) }
     }
     .toolbar {
       ToolbarItemGroup(placement: .keyboard) {
@@ -796,6 +827,22 @@ private struct QuestionView: View {
   }
 
   var answer: String { model.snap?.draft ?? "" }
+
+  var check: some View {
+    Button("Check answer") {
+      Task {
+        guard model.step?.stepId == step.stepId else { return }
+        await model.submit(answer)
+      }
+    }
+    .keyboardShortcut(asking ? nil : KeyboardShortcut(.return, modifiers: .command))
+    .buttonStyle(PrimaryButtonStyle(quiet: micShown))
+    .disabled(
+      answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
+        || model.mic != .idle
+    )
+    .accessibilityIdentifier("checkAnswer")
+  }
 
   /// A review's label, or which part of a section break the question is.
   var kicker: (text: String, symbol: String) {
@@ -853,19 +900,19 @@ private struct QuestionView: View {
         text: Binding(get: { model.snap?.draft ?? "" }, set: { model.setDraft($0) }),
         placeholder: step.type == "exact" ? "Short answer" : "Answer in your own words",
         lines: step.type == "exact" ? 1...3 : 3...12, minHeight: step.type == "exact" ? 60 : 112,
-        asking: asking, focused: $focused, height: $fieldHeight)
+        focused: $focused, height: $fieldHeight)
     }
   }
 }
 
-/// The box for an answer in words: typed, or spoken into its mic.
+/// The box for an answer in words, typed or spoken. It can't be edited while he speaks or the
+/// words are written out: they are sent as soon as they land in it.
 private struct TypedAnswer: View {
   @ObservedObject var model: SessionModel
   @Binding var text: String
   var placeholder: String
   var lines: ClosedRange<Int>
   var minHeight: CGFloat
-  var asking = false
   var id = "answerField"
   @FocusState.Binding var focused: Bool
   @Binding var height: CGFloat
@@ -890,7 +937,6 @@ private struct TypedAnswer: View {
       .accessibilityIdentifier(id)
       Spacer(minLength: 10)
       HStack {
-        MicButton(model: model, asking: asking)
         Spacer()
         if !text.isEmpty {
           Button("Clear") { text = "" }
@@ -899,6 +945,7 @@ private struct TypedAnswer: View {
             .accessibilityIdentifier("clearAnswer")
         }
       }
+      .frame(minHeight: 44)
     }
     .padding(EdgeInsets(top: 14, leading: 16, bottom: 4, trailing: 12))
     .frame(minHeight: minHeight, alignment: .topLeading)
@@ -910,44 +957,185 @@ private struct TypedAnswer: View {
     .animation(Motion.change(reduce), value: focused)
     .contentShape(Rectangle())
     .onTapGesture { DispatchQueue.main.async { focused = true } }  // after the field's own tap, as in LookupSheet
+    .disabled(model.mic != .idle)
+    .onChange(of: model.mic) { _, mic in if mic != .idle { focused = false } }
   }
 }
 
-/// Speak the answer: tap to record, tap to stop; the server's Whisper writes it into the
-/// box. Keyboard dictation still works too.
+/// The mic at the foot of a question answered in words, the screen's main button: a tap starts
+/// recording, the next stops and sends, in the same place. What went wrong with a recording or
+/// its sending shows right above it. `above` keeps its place there, under Cancel, which shows
+/// until the words are written out. While he types it steps aside, leaving only its shortcut.
+private struct MicDock<Above: View>: View {
+  @ObservedObject var model: SessionModel
+  /// The keyboard is up, for this box or another.
+  var typing: Bool
+  /// Another box has it: no shortcut.
+  var asking = false
+  @ViewBuilder var above: Above
+
+  /// A recording begun by the shortcut shows its button even while he types.
+  static func shows(typing: Bool, mic: SessionModel.Mic) -> Bool { !typing || mic != .idle }
+  var shown: Bool { Self.shows(typing: typing, mic: model.mic) }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if shown {
+        AnswerNotes(model: model, canceled: false).frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 16).padding(.top, 8)
+      }
+      if model.mic != .idle || (shown && model.micNote == SessionModel.canceled) {
+        Group {
+          if model.mic != .idle {
+            Button("Cancel") { model.cancelRecording() }
+              .buttonStyle(QuietButtonStyle())
+              .accessibilityLabel("Cancel recording")
+              .accessibilityHint("Throws it away and sends nothing")
+              .accessibilityIdentifier("micCancel")
+          } else {
+            // Right where Cancel was, so that a second tap there lands on nothing.
+            CanceledNote()
+          }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 14)
+      }
+      above
+      if shown {
+        MicButton(model: model, asking: asking)
+          .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
+      } else if !asking {
+        Button("") { Task { await model.toggleMic() } }
+          .keyboardShortcut(MicButton.shortcut)
+          .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+      }
+    }
+  }
+}
+
+private struct CanceledNote: View {
+  var body: some View {
+    Text(SessionModel.canceled).font(.system(size: 15)).foregroundStyle(Color.text1)
+      .accessibilityIdentifier("micCanceled")
+  }
+}
+
+/// Why the last recording or answer wasn't sent. `spoken` is for the screen it's on to read out:
+/// these notes come and go, and one that is there as they appear would go unsaid.
+private struct AnswerNotes: View {
+  @ObservedObject var model: SessionModel
+  /// Say here that he canceled it: the mic's own place for that isn't on screen.
+  var canceled = true
+
+  /// Not one that help's own Try again shows, nor what the recording's says below.
+  var error: String? {
+    model.retryReason != nil || (model.canRetryRecording && model.error == SessionModel.notWritten)
+      ? nil : model.error
+  }
+
+  var spoken: String? {
+    let notes = [model.micNote, error, model.canRetryRecording ? SessionModel.notWritten : nil]
+      .compactMap { $0 }
+    return notes.isEmpty ? nil : notes.joined(separator: " ")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if model.micNote == SessionModel.canceled {
+        if canceled { CanceledNote() }
+      } else if let note = model.micNote {
+        Text(note).font(.system(size: 15)).foregroundStyle(Color.text1)
+          .accessibilityIdentifier("micNote")
+      }
+      if let error { ErrorNote(text: error) }
+      if model.canRetryRecording {
+        HStack(spacing: 8) {
+          ErrorNote(text: SessionModel.notWritten)
+          Button("Try again") { Task { await model.retryRecording() } }
+            .buttonStyle(QuietButtonStyle(color: .sage))
+            .accessibilityHint("Writes out the same recording")
+            .accessibilityIdentifier("micRetry")
+        }
+      }
+    }
+  }
+}
+
 private struct MicButton: View {
   @ObservedObject var model: SessionModel
   var asking: Bool
+  static let shortcut = KeyboardShortcut("m", modifiers: [.command, .shift])
+
+  /// The answer is on its way, spoken or typed.
+  var sending: Bool { model.mic == .idle && model.busy && model.snap?.submitted == nil }
 
   var body: some View {
     Button {
       Task { await model.toggleMic() }
     } label: {
-      HStack(spacing: 6) {
+      HStack(spacing: 12) {
         switch model.mic {
+        case .idle where sending:
+          ProgressView().tint(.text2)
+          Text("Sending").foregroundStyle(Color.text1)
         case .idle, .starting:  // starting: the permission prompt may be up
-          Image(systemName: "mic.fill")
-          Text("Speak")
+          Image(systemName: "mic.fill").accessibilityHidden(true)
+          Text("Speak your answer")
         case .recording:
-          Image(systemName: "stop.circle.fill").foregroundStyle(Color.coral)
-          Text("Recording. Tap to stop").foregroundStyle(Color.text1)
+          Image(systemName: "stop.fill").accessibilityHidden(true)
+          Text("Stop and send")
+          LevelBars(recorder: model.recorder)
         case .transcribing:
-          ProgressView().controlSize(.small).tint(.text2)
-          Text("Writing it out")
+          ProgressView().tint(.text2)
+          Text("Writing it out").foregroundStyle(Color.text1)
         }
       }
-      .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.sage)
-      .frame(minHeight: 44)
-      .contentShape(Rectangle())
+      .font(.title3.weight(.semibold))
+      .lineLimit(1).minimumScaleFactor(0.6)
+      .padding(.horizontal, 16)
+      // One height in every state, so the button never moves under the finger.
+      .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
-    .keyboardShortcut(asking ? nil : KeyboardShortcut("m", modifiers: [.command, .shift]))
+    .buttonStyle(PrimaryButtonStyle(height: 72))
+    .keyboardShortcut(asking ? nil : Self.shortcut)
     .disabled(model.mic == .starting || model.mic == .transcribing || model.busy)
+    .accessibilityLabel(
+      sending
+        ? "Sending"
+        : model.mic == .recording
+          ? "Stop and send" : model.mic == .transcribing ? "Writing it out" : "Speak your answer"
+    )
+    .accessibilityValue(model.mic == .recording ? "Recording" : "")
     .accessibilityIdentifier(
       model.mic == .idle
         ? "mic"
         : model.mic == .starting
           ? "micStarting"
-          : model.mic == .recording ? "micStop" : "transcribing")
+          : model.mic == .recording ? "micStop" : "transcribing"
+    )
+    .sensoryFeedback(.success, trigger: model.mic) { $0 == .recording && $1 == .transcribing }
+    .onChange(of: model.mic) { _, mic in
+      // Not as recording starts: it would be in the recording.
+      if mic == .transcribing { Voice.say("Writing it out") }
+    }
+  }
+}
+
+/// How loud the mic is, so it's plain that sound is coming in.
+private struct LevelBars: View {
+  let recorder: AudioRecorder
+
+  var body: some View {
+    TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+      let level = recorder.level
+      HStack(spacing: 4) {
+        ForEach([0.5, 0.8, 1, 0.7, 0.4], id: \.self) { share in
+          Capsule().frame(width: 4, height: 5 + 27 * level * share)
+        }
+      }
+      .frame(height: 32)
+    }
+    .accessibilityHidden(true)
   }
 }
 
@@ -997,7 +1185,9 @@ private struct GuessView: View {
       }
       .fadesAtBottom()
       if picked != nil {
-        BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+        BottomButton(
+          title: "Continue", id: "continue", disabled: model.busy, working: model.movingOn
+        ) {
           Task { await model.next() }
         }
       }
@@ -1073,7 +1263,9 @@ private struct HeldGuessView: View {
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
       }
       .fadesAtBottom()
-      BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+      BottomButton(
+        title: "Continue", id: "continue", disabled: model.busy, working: model.movingOn
+      ) {
         Task { await model.next() }
       }
     }
@@ -1099,7 +1291,9 @@ private struct GuessesView: View {
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 32)
       }
       .fadesAtBottom()
-      BottomButton(title: "Next", id: "next", disabled: model.busy) { Task { await model.next() } }
+      BottomButton(title: "Next", id: "next", disabled: model.busy, working: model.movingOn) {
+        Task { await model.next() }
+      }
     }
   }
 
@@ -1188,6 +1382,7 @@ private struct FeedbackView: View {
   @FocusState private var asking: Bool
   @FocusState private var replyFocused: Bool
   @State private var replyHeight: CGFloat = 0
+  @State private var sendHeight: CGFloat = 0
   @State private var tutorOpen = false
   @ReduceMotion private var reduce
   /// The card's state as last drawn: it stays put while the card leaves, instead of
@@ -1206,6 +1401,9 @@ private struct FeedbackView: View {
   var asked: Bool { snap?.followUp == .open && model.replying != snap?.submitted?.attemptId }
   var checking: Bool { snap?.followUp != nil && !asked }
   var unavailable: Bool { model.feedbackUnavailable && !asked }
+  var grading: Bool { model.grading(snap) }
+  /// The grade took too long to keep waiting for.
+  var slow: Bool { model.late && pending && !asked }
   var color: Color { shown == nil ? .text2 : wrong ? .coral : .sage }
   var fill: Color { shown == nil ? .s1 : wrong ? .coralBg : .sageBg }
   var stroke: Color { shown == nil ? .line : wrong ? .coralLine : .sageLine }
@@ -1224,7 +1422,7 @@ private struct FeedbackView: View {
               }
             }
           }
-          .onChange(of: replyHeight) {
+          .onChange(of: replyHeight + sendHeight) {
             guard replyFocused else { return }
             withAnimation(Motion.change(reduce)) { proxy.scrollTo("skipFollowUp", anchor: .bottom) }
           }
@@ -1235,13 +1433,29 @@ private struct FeedbackView: View {
         DontGetIt(model: model, snap: snap).padding(.top, 8)
           .opacity(pending ? 0 : 1).disabled(pending).accessibilityHidden(pending)
       }
-      BottomButton(
-        title: "Continue", id: "continue",
-        disabled: model.busy || tutorOpen || model.explaining == "ask",
-        asking: asking || tutorOpen, quiet: asked
-      ) {
-        Task { await model.next() }
+      if asked {
+        MicDock(model: model, typing: replyFocused) { next }
+      } else {
+        next
       }
+    }
+    .onChange(of: note) { _, said in
+      if let said { Voice.say(said) }
+    }
+  }
+
+  var note: String? { AnswerNotes(model: model).spoken }
+
+  var micShown: Bool { asked && MicDock<EmptyView>.shows(typing: replyFocused, mic: model.mic) }
+
+  var next: some View {
+    BottomButton(
+      title: grading ? "Grading" : "Continue", id: "continue",
+      disabled: model.busy || grading || model.mic != .idle || tutorOpen
+        || model.explaining == "ask",
+      asking: asking || tutorOpen, quiet: asked, working: model.movingOn
+    ) {
+      Task { await model.next() }
     }
   }
 
@@ -1302,7 +1516,7 @@ private struct FeedbackView: View {
             .contentTransition(.identity)  // swaps at once, like the verdict
             .accessibilityIdentifier("footnote")
         }
-        if let error = model.error, model.retryReason == nil { ErrorNote(text: error) }
+        if !micShown { AnswerNotes(model: model) }
       }
       .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 32)
     }
@@ -1310,6 +1524,15 @@ private struct FeedbackView: View {
     .scrollDismissesKeyboard(.interactively)
     .scrollIndicatorsFlash(onAppear: true)
     .sensoryFeedback(trigger: shown) { Feedback.haptic(from: $0, to: $1) }
+    .task(id: spoken) {
+      // What it settles on: one change can draw twice. Nothing as the card leaves.
+      try? await Task.sleep(for: .milliseconds(100))
+      // Nor when the question is back because his reply didn't get through: the note says so,
+      // and would be cut off.
+      if !Task.isCancelled, model.snap?.submitted != nil, !asked || note == nil {
+        Voice.say(spoken)
+      }
+    }
   }
 
   /// The follow-up, asked in place of the result.
@@ -1331,18 +1554,21 @@ private struct FeedbackView: View {
     }
     .padding(EdgeInsets(top: 20, leading: 18, bottom: 20, trailing: 18))
     .card()
-    if let note = model.micNote {
-      Text(note).font(.system(size: 13)).foregroundStyle(Color.text2).padding(.horizontal, 4)
-        .accessibilityIdentifier("micNote")
+    if !reply.isEmpty {
+      Button("Answer follow-up") { Task { await model.sendReply() } }
+        .keyboardShortcut(.return, modifiers: .command)
+        .buttonStyle(PrimaryButtonStyle(quiet: micShown))
+        .disabled(
+          reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
+            || model.mic != .idle
+        )
+        .accessibilityIdentifier("sendReply")
+        .onGeometryChange(for: CGFloat.self) {
+          $0.size.height
+        } action: {
+          sendHeight = $0
+        }
     }
-    Button("Answer follow-up") { Task { await model.sendReply() } }
-      .keyboardShortcut(.return, modifiers: .command)
-      .buttonStyle(PrimaryButtonStyle())
-      .disabled(
-        reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy
-          || model.mic != .idle
-      )
-      .accessibilityIdentifier("sendReply")
     Button {
       Task { await model.skipFollowUp() }
     } label: {
@@ -1370,19 +1596,34 @@ private struct FeedbackView: View {
   }
 
   var footnote: String? {
-    if unavailable { return "You can still move on. Your answer was saved." }
+    if unavailable || slow {
+      return "Your answer is saved. The grade will come later, so you can move on."
+    }
     if failed { return "The grader didn't finish. Continue to see this card again." }
     if asked { return "One quick check before your result." }
-    if checking { return "You can move on now. Your reply still counts." }
-    if final == "again" {
+    if final == "again", !checking {  // while it's checked, the reply can still turn it
       return step.lessonBar != nil
         ? "You'll see this one again before the lesson ends."
         : "You'll see this one again in a few cards."
     }
-    if pending {
-      return "Your grade arrives in a moment. You can move on now; it applies when it lands."
-    }
     return nil
+  }
+
+  var status: String {
+    asked
+      ? "One quick follow-up"
+      : unavailable
+        ? "Couldn't load your grade"
+        : failed
+          ? "Couldn't check this answer"
+          : shown ?? (checking ? "Checking your follow-up" : "Checking your answer")
+  }
+
+  /// Read out as it changes: that it's grading, then the result, or that he can move on without.
+  var spoken: String {
+    grading
+      ? "Grading. \(status)"
+      : unavailable || slow ? "\(status). \(footnote ?? "")" : status
   }
 
   @ViewBuilder var verdict: some View {
@@ -1408,16 +1649,7 @@ private struct FeedbackView: View {
       }
       .frame(width: 32, height: 32)
       // One label that swaps at once: two words fading over each other read as garble.
-      Text(
-        asked
-          ? "One quick follow-up"
-          : unavailable
-            ? "Couldn't load your grade"
-            : failed
-              ? "Couldn't check this answer"
-              : shown ?? (checking ? "Checking your follow-up" : "Checking your answer")
-      )
-      .contentTransition(.identity)
+      Text(status).contentTransition(.identity)
     }
     .font(.system(size: 20, weight: .bold))
     .foregroundStyle(asked ? Color.text1 : color)
@@ -1721,7 +1953,9 @@ private struct UngradedView: View {
         }
         .padding(.horizontal, 16).padding(.top, 10)
       }
-      BottomButton(title: "Continue", id: "continue", disabled: model.busy) {
+      BottomButton(
+        title: "Continue", id: "continue", disabled: model.busy, working: model.movingOn
+      ) {
         Task { await model.gradeLater(item.attemptId) }
       }
     }

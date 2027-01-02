@@ -25,7 +25,7 @@ struct RootView: View {
     TabView(selection: $tab) {
       TodayView(
         client: client, openSession: { open() }, openBreak: { open(section: $0) },
-        openCourse: openCourse, closed: closed
+        openCourse: openCourse, closed: closed, covered: cover != nil
       )
       .tabItem { Label("Today", systemImage: "sun.max") }.tag(0)
       LearnedView(client: client)

@@ -128,12 +128,13 @@ final class FollowUpTests: XCTestCase {
     XCTAssertEqual(sent, [])
   }
 
-  /// Dictation fills the reply, not the answer, and stops when he skips.
+  /// Speech goes to the reply, not the answer, and stops when he skips.
   func testTheReplyCanBeSpoken() async {
     let rec = FakeRecorder()
     let m = asked(recorder: rec)
     m.setReply("I think")
     api.transcribes = [.success("billing.now"), .success("too late")]
+    api.replies = [.failure(URLError(.notConnectedToInternet))]
     await m.toggleMic()
     XCTAssertEqual(m.mic, .recording)
     await m.toggleMic()
@@ -334,6 +335,7 @@ final class FollowUpTests: XCTestCase {
     await m.sendReply()
     XCTAssertFalse(m.busy)
     api.nexts = [.success(Step(done: true, reviewMinutes: 0, lessonMinutes: 0))]
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertTrue(m.done)
     XCTAssertNil(m.snap?.feedback)
@@ -359,6 +361,7 @@ final class FollowUpTests: XCTestCase {
       ]
       api.nexts = [.success(question(step: 4, card: 6))]
       api.beforeReplyReply = {
+        m.late = true  // the 20-second way out
         await m.next()
         XCTAssertFalse(self.api.calls.contains("next"))
       }

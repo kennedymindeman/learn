@@ -25,6 +25,8 @@ of its two ideas and gets a follow-up question; a reply that says "billing.now" 
 the reply waits PROBE_DELAY seconds (default 4).
 POST /test/ping sends the simulator SIM_UDID a one-card notification for the newest of those cards.
 POST /test/upcoming-down makes GET /reviews/upcoming fail, or work again.
+POST /test/slow-next makes every POST /sessions/<id>/next take that many seconds longer.
+POST /test/fail-transcription makes the next transcription fail, outside the count above.
 POST /test/quit stops the server.
 POST /test/reason-cards adds two due review cards and a due book card for "I don't get this"'s
 reasons; POST /test/reasons answers with the reasons logged, the cards flagged unclear and
@@ -419,9 +421,15 @@ def fake_ask(prompt, search=False):
 HEARD = "the context manager restores the original attribute when the block ends."
 SAID = "Caprice."  # a word to look up, as Whisper writes one on its own
 transcriptions = []
+fail_transcription = False
 
 
 def fake_whisper(samples, prompt):
+    global fail_transcription
+    if fail_transcription:
+        fail_transcription = False
+        time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
+        raise RuntimeError("synthetic model outage")
     # The book's spoken recall answer, and a word to look up (no step, so no prompt):
     # outside the count below.
     if "knighthood" in prompt or not prompt:
@@ -436,11 +444,17 @@ def fake_whisper(samples, prompt):
                 "end": len(samples) / speech.RATE,
             }
         ]
-    if "Follow-up card" in prompt:  # the reply to its follow-up, outside the count too
+    # A spoken answer, or the reply to a follow-up: outside the count too.
+    said = {
+        "Follow-up card": "billing.now",
+        "Polish card": "billing.now, because billing holds its own reference.",
+        "Reason long card": "billing.now, the name billing looks up.",
+    }
+    if heard := next((h for card, h in said.items() if card in prompt), None):
         time.sleep(float(os.environ.get("TRANSCRIBE_DELAY", "3")))
         return [
             {
-                "text": " billing.now",
+                "text": " " + heard,
                 "no_speech_prob": 0.01,
                 "compression_ratio": 1.3,
                 "avg_logprob": -0.2,
@@ -843,6 +857,45 @@ api.ROUTES.insert(
 )
 api.ROUTES.insert(
     0, ("GET", re.compile(r"^/reviews/upcoming$"), upcoming, "application/json")
+)
+
+
+next_delay = 0
+
+
+def fail_next_transcription(conn, body):
+    global fail_transcription
+    fail_transcription = True
+    return 200, {"failing": True}
+
+
+api.ROUTES.insert(
+    0,
+    (
+        "POST",
+        re.compile(r"^/test/fail-transcription$"),
+        fail_next_transcription,
+        "application/json",
+    ),
+)
+
+
+def slow_next(conn, body):
+    global next_delay
+    next_delay = body["seconds"]
+    return 200, {"seconds": next_delay}
+
+
+def post_next(conn, body, sid):
+    time.sleep(next_delay)
+    return api.post_next(conn, body, sid)
+
+
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/test/slow-next$"), slow_next, "application/json")
+)
+api.ROUTES.insert(
+    0, ("POST", re.compile(r"^/sessions/(\d+)/next$"), post_next, "application/json")
 )
 
 

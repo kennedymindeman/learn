@@ -3,6 +3,8 @@ import XCTest
 /// A scripted server: each call takes the next canned reply for its endpoint.
 @testable import Learn
 
+/// On the main actor, as the model is: off it, a poll and a test appended to `calls` at once.
+@MainActor
 final class FakeAPI: SessionAPI {
   var nexts: [Result<Step, Error>] = []
   var submits: [Result<Submitted, Error>] = []
@@ -141,8 +143,10 @@ final class FakeAPI: SessionAPI {
   }
   func continueLesson(from id: Int) async throws -> LessonStatus { lessons[id]! }
   var transcribes: [Result<String, Error>] = []
+  var beforeTranscribeReply: (() async -> Void)?
   func transcribe(_ step: Int, wav: Data) async throws -> String {
     calls.append("transcribe \(step) \(wav.count)")
+    await beforeTranscribeReply?()
     return try transcribes.removeFirst().get()
   }
 }
@@ -151,16 +155,26 @@ final class FakeRecorder: AudioRecorder {
   var log: [String] = []
   /// A start that takes this long, as the permission prompt can.
   var startDelay: Duration?
+  /// The recording came back with no file.
+  var nothing = false
+  var startError: Error?
+  /// The recording in the temporary files.
+  var file: Data?
   func start() async throws {
     log.append("start")
     if let startDelay { try? await Task.sleep(for: startDelay) }
+    if let startError { throw startError }
     log.append("started")
   }
   func stop() -> Data? {
     stops += 1
     log.append("stop")
-    return Data(count: 4)
+    file = nothing ? nil : Data(count: 4)
+    return file
   }
+  func kept() -> Data? { file }
+  func discard() { file = nil }
+  var onCut: (() -> Void)?
 }
 func question(step: Int, card: Int) -> Step {
   Step(
@@ -388,6 +402,7 @@ final class SessionModelTests: XCTestCase {
     snap.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
     UserDefaults.standard.set(try! JSONEncoder().encode(snap), forKey: SessionModel.key)
     let m = SessionModel(client: api, recorder: FakeRecorder())
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertEqual(m.snap?.gradesPending, [8])
     XCTAssertFalse(m.checking)
@@ -747,6 +762,7 @@ final class SessionModelTests: XCTestCase {
     let m = model(api, on: question(step: 3, card: 5))
     m.snap?.submitted = Submitted(attemptId: 8, reference: "R", explanation: "E")
     m.snap?.feedback = feedback(8, final: nil)
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertEqual(m.step?.done, true)
     api.feedbacks[8] = feedback(8, final: nil)
@@ -898,6 +914,7 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(m.snap?.feedback?.gradeStatus, "pending")
     api.nexts = [.failure(APIError.needsGrade(7))]
     api.feedbacks[7] = nil
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertNotNil(m.error)
     XCTAssertTrue(m.feedbackUnavailable)
@@ -923,6 +940,7 @@ final class SessionModelTests: XCTestCase {
     api.nexts = [.failure(APIError.needsGrade(8)), .success(question(step: 7, card: 6))]
     api.beforeFeedbackReply = {
       api.beforeFeedbackReply = nil
+      m.late = true  // the 20-second way out
       await m.next()
       XCTAssertEqual(api.calls.filter { $0 == "feedback 8" }.count, 1)
       XCTAssertTrue(api.sentGrades.isEmpty)
@@ -997,6 +1015,7 @@ final class SessionModelTests: XCTestCase {
       } else {
         api.nexts.insert(.failure(APIError.needsGrade(8)), at: 0)
       }
+      m.late = true  // the 20-second way out
       await m.next()
       XCTAssertNil(m.error)
       XCTAssertEqual(api.sentGrades, ["again"])
@@ -1035,15 +1054,17 @@ final class SessionModelTests: XCTestCase {
       let api = FakeAPI()
       api.nexts = [.success(question(step: 3, card: 5))]
       api.transcribes = [.success("spoken answer")]
-      api.submits = [submitted()]
+      api.submits = edited ? [.failure(URLError(.timedOut)), submitted()] : [submitted()]
       let m = SessionModel(client: api, recorder: FakeRecorder())
       await m.begin()
       await m.toggleMic()
       let recording = monotonic()
       await m.toggleMic()
       let transcribed = monotonic()
-      if edited { m.setDraft("spoken answer edited") }
-      await m.submit(m.snap!.draft)
+      if edited {
+        m.setDraft("spoken answer edited")
+        await m.submit(m.snap!.draft)
+      }
       let end = try XCTUnwrap(api.lastClient["recall_end_at"] as? Double)
       if edited {
         XCTAssertNil(api.lastClient["first_input_at"])
@@ -1284,6 +1305,7 @@ final class SessionModelTests: XCTestCase {
     await m.helped(m.snap!.reworded!)
     XCTAssertEqual(m.snap?.reworded?.helped, true)
     api.nexts = [.success(question(step: 4, card: 6))]
+    m.late = true  // the 20-second way out
     await m.next()
     XCTAssertNil(m.snap?.reworded)
   }
@@ -1383,6 +1405,7 @@ final class SessionModelTests: XCTestCase {
     XCTAssertEqual(m.snap?.retellings?.map(\.text), ["A case"])
     XCTAssertEqual(m.snap?.reworded?.text, "Plainer?")
     api.nexts = [.success(question(step: 4, card: 6))]
+    await m.refresh(7)  // the grade arrives
     await m.next()
     XCTAssertNil(m.snap?.tried)
     XCTAssertNil(m.retryReason)

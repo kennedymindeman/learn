@@ -30,6 +30,23 @@ final class PolishTests: XCTestCase {
 
   func el(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
+  /// A question waiting for its answer: the box, or the options. Check answer shows only once
+  /// there is something to check.
+  var unanswered: XCUIElement {
+    app.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier IN {'answerField', 'option'}")
+    ).firstMatch
+  }
+
+  /// Tap Continue once the grade is in: until then it says Grading and takes no taps.
+  func moveOn(file: StaticString = #filePath, line: UInt = #line) {
+    let ready = NSPredicate(format: "label == 'Continue' AND enabled == true")
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [expectation(for: ready, evaluatedWith: el("continue"))], timeout: 45),
+      .completed, "Continue never came", file: file, line: line)
+    el("continue").tap()
+  }
+
   func text(_ s: String) -> XCUIElement {
     app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
   }
@@ -48,6 +65,14 @@ final class PolishTests: XCTestCase {
   }
 
   var keyboard: XCUIElement { app.keyboards.firstMatch }
+
+  /// The keyboard's top, counting the Done bar that floats above it and takes taps
+  /// (isHittable doesn't see it: it is in the keyboard's window).
+  var keyboardEdge: CGFloat {
+    ([keyboard.frame.minY]
+      + app.toolbars.allElementsBoundByIndex
+      .map(\.frame).filter { $0.height < 100 && $0.minY > 100 }.map(\.minY)).min()!
+  }
 
   func keyboardUp(file: StaticString = #filePath, line: UInt = #line) {
     wait(keyboard, 10, file: file, line: line)
@@ -70,11 +95,11 @@ final class PolishTests: XCTestCase {
 
   /// POST to one of fake_serve's /test/ switches; its JSON reply.
   @discardableResult
-  func post(_ path: String) -> [String: Any] {
+  func post(_ path: String, _ body: String = "{}") -> [String: Any] {
     var req = URLRequest(url: URL(string: "\(base)/test/\(path)")!)
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    req.httpBody = Data("{}".utf8)
+    req.httpBody = Data(body.utf8)
     var out: [String: Any] = [:]
     let done = expectation(description: "POST /test/\(path)")
     URLSession.shared.dataTask(with: req) { data, _, _ in
@@ -99,20 +124,21 @@ final class PolishTests: XCTestCase {
         "Why should a test patch",
         "billing holds its own reference to now, so patching clock.now doesn't change the name billing looks up."
       ),
+      // Left by tests before. Answered wrong, they would come back before the one wanted.
+      ("Polish card", "billing.now, because billing holds its own reference to the function."),
     ]
-    let deadline = Date().addingTimeInterval(180)
+    let deadline = Date().addingTimeInterval(300)  // each grade is waited for
     while Date() < deadline {
       if text("earlier answer").exists {
         XCTAssertFalse(el("correctVerdict").exists)
-        el("continue").tap()
+        moveOn()
         continue
       }
-      guard el("checkAnswer").waitForExistence(timeout: 2) else { continue }
+      guard unanswered.waitForExistence(timeout: 2) else { continue }
       if text(until).exists { return }
       answer(seeded.first { text($0.0).exists }?.1 ?? "no idea")
       el("checkAnswer").tap()
-      wait(el("continue"))
-      el("continue").tap()
+      moveOn()
     }
     XCTFail("no \(until) came up")
   }
@@ -223,7 +249,8 @@ final class PolishTests: XCTestCase {
     unclear.typeText("Why billing?")
     unclear.typeKey("m", modifierFlags: [.command, .shift])
     unclear.typeKey(.return, modifierFlags: .command)
-    XCTAssertTrue(el("mic").exists)
+    XCTAssertFalse(el("micStop").exists)  // the shortcut is the answer box's
+    XCTAssertFalse(el("mic").exists)  // aside while the keyboard is up
     XCTAssertTrue(el("checkAnswer").exists)
     XCTAssertTrue(focused(unclear))
     retap(unclear)
@@ -387,18 +414,18 @@ final class PolishTests: XCTestCase {
     post("review-cards")
     app.terminate()
     let asked = tapPing()
-    wait(el("checkAnswer"))
+    wait(unanswered)
     XCTAssertTrue(text(asked).exists, "another card than the ping's")
     shot("p04-one-card")
     answer("no idea")
     el("checkAnswer").tap()
     wait(text("Incorrect"))
-    el("continue").tap()
+    moveOn()
     wait(el("oneMore"))
     XCTAssertTrue(text("That was your one card.").exists)
     shot("p05-done")
     el("oneMore").tap()
-    wait(el("checkAnswer"))
+    wait(unanswered)
     XCTAssertFalse(text(asked).exists)
     answer("half an answer")
     let open = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'card'")).firstMatch
@@ -439,7 +466,7 @@ final class PolishTests: XCTestCase {
       shot("p08-sheet-\(name)")
       XCUIDevice.shared.press(.home)
       let asked = tapPing()
-      wait(el("checkAnswer"), 20)
+      wait(unanswered, 20)
       XCTAssertTrue(el("answerField").isHittable, "the card is under the sheet")
       XCTAssertTrue(text(asked).exists, "another card than the ping's")
       XCTAssertFalse(sheet.exists)
@@ -622,7 +649,8 @@ final class PolishTests: XCTestCase {
       XCTAssertFalse(app.staticTexts[verdict].exists)
     }
     XCTAssertTrue(el("continue").isEnabled)
-    XCTAssertFalse(el("sendReply").isEnabled)
+    XCTAssertFalse(el("sendReply").exists)  // nothing typed yet
+    XCTAssertTrue(el("mic").exists)
     el("more").tap()
     wait(app.buttons["Edit card"])
     XCTAssertFalse(app.buttons["Edit card"].isEnabled)  // it would show the reference
@@ -660,32 +688,38 @@ final class PolishTests: XCTestCase {
     wait(text("Checking your follow-up"))
     XCTAssertFalse(el("reference").exists)
     XCTAssertTrue(app.staticTexts["clock.now"].exists)
-    XCTAssertTrue(el("continue").isEnabled)
+    XCTAssertFalse(el("continue").isEnabled)
+    XCTAssertEqual(el("continue").label, "Grading")
+    XCTAssertFalse(text("see this one again").exists)  // not settled yet
     shot("q03-follow-up-checking")
     settled("Incorrect", reply: "clock.now")
     XCTAssertFalse(text("Also worth knowing").exists)
     shot("q04-wrong-follow-up")
-    el("continue").tap()
+    moveOn()
     gone(el("reference"))
     endSession()
   }
 
-  /// Spoken, and right: Correct. A wrong answer beside it: Incorrect, with no question.
+  /// Spoken in two taps, and right: Correct. A wrong answer beside it: Incorrect, with no
+  /// question.
   func testFollowUpSpoken() {
     openFollowUp()
+    if keyboard.exists { tapEmptySpace() }
+    wait(el("mic"))
+    shot("m10-follow-up-ready")
+    XCTAssertLessThanOrEqual(el("continue").frame.maxY + 16, el("mic").frame.minY)
+    let place = el("mic").frame
     el("mic").tap()
     wait(el("micStop"))
+    XCTAssertEqual(el("micStop").frame, place)
+    shot("m11-follow-up-recording")
     el("micStop").tap()
-    let heard = NSPredicate(format: "value CONTAINS 'billing.now'")
-    XCTAssertEqual(
-      XCTWaiter.wait(
-        for: [expectation(for: heard, evaluatedWith: el("followUpField"))], timeout: 30),
-      .completed)
-    el("sendReply").tap()
+    wait(el("transcribing"))
+    shot("m12-follow-up-writing-it-out")
     settled("Correct", reply: "billing.now")
     XCTAssertTrue(text("Also worth knowing: a from-import").exists)
     shot("q05-correct")
-    el("continue").tap()
+    moveOn()
     gone(el("reference"))
     endSession()
     openReview(seed: "follow-up-card", until: "Follow-up card")
@@ -695,7 +729,7 @@ final class PolishTests: XCTestCase {
     XCTAssertFalse(el("followUpQuestion").exists)
     XCTAssertEqual(el("reason").label, "Misses that the module holds its own name.")
     shot("q06-incorrect")
-    el("continue").tap()
+    moveOn()
     endSession()
   }
 
@@ -709,15 +743,16 @@ final class PolishTests: XCTestCase {
     app.launch()
     settled("Incorrect", reply: "Skipped")
     XCTAssertFalse(el("followUpQuestion").exists)
-    el("continue").tap()
+    moveOn()
     gone(el("reference"))
     endSession()
   }
 
-  /// Continue with the question open, then with the reply being checked.
+  /// Continue with the question open, then with the reply being checked, once that took too long.
   func testFollowUpContinue() {
+    app.launchArguments += ["-gradeLimit", "1"]
     openFollowUp()
-    el("continue").tap()
+    moveOn()
     gone(el("followUpQuestion"))
     endSession()
     openFollowUp()
@@ -725,7 +760,7 @@ final class PolishTests: XCTestCase {
     el("followUpField").typeText("billing.now")
     el("sendReply").tap()
     wait(text("Checking your follow-up"))
-    el("continue").tap()
+    moveOn()
     gone(text("Checking your follow-up"))
     endSession()
   }
@@ -749,11 +784,11 @@ final class PolishTests: XCTestCase {
     while !(reworded && contrast && book), Date() < deadline {
       if text("earlier answer").exists {
         XCTAssertFalse(el("correctVerdict").exists)
-        el("continue").tap()
+        moveOn()
         continue
       }
-      guard el("checkAnswer").waitForExistence(timeout: 2) else {
-        if el("continue").exists { el("continue").tap() }
+      guard unanswered.waitForExistence(timeout: 2) else {
+        if el("continue").exists { moveOn() }
         continue
       }
       if text("Reason book card").exists, !book {
@@ -777,8 +812,7 @@ final class PolishTests: XCTestCase {
         answer("no idea")
       }
       el("checkAnswer").tap()
-      wait(el("continue"))
-      el("continue").tap()
+      moveOn()
     }
     XCTAssertTrue(
       reworded && contrast && book, "reworded \(reworded), contrast \(contrast), book \(book)")
@@ -814,7 +848,7 @@ final class PolishTests: XCTestCase {
     XCTAssertFalse(text("Put plainly").exists)
     el("originalWording").tap()
     wait(text("Put plainly"))
-    el("continue").tap()
+    moveOn()
   }
 
   func obviousAfterAnswering(_ tag: String, reduce: Bool) {
@@ -845,7 +879,7 @@ final class PolishTests: XCTestCase {
     wait(el("cardAdded"))
     XCTAssertFalse(el("addCard").exists)
     shot("\(tag)05-contrast-added")
-    el("continue").tap()
+    moveOn()
   }
 
   /// Asking the tutor after a miss keeps the original outcome and the background card.
@@ -868,7 +902,7 @@ final class PolishTests: XCTestCase {
     XCTAssertTrue(text("Incorrect").exists)
     XCTAssertTrue(el("offeredCard").exists)
     shot("\(tag)08-dont-know-tutor")
-    el("continue").tap()
+    moveOn()
   }
 
   /// A 60-word question: with the keyboard up, the answer box and Check answer sit above it,
@@ -880,15 +914,16 @@ final class PolishTests: XCTestCase {
     openReview(seed: "long-card", until: "Reason long card")
     let field = el("answerField")
     let checkButton = el("checkAnswer")
+    answer("b")  // Check answer shows once there's something to check
+    Thread.sleep(forTimeInterval: 1.2)  // typing a shortcut hides the keyboard for a moment
+    app.buttons["Done"].firstMatch.tap()
+    gone(keyboard)
+    app.swipeDown()
+    Thread.sleep(forTimeInterval: 1)
     func above(_ what: String, file: StaticString = #filePath, line: UInt = #line) {
       keyboardUp(file: file, line: line)
       Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
-      // The keyboard's top, counting the Done bar that floats above it and takes taps
-      // (isHittable doesn't see it: it is in the keyboard's window).
-      let top =
-        ([keyboard.frame.minY]
-        + app.toolbars.allElementsBoundByIndex
-        .map(\.frame).filter { $0.height < 100 && $0.minY > 100 }.map(\.minY)).min()!
+      let top = keyboardEdge
       XCTAssertTrue(
         checkButton.isHittable, "\(what): Check answer not hittable", file: file, line: line)
       XCTAssertLessThanOrEqual(
@@ -971,6 +1006,266 @@ final class PolishTests: XCTestCase {
     XCTAssertFalse(el("draftNotice").exists)
     XCTAssertTrue(text("billing holds its own reference to the function").exists)
     shot("o02-checked")
+    endSession()
+  }
+
+  // MARK: - #175: the mic is the main button, and stopping it sends
+
+  /// What fake_serve hears for a Polish card and for the long one.
+  let heard = "billing.now, because billing holds its own reference."
+  let heardLong = "billing.now, the name billing looks up."
+
+  /// Speak an answer in two taps. The button keeps its place from the first tap to the words
+  /// being sent; the result shows what was heard. Returns the button's frame.
+  @discardableResult
+  func speakAnAnswer(_ tag: String, seed: String, until: String, heard: String)
+    -> CGRect
+  {
+    openReview(seed: seed, until: until)
+    wait(el("mic"))
+    if el("clearAnswer").exists { el("clearAnswer").tap() }  // left unsent by a test before
+    let place = el("mic").frame
+    let screen = app.windows.firstMatch.frame
+    XCTAssertGreaterThanOrEqual(place.height, 64)
+    XCTAssertGreaterThanOrEqual(place.width, screen.width - 40)
+    XCTAssertLessThanOrEqual(place.maxY, screen.maxY)
+    XCTAssertEqual(el("mic").label, "Speak your answer")
+    XCTAssertFalse(el("checkAnswer").exists)  // nothing to check yet
+    shot("\(tag)1-ready")
+    el("mic").tap()
+    wait(el("micStop"))
+    XCTAssertEqual(el("micStop").frame, place)
+    XCTAssertEqual(el("micStop").label, "Stop and send")
+    XCTAssertEqual(el("micStop").value as? String, "Recording")
+    let cancel = el("micCancel").frame
+    XCTAssertLessThanOrEqual(cancel.maxY + 20, place.minY, "Cancel is too close")
+    XCTAssertGreaterThanOrEqual(cancel.height.rounded(), 44)
+    XCTAssertLessThan(cancel.width, place.width / 2)
+    shot("\(tag)2-recording")
+    el("micStop").tap()
+    wait(el("transcribing"))
+    XCTAssertEqual(el("transcribing").frame, place)
+    XCTAssertEqual(el("transcribing").label, "Writing it out")
+    XCTAssertEqual(el("micCancel").frame, cancel)
+    shot("\(tag)3-writing-it-out")
+    wait(app.staticTexts["Correct"])
+    XCTAssertTrue(app.staticTexts[heard].exists, "the result doesn't show what was heard")
+    shot("\(tag)4-result")
+    endSession()
+    return place
+  }
+
+  /// The same place whatever the question's length.
+  func testSpeakAnswer() {
+    let short = speakAnAnswer("m-short-", seed: "review-cards", until: "Polish card", heard: heard)
+    let long = speakAnAnswer(
+      "m-long-", seed: "long-card", until: "Reason long card", heard: heardLong)
+    XCTAssertEqual(short, long)
+  }
+
+  func testSpeakAnswerLargestTextReduceMotion() {
+    app.launchArguments += [
+      "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+      "-reduceMotion", "YES",
+    ]
+    speakAnAnswer(
+      "m-largest-", seed: "long-card", until: "Reason long card", heard: heardLong)
+  }
+
+  /// Cancel sends nothing and keeps typed text. The shortcut starts and sends from the keyboard.
+  func testCancelRecording() {
+    openReview()
+    answer("It is ")
+    Thread.sleep(forTimeInterval: 1.2)  // the scroll waits for the keyboard
+    shot("m20-typing")
+    XCTAssertTrue(el("checkAnswer").isHittable)
+    XCTAssertLessThanOrEqual(
+      el("checkAnswer").frame.maxY, keyboardEdge, "Check answer under the keyboard")
+    XCTAssertGreaterThanOrEqual(el("checkAnswer").frame.height.rounded(), 50)  // not cut off
+    XCTAssertFalse(el("mic").exists, el("mic").debugDescription)
+    tapEmptySpace()
+    gone(keyboard)
+    wait(el("mic"))
+    shot("m21-typed")
+    el("mic").tap()
+    wait(el("micCancel"))
+    let cancel = el("micCancel").frame
+    tap(cancel)
+    tap(cancel)
+    wait(el("mic"))
+    XCTAssertFalse(el("micCancel").exists)
+    XCTAssertTrue(el("micCanceled").frame.contains(CGPoint(x: cancel.midX, y: cancel.midY)))
+    Thread.sleep(forTimeInterval: 4)  // longer than the words take
+    XCTAssertEqual(el("answerField").value as? String, "It is ")
+    XCTAssertTrue(el("checkAnswer").isEnabled)
+    XCTAssertTrue(el("dontGetIt").isHittable)
+    shot("m22-canceled")
+    el("answerField").tap()
+    keyboardUp()
+    el("answerField").typeKey("m", modifierFlags: [.command, .shift])
+    wait(el("micStop"))
+    gone(keyboard)
+    app.typeKey("m", modifierFlags: [.command, .shift])
+    wait(app.staticTexts["Correct"])
+    XCTAssertTrue(app.staticTexts["It is \(heard)"].exists)
+    endSession()
+  }
+
+  /// A tap on a place, whatever is there by now.
+  func tap(_ place: CGRect) {
+    app.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: place.midX, dy: place.midY)).tap()
+  }
+
+  /// On a follow-up, Continue is off from the first tap on the mic until the reply is checked.
+  /// Cancel works while the words are written out too, and a second tap on it does nothing.
+  func testFollowUpRecordingKeepsContinueOff() {
+    openFollowUp()
+    if keyboard.exists { tapEmptySpace() }
+    wait(el("mic"))
+    let button = el("continue")
+    let place = button.frame
+    for written in [false, true] {
+      el("mic").tap()
+      wait(el("micStop"))
+      if written {
+        el("micStop").tap()
+        wait(el("transcribing"))
+      }
+      XCTAssertFalse(button.isEnabled)
+      XCTAssertEqual(button.frame, place)
+      let cancel = el("micCancel").frame
+      XCTAssertFalse(cancel.intersects(place), "Cancel is where Continue is")
+      if written { shot("m13-follow-up-cancel") }
+      tap(place)  // nothing
+      tap(cancel)
+      tap(cancel)
+      wait(el("micCanceled"))
+      XCTAssertTrue(button.isEnabled)
+      XCTAssertEqual(button.frame, place)
+      Thread.sleep(forTimeInterval: 4)  // longer than the words take
+      XCTAssertTrue(el("followUpQuestion").exists, "moved on, or sent the reply")
+      XCTAssertFalse(el("sendReply").exists)
+    }
+    shot("m14-follow-up-canceled")
+    endSession()
+  }
+
+  /// He leaves the app while he speaks. The recording stops, its words wait in the box, and a
+  /// line says why they weren't sent.
+  func testARecordingCutShort() {
+    openReview()
+    if el("clearAnswer").exists { el("clearAnswer").tap() }
+    el("mic").tap()
+    wait(el("micStop"))
+    XCUIDevice.shared.press(.home)
+    Thread.sleep(forTimeInterval: 2)
+    app.activate()
+    wait(el("micNote"))
+    XCTAssertEqual(el("micNote").label, "Your recording was cut short, so it wasn't sent.")
+    XCTAssertEqual(el("answerField").value as? String, heard)
+    XCTAssertTrue(el("mic").exists)
+    shot("m30-cut-short")
+    Thread.sleep(forTimeInterval: 2)
+    XCTAssertFalse(el("continue").exists, "it was sent")
+    el("checkAnswer").tap()
+    wait(app.staticTexts["Correct"])
+    XCTAssertTrue(app.staticTexts[heard].exists)
+    endSession()
+  }
+
+  /// The words couldn't be written out: Try again sends the same recording, one tap.
+  func testTryAgainAfterAFailedWriteOut() {
+    openReview()
+    if el("clearAnswer").exists { el("clearAnswer").tap() }
+    let place = el("mic").frame
+    post("fail-transcription")
+    el("mic").tap()
+    wait(el("micStop"))
+    el("micStop").tap()
+    wait(el("micRetry"))
+    XCTAssertTrue(text("Couldn't write that out. Try again, or type it.").exists)
+    XCTAssertEqual(el("mic").frame, place)
+    XCTAssertGreaterThanOrEqual(el("micRetry").frame.height.rounded(), 44)
+    XCTAssertTrue(el("answerField").isEnabled)
+    shot("m31-not-written-out")
+    el("micRetry").tap()
+    wait(el("transcribing"))
+    XCTAssertTrue(el("micCancel").exists)
+    wait(app.staticTexts["Correct"])
+    XCTAssertTrue(app.staticTexts[heard].exists)
+    endSession()
+  }
+
+  // MARK: - #176: Continue waits for the grade, and a tap on it shows at once
+
+  /// The next card is there before the second tap of a double tap, which lands on its mic.
+  func testADoubleTapOnContinueStartsNoRecording() {
+    openReview()
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(app.staticTexts["Incorrect"])
+    let asked = el("prompt").label
+    let place = el("continue").frame
+    tap(place)
+    tap(place)
+    wait(unanswered)
+    Thread.sleep(forTimeInterval: 1)
+    XCTAssertNotEqual(el("prompt").label, asked)
+    XCTAssertTrue(el("mic").exists, "the second tap started a recording")
+    el("mic").tap()  // and a later one does
+    wait(el("micStop"))
+    el("micCancel").tap()
+    endSession()
+  }
+
+  /// Grading, in Continue's place and size, until the grade shows. Then one tap shows a spinner
+  /// while the next card is on its way, and more taps do nothing.
+  func testContinueWaitsForTheGrade() {
+    openReview()
+    answer("no idea")
+    el("checkAnswer").tap()
+    let button = el("continue")
+    wait(button)
+    XCTAssertEqual(button.label, "Grading")
+    XCTAssertFalse(button.isEnabled)
+    XCTAssertFalse(text("move on").exists)
+    let place = button.frame
+    shot("g01-grading")
+    XCTAssertEqual(button.label, "Grading")
+    button.tap()  // nothing
+    wait(app.staticTexts["Incorrect"])
+    XCTAssertEqual(button.label, "Continue")
+    XCTAssertTrue(button.isEnabled)
+    XCTAssertEqual(button.frame, place)
+    shot("g02-graded")
+    let asked = el("prompt").label
+    post("slow-next", #"{"seconds": 4}"#)
+    button.tap()
+    XCTAssertEqual(button.value as? String, "Loading")
+    XCTAssertFalse(button.isEnabled)
+    XCTAssertEqual(el("prompt").label, asked)
+    shot("g03-continue-tapped")
+    button.tap()
+    wait(unanswered)
+    post("slow-next", #"{"seconds": 0}"#)
+    XCTAssertNotEqual(el("prompt").label, asked)
+    endSession()
+  }
+
+  /// A grade that takes too long gives Continue back, and says so.
+  func testContinueWithoutASlowGrade() {
+    app.launchArguments += ["-gradeLimit", "2"]
+    openReview()
+    answer("no idea")
+    el("checkAnswer").tap()
+    wait(el("continue"))
+    XCTAssertEqual(el("continue").label, "Grading")
+    wait(text("Your answer is saved. The grade will come later"), 10)
+    XCTAssertTrue(text("Checking your answer").exists)
+    shot("g04-slow-grade")
+    moveOn()
+    gone(text("Checking your answer"))
     endSession()
   }
 

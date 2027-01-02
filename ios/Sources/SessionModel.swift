@@ -255,14 +255,51 @@ final class SessionModel: ObservableObject {
 
   @Published var snap: Snapshot?
   @Published var error: String?
-  @Published var busy = false
+  @Published var busy = false {
+    didSet { if !busy, movingOn { movingOn = false } }
+  }
+  /// Continue was tapped, and the next card is on its way.
+  @Published private(set) var movingOn = false
+  /// A screen just took the place of the one whose Continue he tapped. Its foot takes no taps
+  /// for this moment, so that a quick second one doesn't start a recording or skip a card.
+  @Published private(set) var arriving = false
+  private var arrival: Task<Void, Never>?
   /// The server lost the session: the screen closes back to Today.
   @Published var gone = false
   /// The answer box's mic: recording, then waiting on the server's Whisper.
   enum Mic { case idle, starting, recording, transcribing }
   @Published var mic = Mic.idle
-  /// Under the box when Whisper heard nothing; the next mic tap or keystroke clears it.
+  /// Goes up when a recording is dropped, so its words, if still on their way, are too.
+  private var droppedRecordings = 0
+  /// What became of the last recording; the next mic tap or keystroke clears it.
   @Published var micNote: String?
+  static let nothingHeard = "Didn't catch anything. Try again."
+  static let canceled = "Recording canceled. Nothing was sent."
+  static let notWritten = "Couldn't write that out. Try again, or type it."
+  static let cutShort = "Your recording was cut short, so it wasn't sent."
+  static let cutShortUnheard =
+    "Your recording was cut short before any words were heard. Try again."
+  /// The last recording, kept until it's written out, he cancels it or the card changes.
+  private struct Recording {
+    /// For the follow-up, not the question.
+    var reply: Bool
+    var endedAt: Double
+    /// He didn't stop it himself: its words go in the box, and sending them is up to him.
+    var cut = false
+  }
+  private var recording: Recording?
+  /// Goes up as a recording starts.
+  private var recordings = 0
+  /// The server takes about five and a half minutes of audio: one that long is cut short, so
+  /// that it can still be written out.
+  var recordingLimit = Duration.seconds(300)
+  private var backgroundTime = UIBackgroundTaskIdentifier.invalid
+  /// The recorder is starting, for this recording or one dropped meanwhile.
+  private var opening = false
+  /// It couldn't be written out.
+  @Published private var unwritten = false
+  /// Try again can write it out.
+  var canRetryRecording: Bool { unwritten && mic == .idle && !busy && replying == nil }
   let recorder: AudioRecorder
   /// What "I don't get this" is waiting on for the card on screen: "first" (an explanation
   /// card), a question's reason, "deeper <n>" or "ask". Next still works; a wait begun on
@@ -289,6 +326,41 @@ final class SessionModel: ObservableObject {
   private var replies = 0
   private var afterRead: [Int: () async -> Void] = [:]
   @Published private(set) var feedbackUnavailable = false
+  /// How long Continue waits for a grade, or for the check of a reply. `-gradeLimit <seconds>`
+  /// at launch shortens it for the UI tests.
+  var gradeLimit = Duration.seconds(
+    UserDefaults.standard.object(forKey: "gradeLimit") == nil
+      ? 20 : UserDefaults.standard.double(forKey: "gradeLimit"))
+  /// That took too long: he can move on without it.
+  @Published var late = false
+  private var awaited: String?
+  private var limit: Task<Void, Never>?
+
+  /// Moving on waits for the grade of the answer on screen, or of his reply: it is on its way.
+  var grading: Bool { grading(snap) }
+
+  /// The same for the card as a view last drew it.
+  func grading(_ drawn: Snapshot?) -> Bool {
+    guard !late, !feedbackUnavailable, let s = drawn, let aid = s.submitted?.attemptId,
+      s.step?.isGuess != true
+    else { return false }
+    return replying == aid
+      || (s.followUp != .open && s.verdict == nil && s.feedback?.needsGrade != true)
+  }
+
+  /// Start the limit for this attempt's grade or its reply's check, once for each: asking for
+  /// it again doesn't make him wait again. A reply sent again (`anew`) gets a limit of its own.
+  private func startLimit(_ aid: Int, reply: Bool, anew: Bool = false) {
+    let what = "\(aid) \(reply)"
+    guard anew || awaited != what else { return }
+    awaited = what
+    late = false
+    limit?.cancel()
+    limit = Task { [weak self, gradeLimit] in
+      try? await Task.sleep(for: gradeLimit)
+      if !Task.isCancelled { self?.late = true }
+    }
+  }
 
   /// The book section whose break to start; nil for a normal session.
   private var section: BookBreak?
@@ -311,6 +383,8 @@ final class SessionModel: ObservableObject {
     self.recorder = recorder
     self.section = section
     snap = Self.saved()
+    recorder.discard()  // left by an app that was closed
+    recorder.onCut = { [weak self] in Task { @MainActor in await self?.cutRecordingShort() } }
   }
 
   static func saved(_ key: String = key) -> Snapshot? {
@@ -321,6 +395,7 @@ final class SessionModel: ObservableObject {
 
   /// Leave the session, open or never started, and keep what he typed.
   private func drop() {
+    cancelMic()
     if let s = snap ?? last {
       UserDefaults.standard.set(try? JSONEncoder().encode(s.unsent), forKey: Self.unsentKey)
     }
@@ -364,6 +439,15 @@ final class SessionModel: ObservableObject {
 
   // MARK: - Flow
 
+  private func arrive() {
+    arriving = true
+    arrival?.cancel()
+    arrival = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(450))
+      if !Task.isCancelled { self?.arriving = false }
+    }
+  }
+
   /// Ask one card, from a tapped ping or "One more". A session with a card on screen stays.
   func one(_ card: Int?) async {
     // Still opening: whether it has a card to show decides.
@@ -392,7 +476,7 @@ final class SessionModel: ObservableObject {
       snap = nil
     }
     if let s = snap, s.step != nil {
-      if let aid = s.submitted?.attemptId { poll(aid) }
+      if let aid = s.submitted?.attemptId { poll(aid, reply: s.followUp == .checking) }
       markRendered()
       interrupted = true  // restored card, original reading time unknown
     } else if snap != nil {
@@ -438,7 +522,10 @@ final class SessionModel: ObservableObject {
   /// one card leaves them to a later one.
   func loadUngraded() async {
     guard snap?.single != true, let list = try? await client.needsGrade(),
-      snap?.single != true  // a tap began one meanwhile
+      snap?.single != true,  // a tap began one meanwhile
+      // They would cover the question he is speaking an answer to. They're asked for again as
+      // he moves on.
+      mic == .idle
     else { return }
     let here = snap?.submitted?.attemptId
     update { $0.ungraded = list.filter { $0.attemptId != here } }
@@ -446,9 +533,11 @@ final class SessionModel: ObservableObject {
 
   func gradeLater(_ attempt: Int, _ grade: String? = nil) async {
     guard !busy else { return }
+    movingOn = true
     if deferUntilRead(attempt, { await self.gradeLater(attempt, grade) }) { return }
     await run {
       _ = try await self.saveGrade(attempt, grade)
+      self.arrive()
       self.update { $0.ungraded.removeAll { $0.attemptId == attempt } }
       await Reminder.check(self.client)
       if self.done { try await self.advance() }  // an Again queued a retry
@@ -481,10 +570,12 @@ final class SessionModel: ObservableObject {
     if done { await next() }
   }
 
-  /// Move on: the grade, pending or not, applies on the server once it exists.
+  /// Move on, once the grade is in or he has waited long enough for it: a late one applies
+  /// on the server when it lands. Not while he speaks a reply or it is written out.
   func next() async {
-    guard !busy else { return }  // a second tap while one is in flight
+    guard !busy, !grading, mic == .idle else { return }  // busy: a second tap while one is in flight
     guard explaining != "ask" || snap?.submitted == nil else { return }
+    movingOn = true
     if posting {
       busy = true
       afterPost = { await self.next() }
@@ -515,10 +606,9 @@ final class SessionModel: ObservableObject {
       let step = try await client.next(sid, leaving: step?.stepId ?? snap?.lastStep)
       polling = nil
       feedbackUnavailable = false
-      // The recording belongs to the last card.
-      if mic == .starting || mic == .recording { _ = recorder.stop() }
-      mic = .idle
+      cancelMic()  // the recording belongs to the last card
       micNote = nil
+      arrive()
       // A guess has no grade to wait for.
       let left =
         (snap?.feedback?.final == nil || snap?.followUp != nil) && snap?.step?.isGuess != true
@@ -667,6 +757,7 @@ final class SessionModel: ObservableObject {
       let out = try await self.client.submit(
         s.sessionId, step: stepId, answer: text, client: client)
       if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: out.attemptId) }
+      dropRecording()
       update {
         $0.answer = text
         $0.submitted = out
@@ -680,6 +771,7 @@ final class SessionModel: ObservableObject {
       // Saved already; the first response was lost (timeout, relaunch). Show it.
       if s.step?.isGuess != true { OneCard.answered(s.step?.cardId, attempt: aid) }
       let fb = try await self.client.feedback(aid)
+      dropRecording()
       update {
         $0.answer = fb.answer ?? text  // what was recorded, not what was resent
         $0.tapNotice = nil
@@ -688,7 +780,7 @@ final class SessionModel: ObservableObject {
         $0.feedback = fb
         if let card = $0.step?.cardId { $0.clearDraft(for: card) }
       }
-      if fb.settling { poll(aid) }
+      if fb.settling { poll(aid, reply: snap?.followUp == .checking) }
     } catch APIError.status(409, _) {
       update { $0.rejectAnswer(answer) }
       try await advance()
@@ -720,6 +812,7 @@ final class SessionModel: ObservableObject {
     guard !text.isEmpty else { return }
     error = nil
     replying = aid
+    startLimit(aid, reply: true, anew: true)
     posting = true
     replies += 1
     var fb = try? await client.answerFollowUp(aid, text)
@@ -746,8 +839,7 @@ final class SessionModel: ObservableObject {
     guard snap?.followUp == .open, let aid = snap?.submitted?.attemptId, replying != aid else {
       return
     }
-    if mic == .starting || mic == .recording { _ = recorder.stop() }
-    mic = .idle
+    cancelMic()
     micNote = nil
     error = nil
     feedbackUnavailable = false
@@ -757,7 +849,8 @@ final class SessionModel: ObservableObject {
 
   /// The attempt on screen as the server has it, followed until it settles.
   private func show(_ fb: Feedback, for aid: Int) {
-    if fb.probe?.status == "checking" { poll(aid) }
+    if fb.probe?.status == "checking" { poll(aid, reply: true) }
+    if fb.probe?.status != "open" { cancelMic() }  // answered or closed elsewhere
     update(animated: true) { $0.feedback = fb }
   }
 
@@ -769,8 +862,10 @@ final class SessionModel: ObservableObject {
     return max(.zero, .seconds(1) - elapsed)
   }
 
-  /// Fetch the grade at most once a second while this attempt is on screen.
-  private func poll(_ aid: Int) {
+  /// Fetch the grade, or with `reply` its check, at most once a second while this attempt is
+  /// on screen.
+  private func poll(_ aid: Int, reply: Bool = false) {
+    startLimit(aid, reply: reply)
     guard polling != aid else { return }
     polling = aid
     feedbackUnavailable = false
@@ -794,7 +889,7 @@ final class SessionModel: ObservableObject {
   }
 
   func retryFeedback() {
-    if let aid = snap?.submitted?.attemptId { poll(aid) }
+    if let aid = snap?.submitted?.attemptId { poll(aid, reply: snap?.followUp == .checking) }
   }
 
   /// Let a poll finish before changing the same attempt. A successful Continue on
@@ -864,7 +959,7 @@ final class SessionModel: ObservableObject {
 
   // MARK: - Speaking an answer
 
-  /// Tap to start recording, tap again to stop and send it to Whisper.
+  /// Tap to start recording, tap again to stop, have Whisper write it out, and send it.
   func toggleMic() async {
     guard !busy, snap?.submitted == nil || (snap?.followUp == .open && replying == nil) else {
       return
@@ -873,76 +968,172 @@ final class SessionModel: ObservableObject {
     switch mic {
     case .idle:
       error = nil
+      failed = nil  // its error is gone, so its Try again goes too
       mic = .starting
+      let dropped = droppedRecordings
+      // A dropped start still on its way stops the recorder when it's done: after that.
+      while opening { try? await Task.sleep(for: .milliseconds(20)) }
+      guard dropped == droppedRecordings else { return }
+      opening = true
+      defer { opening = false }
       do {
         try await recorder.start()
         // Ended (or moved on) while the permission prompt was up: stop at once.
-        guard mic == .starting else {
+        guard dropped == droppedRecordings else {
           _ = recorder.stop()
+          recorder.discard()
           return
         }
+        unwritten = false  // the new recording took its place
         if timing["first_input_at"] == nil {
           timing["first_input_at"] = monotonic()
         } else {
           interrupted = true
         }
         mic = .recording
+        recordings += 1
+        Task { [weak self, recordings, recordingLimit] in
+          try? await Task.sleep(for: recordingLimit)
+          if let self, self.recordings == recordings { await self.cutRecordingShort() }
+        }
       } catch {
-        if mic == .starting { mic = .idle }
+        guard dropped == droppedRecordings else { return }
+        mic = .idle
         self.error = error.localizedDescription
       }
     case .recording:
-      let stopped = monotonic()
-      let recordedStep = step?.stepId
-      await transcribe(recorder.stop())
-      if recordedStep == step?.stepId {
-        if error == nil, micNote == nil, snap?.draft.isEmpty == false {
-          recordingEndedAt = stopped
-        } else {
-          interrupted = true
-        }
-      }
+      let r = Recording(reply: snap?.submitted != nil, endedAt: monotonic())
+      await writeOut(r, recorder.stop())
     case .starting, .transcribing:
       break
     }
   }
 
-  /// What Whisper heard goes after the text already in the box, where it stays editable.
-  /// On a failure the box keeps what it had. Once the answer is in, the box is the follow-up's.
-  func transcribe(_ wav: Data?) async {
-    guard let stepId = step?.stepId, let wav else {
-      mic = .idle
+  /// A call, a lock, another app or leaving this one stopped the recording: what there is of it
+  /// is written out into the box, and nothing is sent.
+  func cutRecordingShort() async {
+    if mic == .starting { return cancelMic() }
+    guard mic == .recording else { return }
+    let r = Recording(reply: snap?.submitted != nil, endedAt: monotonic(), cut: true)
+    await writeOut(r, recorder.stop())
+  }
+
+  /// Time to finish writing a recording out after he leaves the app.
+  private func askForBackgroundTime() {
+    endBackgroundTime()
+    backgroundTime = UIApplication.shared.beginBackgroundTask { [weak self] in
+      self?.endBackgroundTime()
+    }
+  }
+
+  private func endBackgroundTime() {
+    guard backgroundTime != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(backgroundTime)
+    backgroundTime = .invalid
+  }
+
+  /// Write the recording out, and send it if he stopped it himself.
+  private func writeOut(_ r: Recording, _ wav: Data?) async {
+    recording = r
+    let recordedStep = step?.stepId
+    let dropped = droppedRecordings
+    askForBackgroundTime()
+    defer { endBackgroundTime() }
+    let written = await transcribe(wav)
+    if r.cut, dropped == droppedRecordings {
+      micNote = written || unwritten ? Self.cutShort : Self.cutShortUnheard
+    }
+    guard written, !r.cut else {
+      if recordedStep == step?.stepId { interrupted = true }
       return
     }
+    if r.reply { return await sendReply() }
+    recordingEndedAt = r.endedAt
+    await submit(snap?.draft ?? "")
+  }
+
+  /// Try again after the recording couldn't be written out: the same one, sent once it is.
+  func retryRecording() async {
+    guard canRetryRecording, let recording else { return }
+    micNote = nil
+    await writeOut(recording, recorder.kept())
+  }
+
+  private func dropRecording() {
+    recording = nil
+    if unwritten { unwritten = false }
+    recorder.discard()
+  }
+
+  /// Throw the recording away, or the words being written out from it. Nothing is sent.
+  func cancelMic() {
+    defer { dropRecording() }
+    guard mic != .idle else { return }
+    if mic != .transcribing { _ = recorder.stop() }
+    mic = .idle
+    droppedRecordings += 1
+    interrupted = true
+  }
+
+  /// Cancel was tapped, while he spoke or while the words were written out.
+  func cancelRecording() {
+    guard mic != .idle else { return }
+    cancelMic()
+    micNote = Self.canceled
+  }
+
+  /// What Whisper heard goes after the text already in the box; true when it got there.
+  /// On a failure the box keeps what it had, and the recording is kept for Try again. Once the
+  /// answer is in, the box is the follow-up's.
+  @discardableResult
+  func transcribe(_ wav: Data?) async -> Bool {
+    guard let stepId = step?.stepId else {
+      mic = .idle
+      return false
+    }
+    guard let wav else {
+      dropRecording()
+      mic = .idle
+      micNote = Self.nothingHeard
+      return false
+    }
     let reply = snap?.submitted != nil
+    let dropped = droppedRecordings
     mic = .transcribing
     error = nil
+    failed = nil
     do {
       let text = try await client.transcribe(stepId, wav: wav)
-      guard step?.stepId == stepId else { return }  // moved on meanwhile
+      guard dropped == droppedRecordings else { return false }  // moved on meanwhile
+      dropRecording()
       mic = .idle
-      guard !reply || snap?.followUp == .open else { return }  // skipped meanwhile
-      guard !text.isEmpty else {
-        micNote = "Didn't catch anything. Try again."
-        return
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        micNote = Self.nothingHeard
+        return false
       }
       let draft = (reply ? snap?.reply : snap?.draft) ?? ""
       let all =
         draft.isEmpty || draft.hasSuffix(" ") || draft.hasSuffix("\n")
         ? draft + text : draft + " " + text
-      if reply { return setReply(all) }
+      if reply {
+        setReply(all)
+        return true
+      }
       setDraft(all)
       update {
         guard let card = $0.step?.cardId else { return }
         $0.spoken = ($0.spoken ?? [:]).merging([card: text]) { "\($0) \($1)" }
       }
+      return true
     } catch {
-      guard step?.stepId == stepId else { return }
+      guard dropped == droppedRecordings else { return false }
+      unwritten = recording != nil
       mic = .idle
-      guard !reply || snap?.followUp == .open else { return }
       Logger(subsystem: "dev.kennedymindeman.learn", category: "mic")
         .error("transcription failed: \(error.localizedDescription, privacy: .public)")
-      self.error = "Couldn't write that out. Try again, or type it."
+      // Help that failed meanwhile has its error beside its own Try again.
+      if retryReason == nil { self.error = Self.notWritten }
+      return false
     }
   }
 
@@ -1036,7 +1227,10 @@ final class SessionModel: ObservableObject {
     defer { if pending?.step == stepId { pending = nil } }
     do {
       let got = try await client.confusing(stepId, body)
-      if let s = got.submitted { OneCard.answered(step?.cardId, attempt: s.attemptId) }
+      if let s = got.submitted {
+        OneCard.answered(step?.cardId, attempt: s.attemptId)
+        if step?.stepId == stepId { cancelMic() }  // the answer is in: nothing left to say
+      }
       // A recorded miss comes with its grade already given: fetched before it shows, so
       // the card never reads "Checking your answer" first.
       let fb =
@@ -1090,8 +1284,7 @@ final class SessionModel: ObservableObject {
   /// Stop here. The server keeps any answered card; a shown card goes back in the queue.
   func end() async {
     ending = true
-    if mic == .starting || mic == .recording { _ = recorder.stop() }
-    mic = .idle
+    cancelMic()
     if let sid = snap?.sessionId { try? await client.endSession(sid) }
     polling = nil
     drop()
@@ -1099,6 +1292,8 @@ final class SessionModel: ObservableObject {
 
   func scene(_ phase: ScenePhase) {
     events.append(["at": monotonic(), "phase": phase == .active ? "foreground" : "background"])
+    // Nothing records in the background. A glance at Control Center or a banner isn't leaving.
+    if phase == .background { Task { await cutRecordingShort() } }
     // It may have been answered on another device meanwhile.
     if phase == .active, snap?.followUp == .open, let aid = snap?.submitted?.attemptId {
       Task { await refresh(aid) }

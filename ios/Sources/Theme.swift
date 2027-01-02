@@ -95,6 +95,7 @@ extension View {
         LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .bottom)
           .frame(height: 28)
       }
+      .ignoresSafeArea()  // the fade belongs at the scroll area's foot, below any padding there
     }
   }
 }
@@ -157,6 +158,13 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
   }
 }
 
+/// What VoiceOver reads out on its own; tests listen in.
+enum Voice {
+  @MainActor static var say: (String) -> Void = {
+    AccessibilityNotification.Announcement($0).post()
+  }
+}
+
 /// Pressed: a little smaller (only dimmer under Reduce Motion), with a light tap.
 private struct Pressed: ViewModifier {
   var pressed: Bool
@@ -172,22 +180,29 @@ private struct Pressed: ViewModifier {
   }
 }
 
-/// The 50 pt full-width button: sage when it can act, dim when it can't. `quiet`: plain, beside
-/// another that is the main thing to do.
+/// The full-width button, 50 pt unless told otherwise: sage when it can act, dim when it can't.
+/// `quiet`: plain, beside another that is the main thing to do. `working`: it was tapped, and
+/// stays pressed with a spinner until what it does is done.
 struct PrimaryButtonStyle: ButtonStyle {
   var quiet = false
-  @Environment(\.isEnabled) private var enabled
+  var height: CGFloat = 50
+  var working = false
+  @Environment(\.isEnabled) private var isEnabled
+  private var enabled: Bool { isEnabled || working }
 
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(.system(size: 17, weight: .semibold))
-      .frame(maxWidth: .infinity, minHeight: 50)
+      .frame(maxWidth: .infinity, minHeight: height)
+      .overlay(alignment: .leading) {
+        if working { ProgressView().tint(quiet ? .text1 : .onSage).padding(.leading, 16) }
+      }
       .foregroundStyle(!enabled ? Color.text3 : quiet ? .text1 : .onSage)
       .background(
         enabled && !quiet ? Color.sage : .s2,
         in: RoundedRectangle(cornerRadius: 16, style: .continuous)
       )
-      .modifier(Pressed(pressed: configuration.isPressed))
+      .modifier(Pressed(pressed: configuration.isPressed || working))
       .animation(Motion.change(Motion.reduced), value: enabled)
   }
 }

@@ -749,6 +749,7 @@ final class OneCardSessionTests: XCTestCase {
 
   /// Only an answer the server took counts, and only against pings that went off today.
   func testASubmittedAnswerCounts() async {
+    await Reminder.inTurn {}.value  // a test before may have left one that saves its own log
     _ = FakeCenter.install()
     var log = OneCard.Log()
     log.sent = [OneCard.Ping(.now, OneCard.Card(id: 5, prompt: "Q", due: .now))]
