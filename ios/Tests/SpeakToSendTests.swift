@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 
 @testable import Learn
@@ -269,6 +270,123 @@ final class SpeakToSendTests: XCTestCase {
     r.discard()
     XCTAssertNil(r.kept())
     XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+  }
+
+  /// Leaving the app, a call (the recorder says so) or the longest recording stops it: what was
+  /// heard goes in the box with a line saying why, and he decides whether to send it.
+  func testACutRecordingIsNotSent() async throws {
+    for followUp in [false, true] {
+      for cut in ["left", "call", "limit"] {
+        api.calls = []
+        api.sent = []
+        rec.stops = 0
+        let m = asked(followUp: followUp, typed: "I think")
+        if cut == "limit" { m.recordingLimit = .milliseconds(50) }
+        api.transcribes = [.success("the first half")]
+        await m.toggleMic()
+        XCTAssertEqual(m.mic, .recording)
+        m.scene(.inactive)  // a look at Control Center doesn't end it
+        if cut == "left" { m.scene(.background) }
+        if cut == "call" { rec.onCut?() }
+        for _ in 0..<300 where m.micNote == nil { try await Task.sleep(for: .milliseconds(10)) }
+        m.scene(.active)
+        XCTAssertEqual(m.mic, .idle, cut)
+        XCTAssertEqual(rec.stops, 1, cut)
+        XCTAssertEqual(sent, [], cut)
+        XCTAssertEqual(followUp ? m.snap?.reply : m.snap?.draft, "I think the first half", cut)
+        XCTAssertEqual(m.micNote, "Your recording was cut short, so it wasn't sent.")
+        XCTAssertNil(rec.file)
+        // Spoken on: that one is sent, with what was there.
+        m.recordingLimit = .seconds(300)
+        api.transcribes = [.success("and the rest")]
+        api.submits = [ok]
+        api.replies = [.success(checking("x"))]
+        await m.toggleMic()
+        XCTAssertNil(m.micNote)
+        await m.toggleMic()
+        let all = "I think the first half and the rest"
+        XCTAssertEqual(sent, [followUp ? "reply 8 \(all)" : "3 \(all)"], cut)
+        await m.end()
+      }
+    }
+  }
+
+  /// Trying again after a cut recording couldn't be written out still doesn't send it.
+  func testACutRecordingTriedAgainIsNotSent() async {
+    let m = asked()
+    api.transcribes = [.failure(URLError(.networkConnectionLost)), .success("the first half")]
+    await m.toggleMic()
+    await m.cutRecordingShort()
+    XCTAssertEqual(m.micNote, "Your recording was cut short, so it wasn't sent.")
+    XCTAssertTrue(m.canRetryRecording)
+    await m.retryRecording()
+    XCTAssertEqual(m.snap?.draft, "the first half")
+    XCTAssertEqual(m.micNote, "Your recording was cut short, so it wasn't sent.")
+    XCTAssertEqual(sent, [])
+    api.submits = [ok]
+    await m.submit(m.snap!.draft)
+    XCTAssertEqual(sent, ["3 the first half"])
+    XCTAssertEqual(api.lastClient["input_mode"] as? String, "whisper")
+    await m.end()
+  }
+
+  func testACutRecordingWithNoWordsSaysSo() async {
+    let m = asked()
+    api.transcribes = [.success("")]
+    await m.toggleMic()
+    await m.cutRecordingShort()
+    XCTAssertEqual(
+      m.micNote, "Your recording was cut short before any words were heard. Try again.")
+    XCTAssertEqual(m.mic, .idle)
+    XCTAssertFalse(m.canRetryRecording)
+    // Canceled while a cut one is written out: that is what it says.
+    api.transcribes = [.success("too late")]
+    api.beforeTranscribeReply = { m.cancelRecording() }
+    await m.toggleMic()
+    await m.cutRecordingShort()
+    XCTAssertEqual(m.micNote, "Recording canceled. Nothing was sent.")
+    XCTAssertEqual(m.snap?.draft, "")
+  }
+
+  /// He tapped Stop and send, then left: that one was whole.
+  func testLeavingWhileTheWordsAreWrittenOutStillSends() async {
+    let m = asked()
+    api.transcribes = [.success("billing.now")]
+    api.submits = [ok]
+    api.beforeTranscribeReply = {
+      m.scene(.background)
+      await Task.yield()
+    }
+    await m.toggleMic()
+    await m.toggleMic()
+    XCTAssertEqual(sent, ["3 billing.now"])
+    XCTAssertNil(m.micNote)
+    await m.end()
+  }
+
+  /// The recorder hears of a call as it begins, and only while it records.
+  func testTheRecorderHearsOfACall() async throws {
+    UserDefaults.standard.set("/dev/null", forKey: "cannedAudio")
+    defer { UserDefaults.standard.removeObject(forKey: "cannedAudio") }
+    let r = Recorder()
+    var cuts = 0
+    r.onCut = { cuts += 1 }
+    func call(_ type: AVAudioSession.InterruptionType) async throws {
+      NotificationCenter.default.post(
+        name: AVAudioSession.interruptionNotification, object: nil,
+        userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await call(.began)
+    XCTAssertEqual(cuts, 0)
+    try await r.start()
+    try await call(.ended)
+    XCTAssertEqual(cuts, 0)
+    try await call(.began)
+    XCTAssertEqual(cuts, 1)
+    _ = r.stop()
+    try await call(.began)
+    XCTAssertEqual(cuts, 1)
   }
 
   func testARecordingThatCameBackEmptySaysSo() async {

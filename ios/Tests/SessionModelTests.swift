@@ -174,6 +174,7 @@ final class FakeRecorder: AudioRecorder {
   }
   func kept() -> Data? { file }
   func discard() { file = nil }
+  var onCut: (() -> Void)?
 }
 func question(step: Int, card: Int) -> Step {
   Step(

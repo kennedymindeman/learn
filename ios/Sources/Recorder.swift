@@ -1,13 +1,15 @@
 import AVFoundation
 
 /// What SessionModel needs from a recorder; tests fake it.
-protocol AudioRecorder {
+protocol AudioRecorder: AnyObject {
   func start() async throws
   /// The recording, or nil if there was none. Frees the audio session for other apps.
   func stop() -> Data?
   /// The last recording again: it stays in the temporary files until `discard` or the next one.
   func kept() -> Data?
   func discard()
+  /// Called when a call, another app or a broken audio system stops the recording.
+  var onCut: (() -> Void)? { get set }
   /// How loud the mic is right now, 0 to 1.
   var level: Double { get }
 }
@@ -33,9 +35,34 @@ final class Recorder: AudioRecorder {
   private var recorder: AVAudioRecorder?
   private let url = FileManager.default.temporaryDirectory.appendingPathComponent("answer.wav")
   private var canned: String? { UserDefaults.standard.string(forKey: "cannedAudio") }
+  var onCut: (() -> Void)?
+  private var observers: [NSObjectProtocol] = []
+
+  deinit { stopWatching() }
+
+  private func watch() {
+    stopWatching()
+    let center = NotificationCenter.default
+    observers = [
+      center.addObserver(
+        forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+      ) { [weak self] in
+        let type = $0.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        if type == AVAudioSession.InterruptionType.began.rawValue { self?.onCut?() }
+      },
+      center.addObserver(
+        forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.onCut?() },
+    ]
+  }
+
+  private func stopWatching() {
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+  }
 
   func start() async throws {
-    if canned != nil { return }
+    if canned != nil { return watch() }
     guard await AVAudioApplication.requestRecordPermission() else { throw Failure.denied }
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.record)
@@ -51,6 +78,7 @@ final class Recorder: AudioRecorder {
       r.isMeteringEnabled = true
       guard r.record() else { throw Failure.failed }
       recorder = r
+      watch()
     } catch {
       try? session.setActive(false, options: .notifyOthersOnDeactivation)  // give the audio back
       throw error
@@ -58,6 +86,7 @@ final class Recorder: AudioRecorder {
   }
 
   func stop() -> Data? {
+    stopWatching()
     if canned != nil { return kept() }
     guard let r = recorder else { return nil }
     r.stop()

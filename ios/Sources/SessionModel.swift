@@ -272,13 +272,24 @@ final class SessionModel: ObservableObject {
   static let nothingHeard = "Didn't catch anything. Try again."
   static let canceled = "Recording canceled. Nothing was sent."
   static let notWritten = "Couldn't write that out. Try again, or type it."
+  static let cutShort = "Your recording was cut short, so it wasn't sent."
+  static let cutShortUnheard =
+    "Your recording was cut short before any words were heard. Try again."
   /// The last recording, kept until it's written out, he cancels it or the card changes.
   private struct Recording {
     /// For the follow-up, not the question.
     var reply: Bool
     var endedAt: Double
+    /// He didn't stop it himself: its words go in the box, and sending them is up to him.
+    var cut = false
   }
   private var recording: Recording?
+  /// Goes up as a recording starts.
+  private var recordings = 0
+  /// The server takes about five and a half minutes of audio: one that long is cut short, so
+  /// that it can still be written out.
+  var recordingLimit = Duration.seconds(300)
+  private var backgroundTime = UIBackgroundTaskIdentifier.invalid
   /// It couldn't be written out.
   @Published private var unwritten = false
   /// Try again can write it out.
@@ -367,6 +378,7 @@ final class SessionModel: ObservableObject {
     self.section = section
     snap = Self.saved()
     recorder.discard()  // left by an app that was closed
+    recorder.onCut = { [weak self] in Task { @MainActor in await self?.cutRecordingShort() } }
   }
 
   static func saved(_ key: String = key) -> Snapshot? {
@@ -953,6 +965,11 @@ final class SessionModel: ObservableObject {
           interrupted = true
         }
         mic = .recording
+        recordings += 1
+        Task { [weak self, recordings, recordingLimit] in
+          try? await Task.sleep(for: recordingLimit)
+          if let self, self.recordings == recordings { await self.cutRecordingShort() }
+        }
       } catch {
         if mic == .starting { mic = .idle }
         self.error = error.localizedDescription
@@ -965,11 +982,41 @@ final class SessionModel: ObservableObject {
     }
   }
 
-  /// Write the recording out, and send it.
+  /// A call, a lock, another app or leaving this one stopped the recording: what there is of it
+  /// is written out into the box, and nothing is sent.
+  func cutRecordingShort() async {
+    if mic == .starting { return cancelMic() }
+    guard mic == .recording else { return }
+    let r = Recording(reply: snap?.submitted != nil, endedAt: monotonic(), cut: true)
+    await writeOut(r, recorder.stop())
+  }
+
+  /// Time to finish writing a recording out after he leaves the app.
+  private func askForBackgroundTime() {
+    endBackgroundTime()
+    backgroundTime = UIApplication.shared.beginBackgroundTask { [weak self] in
+      self?.endBackgroundTime()
+    }
+  }
+
+  private func endBackgroundTime() {
+    guard backgroundTime != .invalid else { return }
+    UIApplication.shared.endBackgroundTask(backgroundTime)
+    backgroundTime = .invalid
+  }
+
+  /// Write the recording out, and send it if he stopped it himself.
   private func writeOut(_ r: Recording, _ wav: Data?) async {
     recording = r
     let recordedStep = step?.stepId
-    guard await transcribe(wav) else {
+    let dropped = droppedRecordings
+    askForBackgroundTime()
+    defer { endBackgroundTime() }
+    let written = await transcribe(wav)
+    if r.cut, dropped == droppedRecordings {
+      micNote = written || unwritten ? Self.cutShort : Self.cutShortUnheard
+    }
+    guard written, !r.cut else {
       if recordedStep == step?.stepId { interrupted = true }
       return
     }
@@ -1218,6 +1265,8 @@ final class SessionModel: ObservableObject {
 
   func scene(_ phase: ScenePhase) {
     events.append(["at": monotonic(), "phase": phase == .active ? "foreground" : "background"])
+    // Nothing records in the background. A glance at Control Center or a banner isn't leaving.
+    if phase == .background { Task { await cutRecordingShort() } }
     // It may have been answered on another device meanwhile.
     if phase == .active, snap?.followUp == .open, let aid = snap?.submitted?.attemptId {
       Task { await refresh(aid) }
